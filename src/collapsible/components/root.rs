@@ -1,4 +1,5 @@
 use std::borrow::Cow;
+use std::cell::Cell;
 use std::rc::Rc;
 
 use dioxus::prelude::*;
@@ -83,6 +84,7 @@ pub fn CollapsibleRoot(props: CollapsibleRootProps) -> Element {
         content_mounted,
         on_open_change: props.on_open_change,
         relationships: relationships.clone(),
+        trigger_ordinal_counter: Rc::new(Cell::new(0)),
     });
 
     let attrs = runtime.root();

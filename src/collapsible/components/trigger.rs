@@ -33,9 +33,12 @@ pub struct CollapsibleTriggerProps {
 #[component]
 pub fn CollapsibleTrigger(props: CollapsibleTriggerProps) -> Element {
     let ctx = use_context::<CollapsibleContext>();
+    let ordinal = use_hook(|| ctx.allocate_trigger_ordinal());
     let runtime = ctx.runtime.read();
     let trigger = runtime.trigger();
-    let trigger_id = props.id.unwrap_or_else(|| trigger.id().to_string());
+    let trigger_id = props
+        .id
+        .unwrap_or_else(|| runtime.relationships().trigger_id_for_ordinal(ordinal));
 
     let is_disabled = props.disabled || runtime.is_disabled();
     let aria_expanded = trigger.aria_expanded();

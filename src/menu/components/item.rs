@@ -197,7 +197,24 @@ pub fn build_leaf_item_handlers(
         if is_select {
             evt.prevent_default();
             evt.stop_propagation();
-            kd_activate();
+            // Match Radix `menu.tsx:727` (`event.currentTarget.click()`): on Web,
+            // synchronously click the DOM element so `<a href>` items mounted via
+            // `child` activate natively and trigger `on_click` -> `clk_activate()`.
+            let dispatched_dom_click = {
+                #[cfg(target_arch = "wasm32")]
+                {
+                    oxidase::dom::Document::current()
+                        .and_then(|doc| doc.element_by_id(&kd_id))
+                        .is_some_and(|el| el.click_sync().is_ok())
+                }
+                #[cfg(not(target_arch = "wasm32"))]
+                {
+                    false
+                }
+            };
+            if !dispatched_dom_click {
+                kd_activate();
+            }
         }
     });
 

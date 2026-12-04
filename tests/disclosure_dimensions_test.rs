@@ -591,7 +591,10 @@ fn test_native_retained_disclosure_remeasures_after_closed_resize() {
             .as_deref(),
         Some("closed")
     );
-    assert!(harness.attr("#fm-w2-dsc-col-content", "hidden").is_some());
+    assert!(
+        harness.attr("#fm-w2-dsc-col-content", "hidden").is_none(),
+        "force_mount=true without hidden_until_found must omit hidden while closed (Radix/Bits-UI contract)"
+    );
     assert_eq!(
         harness
             .attr(".fm-w2-dsc-acc-content", "data-state")

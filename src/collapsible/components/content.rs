@@ -1,6 +1,7 @@
 use dioxus::core::{AttributeValue, Event, ListenerCallback};
 use dioxus::html::PlatformEventData;
 use dioxus::prelude::*;
+use ui_sdk::collapsible::resolve_collapsible_content_mount;
 
 use crate::collapsible::attrs::{format_collapsible_css_vars, merge_disclosure_styles};
 use crate::collapsible::components::CollapsibleContext;
@@ -70,7 +71,12 @@ pub fn CollapsibleContent(props: CollapsibleContentProps) -> Element {
     let disclosure = use_disclosure_size(&content_id, is_open, presence);
 
     let is_presence_mounted = presence.should_render();
-    let should_render = is_open || is_presence_mounted || props.force_mount;
+    let (should_render, hidden_attr) = resolve_collapsible_content_mount(
+        is_open,
+        is_presence_mounted,
+        props.force_mount,
+        props.hidden_until_found,
+    );
 
     {
         let mut mounted_sig = ctx.content_mounted;
@@ -99,14 +105,6 @@ pub fn CollapsibleContent(props: CollapsibleContentProps) -> Element {
     if !should_render {
         return rsx! {};
     }
-
-    let hidden_attr: Option<&'static str> = if is_open || is_presence_mounted {
-        None
-    } else if props.hidden_until_found {
-        Some("until-found")
-    } else {
-        Some("true")
-    };
 
     let css_vars = disclosure.size().map(format_collapsible_css_vars);
     let base_style = merge_disclosure_styles(None, disclosure.guard_style(), css_vars.as_deref());

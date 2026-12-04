@@ -724,4 +724,152 @@ mod native_tests {
             "Initially open AccordionContent must include MOUNT_ANIMATION_GUARD_STYLE ({guard_style}); got {open_acc_style}"
         );
     }
+
+    #[component]
+    fn NativeForceMountHiddenScenario() -> Element {
+        rsx! {
+            div {
+                CollapsibleRoot {
+                    id: "fm-force-visible-root",
+                    default_open: false,
+                    CollapsibleTrigger { id: "fm-force-visible-trig", "Toggle Visible" }
+                    CollapsibleContent {
+                        id: "fm-force-visible-content",
+                        force_mount: true,
+                        hidden_until_found: false,
+                        "CSS-clipped Preview"
+                    }
+                }
+                CollapsibleRoot {
+                    id: "fm-force-uf-root",
+                    default_open: false,
+                    CollapsibleTrigger { id: "fm-force-uf-trig", "Toggle Searchable" }
+                    CollapsibleContent {
+                        id: "fm-force-uf-content",
+                        force_mount: true,
+                        hidden_until_found: true,
+                        "Searchable Preview"
+                    }
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn test_native_collapsible_force_mount_hidden_contract() {
+        let _lock = NATIVE_TEST_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+        let harness = mount_native_scenario(NativeForceMountHiddenScenario);
+
+        // (a) force_mount: true, hidden_until_found: false while closed renders content
+        // with data-state="closed" and NO hidden attribute.
+        assert!(
+            harness.query("#fm-force-visible-content").is_some(),
+            "force_mount content must render in DOM while closed"
+        );
+        assert_eq!(
+            harness
+                .attr("#fm-force-visible-content", "data-state")
+                .as_deref(),
+            Some("closed")
+        );
+        assert_eq!(
+            harness.attr("#fm-force-visible-content", "hidden"),
+            None,
+            "force_mount && !hidden_until_found must omit hidden attribute while closed"
+        );
+
+        // (b) force_mount: true, hidden_until_found: true while closed keeps hidden="until-found".
+        assert!(
+            harness.query("#fm-force-uf-content").is_some(),
+            "force_mount + hidden_until_found content must render in DOM while closed"
+        );
+        assert_eq!(
+            harness.attr("#fm-force-uf-content", "data-state").as_deref(),
+            Some("closed")
+        );
+        assert_eq!(
+            harness.attr("#fm-force-uf-content", "hidden").as_deref(),
+            Some("until-found")
+        );
+    }
+
+    #[component]
+    fn NativeDualTriggerReactiveScenario() -> Element {
+        let mut scope_id = use_signal(|| "dual-initial".to_string());
+        rsx! {
+            div {
+                button {
+                    id: "switch-dual-scope",
+                    onclick: move |_| scope_id.set("dual-updated".to_string()),
+                    "Switch Scope"
+                }
+                CollapsibleRoot {
+                    id: scope_id(),
+                    default_open: true,
+                    CollapsibleTrigger { class: "dual-trig-a", "Top Trigger" }
+                    CollapsibleContent { class: "dual-content", "Collapsible Body" }
+                    CollapsibleTrigger { class: "dual-trig-b", "Bottom Trigger" }
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn test_native_collapsible_dual_triggers_distinct_reactive_ids() {
+        let _lock = NATIVE_TEST_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+        let mut harness = mount_native_scenario(NativeDualTriggerReactiveScenario);
+
+        let initial_scope =
+            monoxus::foundation::shared::ScopeHandle::root("collapsible").child("dual-initial");
+        let trig_a_initial = harness
+            .attr(".dual-trig-a", "id")
+            .expect("first trigger must have an id");
+        let trig_b_initial = harness
+            .attr(".dual-trig-b", "id")
+            .expect("second trigger must have an id");
+        let content_initial = harness
+            .attr(".dual-content", "id")
+            .expect("content must have an id");
+
+        assert_eq!(trig_a_initial, initial_scope.qualify("trigger"));
+        assert_eq!(trig_b_initial, initial_scope.qualify("trigger-1"));
+        assert_ne!(trig_a_initial, trig_b_initial);
+        assert_eq!(content_initial, initial_scope.qualify("content"));
+        assert_eq!(
+            harness.attr(".dual-trig-a", "aria-controls").as_deref(),
+            Some(content_initial.as_str())
+        );
+        assert_eq!(
+            harness.attr(".dual-trig-b", "aria-controls").as_deref(),
+            Some(content_initial.as_str())
+        );
+
+        // Reactively update CollapsibleRoot.id and confirm both triggers + aria-controls update.
+        click_and_pump(&mut harness, "#switch-dual-scope");
+
+        let updated_scope =
+            monoxus::foundation::shared::ScopeHandle::root("collapsible").child("dual-updated");
+        let trig_a_updated = harness
+            .attr(".dual-trig-a", "id")
+            .expect("first trigger must keep an id after root id update");
+        let trig_b_updated = harness
+            .attr(".dual-trig-b", "id")
+            .expect("second trigger must keep an id after root id update");
+        let content_updated = harness
+            .attr(".dual-content", "id")
+            .expect("content must keep an id after root id update");
+
+        assert_eq!(trig_a_updated, updated_scope.qualify("trigger"));
+        assert_eq!(trig_b_updated, updated_scope.qualify("trigger-1"));
+        assert_ne!(trig_a_updated, trig_b_updated);
+        assert_eq!(content_updated, updated_scope.qualify("content"));
+        assert_eq!(
+            harness.attr(".dual-trig-a", "aria-controls").as_deref(),
+            Some(content_updated.as_str())
+        );
+        assert_eq!(
+            harness.attr(".dual-trig-b", "aria-controls").as_deref(),
+            Some(content_updated.as_str())
+        );
+    }
 }
