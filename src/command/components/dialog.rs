@@ -122,8 +122,20 @@ fn CommandDialogAutoFocus(enabled: bool, ctx_slot: CopyValue<Option<CommandConte
 }
 
 #[component]
-fn CommandDialogFilterSync(revision: u64) -> Element {
+fn CommandDialogFilterSync(
+    revision: u64,
+    has_filter: bool,
+    stable_filter: CommandFilterCallback,
+) -> Element {
     let mut ctx = use_context::<CommandContext>();
+    let target_filter = has_filter.then_some(stable_filter);
+    if ctx
+        .filter
+        .try_read()
+        .is_ok_and(|cur| *cur != target_filter)
+    {
+        ctx.filter.set(target_filter);
+    }
     let mut last_applied = use_hook(|| CopyValue::new(revision));
     if last_applied.try_read().is_ok_and(|prev| *prev != revision) {
         last_applied.set(revision);
@@ -378,7 +390,7 @@ pub fn CommandDialog(props: CommandDialogProps) -> Element {
                             on_state_change: Some(stable_on_state_change),
                             label: command_label,
                             should_filter: props.should_filter,
-                            filter: Some(stable_filter),
+                            filter: None,
                             loop_focus: props.loop_focus,
                             vim_bindings: props.vim_bindings,
                             disable_pointer_selection: props.disable_pointer_selection,
@@ -389,7 +401,11 @@ pub fn CommandDialog(props: CommandDialogProps) -> Element {
                             agent: Some(AgentHints::new().with_hidden(true)),
                             attributes: props.attributes,
                             CommandDialogAutoFocus { enabled: props.auto_focus_input, ctx_slot: cmd_ctx_slot }
-                            CommandDialogFilterSync { revision: current_filter_rev }
+                            CommandDialogFilterSync {
+                                revision: current_filter_rev,
+                                has_filter,
+                                stable_filter,
+                            }
                             {props.children}
                         }
                     }

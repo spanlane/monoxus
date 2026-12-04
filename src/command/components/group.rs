@@ -11,9 +11,10 @@ use crate::foundation::{
 use super::super::{
     attrs::{
         CommandGroupAttrs, CommandGroupHeadingAttrs, CommandGroupItemsAttrs,
-        merge_flex_column_style, merge_ranked_item_style,
+        merge_flex_column_style,
     },
     runtime::{CommandContext, CommandGroupContext},
+    state::should_render_group,
 };
 
 #[derive(Clone, PartialEq, Props)]
@@ -87,12 +88,32 @@ pub fn CommandGroup(props: CommandGroupProps) -> Element {
         }
     });
 
-    let should_render = ctx.should_render_group_value(&resolved_value, props.force_mount);
-    let visual_order = ctx.group_visual_order(&resolved_value);
-    let base_style = merge_ranked_item_style(should_render, visual_order, None);
+    let render_state = use_memo(move || {
+        let should_filter = *ctx.should_filter.read();
+        if !should_filter {
+            return (true, None);
+        }
+        let search = ctx.search.read();
+        if search.is_empty() {
+            return (true, None);
+        }
+        let group_fm = *force_mount_sig.read();
+        let _ = *ctx.filtered_rev.read();
+        let gv = group_value_sig.read();
+        let reg = ctx.registry.peek();
+        let visible =
+            should_render_group(group_fm, should_filter, &search, reg.is_group_visible(&gv));
+        let order = if visible {
+            reg.group_visual_order(&gv, &search, should_filter)
+        } else {
+            None
+        };
+        (visible, order)
+    });
+    let (should_render, visual_order) = render_state();
     let attrs = CommandGroupAttrs::new(group_id, resolved_value, should_render);
 
-    let mut base = Vec::with_capacity(6);
+    let mut base = Vec::with_capacity(7);
     base.push(Attribute::new("id", attrs.id, None, false));
     base.push(Attribute::new("role", attrs.role, None, false));
     if attrs.hidden {
@@ -105,7 +126,16 @@ pub fn CommandGroup(props: CommandGroupProps) -> Element {
         false,
     ));
     base.push(Attribute::new("data-value", attrs.data_value, None, false));
-    push_attr_opt(&mut base, "style", base_style);
+    if !should_render {
+        base.push(Attribute::new("display", "none", Some("style"), false));
+    } else if let Some(rank) = visual_order {
+        base.push(Attribute::new(
+            "order",
+            rank.to_string(),
+            Some("style"),
+            false,
+        ));
+    }
 
     let mut user = if should_render {
         collect_user_attrs(props.class, props.style, props.attributes)

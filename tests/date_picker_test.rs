@@ -519,7 +519,7 @@ mod native_tests {
                                         evt.prevent_default();
                                     }
                                 },
-                                style: "width: 280px; height: 340px; padding: 8px; background: white;",
+                                style: "width: 280px; height: 340px; max-height: var(--monoxus-popover-content-available-height); box-sizing: border-box; overflow: auto; padding: 8px; background: white;",
                                 child: move |c: FloatingContentChildProps| {
                                     rsx! {
                                         div {

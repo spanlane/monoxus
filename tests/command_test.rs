@@ -862,10 +862,6 @@ mod native_tests {
             "Delegation must render above Introduction when ranked higher"
         );
         assert!(harness.attr("#fm-g-other", "hidden").is_some());
-        assert_eq!(
-            harness.attr("#fm-g-other", "style").as_deref(),
-            Some("display: none;")
-        );
         assert_eq!(harness.layout_rect("#fm-g-other").height, 0.0);
 
         focus_node(&mut harness, "#fm-cmd-order-input");

@@ -194,7 +194,7 @@ pub fn compute_virtual_overlay_position(
         oxidase_floating_ui::middleware::OffsetOptions::Values(
             oxidase_floating_ui::middleware::OffsetOptionsValues::default()
                 .main_axis(config.side_offset as f64)
-                .cross_axis(config.align_offset as f64),
+                .alignment_axis(config.align_offset as f64),
         ),
     )));
 
@@ -217,10 +217,19 @@ pub fn compute_virtual_overlay_position(
                 .detect_overflow(overflow_opts.clone()),
         )));
 
+        let mut shift_opts = oxidase_floating_ui::middleware::ShiftOptions::default()
+            .detect_overflow(overflow_opts)
+            .main_axis(true)
+            .cross_axis(false);
+        if !config.sticky {
+            shift_opts = shift_opts.limiter(oxidase_floating_ui::middleware::limit_shift(
+                oxidase_floating_ui::middleware::LimitShiftOptions::default()
+                    .main_axis(true)
+                    .cross_axis(false),
+            ));
+        }
         middlewares.push(Box::new(oxidase_floating_ui::middleware::Shift::new(
-            oxidase_floating_ui::middleware::ShiftOptions::default()
-                .detect_overflow(overflow_opts)
-                .cross_axis(true),
+            shift_opts,
         )));
     }
 
@@ -365,49 +374,36 @@ pub fn compute_virtual_overlay_position(
         }
     };
 
-    let mut x = result.x as f32;
-    let mut y = result.y as f32;
-    let pad = config.collision_padding.max(0.0);
-
-    if config.avoid_collisions && clip_rect.width > 0.0 && clip_rect.height > 0.0 {
-        let min_x = clip_rect.x as f32 + pad;
-        let max_x =
-            ((clip_rect.x + clip_rect.width) as f32 - content_size.width() - pad).max(min_x);
-        let min_y = clip_rect.y as f32 + pad;
-        let max_y =
-            ((clip_rect.y + clip_rect.height) as f32 - content_size.height() - pad).max(min_y);
-        x = x.clamp(min_x, max_x);
-        y = y.clamp(min_y, max_y);
-    }
-
-    let available_size = if clip_rect.width > 0.0 && clip_rect.height > 0.0 {
-        let clip_left = clip_rect.x as f32 + pad;
-        let clip_top = clip_rect.y as f32 + pad;
-        let clip_right = ((clip_rect.x + clip_rect.width) as f32 - pad).max(clip_left);
-        let clip_bottom = ((clip_rect.y + clip_rect.height) as f32 - pad).max(clip_top);
-        let avail_w = match side {
-            PlacementSide::Left => (anchor_rect.x() - config.side_offset - clip_left).max(0.0),
-            PlacementSide::Right => {
-                (clip_right - (anchor_rect.right() + config.side_offset)).max(0.0)
-            }
-            PlacementSide::Top | PlacementSide::Bottom => (clip_right - clip_left).max(0.0),
-        };
-        let avail_h = match side {
-            PlacementSide::Top => (anchor_rect.y() - config.side_offset - clip_top).max(0.0),
-            PlacementSide::Bottom => {
-                (clip_bottom - (anchor_rect.bottom() + config.side_offset)).max(0.0)
-            }
-            PlacementSide::Left | PlacementSide::Right => (clip_bottom - clip_top).max(0.0),
-        };
-        Size::new(avail_w, avail_h)
-    } else {
-        Size::new(clip_rect.width as f32, clip_rect.height as f32)
-    };
+    let x = result.x as f32;
+    let y = result.y as f32;
 
     let direction = if platform.is_rtl(&content_str) {
         Direction::Rtl
     } else {
         Direction::Ltr
+    };
+
+    let available_size = if clip_rect.width > 0.0 && clip_rect.height > 0.0 {
+        let is_y_axis = matches!(side, PlacementSide::Top | PlacementSide::Bottom);
+        let floating_rect = Rect::new(x, y, content_size.width(), content_size.height());
+        let boundary_rect = Rect::new(
+            clip_rect.x as f32,
+            clip_rect.y as f32,
+            clip_rect.width as f32,
+            clip_rect.height as f32,
+        );
+        ui_sdk::foundation::overlay::compute_available_size(
+            side,
+            align,
+            direction,
+            floating_rect,
+            boundary_rect,
+            config.collision_padding,
+            config.avoid_collisions && is_y_axis,
+            config.avoid_collisions && !is_y_axis,
+        )
+    } else {
+        Size::new(clip_rect.width as f32, clip_rect.height as f32)
     };
     let resolved_inline_align = resolve_inline_align(align, direction);
 

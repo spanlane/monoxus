@@ -1,6 +1,9 @@
 use dioxus::prelude::*;
 
-use crate::foundation::compose::{collect_user_attrs, merge_props, push_event_handler};
+use crate::foundation::{
+    compose::{collect_user_attrs, merge_props, push_event_handler},
+    state::sync_signal,
+};
 
 use super::super::{attrs::CommandEmptyAttrs, runtime::CommandContext, state::should_render_empty};
 
@@ -27,10 +30,22 @@ pub struct CommandEmptyProps {
 #[component]
 pub fn CommandEmpty(props: CommandEmptyProps) -> Element {
     let ctx = use_context::<CommandContext>();
-    let count = ctx.registry.read().filtered().count;
-    let settled = *ctx.settled.read();
+    let mut force_mount_sig = use_signal(|| props.force_mount);
+    sync_signal(&mut force_mount_sig, props.force_mount);
+    let should_render = use_memo(move || {
+        if *force_mount_sig.read() {
+            return true;
+        }
+        let settled = *ctx.settled.read();
+        if !settled {
+            return false;
+        }
+        let _ = *ctx.filtered_rev.read();
+        let count = ctx.registry.peek().filtered().count;
+        should_render_empty(count, settled, false)
+    })();
 
-    if !should_render_empty(count, settled, props.force_mount) {
+    if !should_render {
         return rsx! {};
     }
 

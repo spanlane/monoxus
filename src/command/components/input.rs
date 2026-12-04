@@ -87,7 +87,7 @@ pub fn CommandInput(props: CommandInputProps) -> Element {
         }
     });
 
-    let active_descendant = ctx.selected_item_dom_id();
+    let active_descendant = use_memo(move || ctx.selected_item_dom_id())();
     let attrs = CommandInputAttrs::new(
         resolved_id,
         Some(ctx.viewport_id.read().clone()),

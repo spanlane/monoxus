@@ -4,11 +4,13 @@ use crate::foundation::{
     browser::is_element_focused_by_id,
     compose::{collect_user_attrs, merge_props, push_attr_opt, push_event_handler},
     shared::use_stable_id,
+    state::sync_signal,
 };
 
 use super::super::{
-    attrs::{CommandItemAttrs, merge_ranked_item_style},
+    attrs::CommandItemAttrs,
     runtime::{CommandContext, CommandGroupContext},
+    state::should_render_item,
 };
 
 #[derive(Clone, PartialEq, Props)]
@@ -89,7 +91,7 @@ pub(crate) fn render_command_item_surface(spec: CommandItemSurfaceSpec) -> Eleme
     });
 
     let group_value = group_ctx.map(|g| g.value.read().clone());
-    let group_force_mount = group_ctx.is_some_and(|g| *g.force_mount.read());
+    let group_force_mount_sig = group_ctx.map(|g| g.force_mount);
 
     let mut tracked_value = use_signal(|| normalized_value.clone());
     let prev_val = tracked_value.peek().clone();
@@ -97,6 +99,8 @@ pub(crate) fn render_command_item_surface(spec: CommandItemSurfaceSpec) -> Eleme
         ctx.unregister_item(&prev_val);
         tracked_value.set(normalized_value.clone());
     }
+    let mut force_mount_sig = use_signal(|| spec.force_mount);
+    sync_signal(&mut force_mount_sig, spec.force_mount);
 
     ctx.register_item(
         normalized_value.clone(),
@@ -118,13 +122,36 @@ pub(crate) fn render_command_item_surface(spec: CommandItemSurfaceSpec) -> Eleme
         }
     });
 
-    let should_render =
-        ctx.should_render_item_value(&normalized_value, spec.force_mount, group_force_mount);
-    let visual_order = ctx.item_visual_order(&normalized_value);
-    let base_style = merge_ranked_item_style(should_render, visual_order, None);
+    let render_state = use_memo(move || {
+        let should_filter = *ctx.should_filter.read();
+        if !should_filter {
+            return (true, None);
+        }
+        let search = ctx.search.read();
+        if search.is_empty() {
+            return (true, None);
+        }
+        let item_fm = *force_mount_sig.read();
+        let group_fm = group_force_mount_sig.is_some_and(|sig| *sig.read());
+        let _ = *ctx.filtered_rev.read();
+        let val = tracked_value.read();
+        let reg = ctx.registry.peek();
+        let score = reg.item_score(&val);
+        let visible = should_render_item(item_fm, group_fm, should_filter, &search, score);
+        let order = if visible {
+            reg.item_visual_order(&val, &search, should_filter)
+        } else {
+            None
+        };
+        (visible, order)
+    });
+    let (should_render, visual_order) = render_state();
 
-    let is_selected =
-        should_render && !normalized_value.is_empty() && *ctx.value.read() == normalized_value;
+    let is_selected_memo = use_memo(move || {
+        let v = tracked_value.read();
+        !v.is_empty() && *ctx.value.read() == *v
+    });
+    let is_selected = should_render && is_selected_memo();
     let attrs = CommandItemAttrs::new(
         item_id,
         normalized_value.clone(),
@@ -218,7 +245,16 @@ pub(crate) fn render_command_item_surface(spec: CommandItemSurfaceSpec) -> Eleme
         base.push(Attribute::new("hidden", true, None, false));
         base.push(Attribute::new("aria-hidden", "true", None, false));
     }
-    push_attr_opt(&mut base, "style", base_style);
+    if !should_render {
+        base.push(Attribute::new("display", "none", Some("style"), false));
+    } else if let Some(rank) = visual_order {
+        base.push(Attribute::new(
+            "order",
+            rank.to_string(),
+            Some("style"),
+            false,
+        ));
+    }
     if let CommandItemKind::Link {
         ref href,
         ref target,

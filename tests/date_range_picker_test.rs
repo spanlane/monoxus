@@ -510,7 +510,7 @@ mod native_tests {
                                 id: "drp-rem-content",
                                 collision_padding: 8.0,
                                 avoid_collisions: true,
-                                style: "width: 280px; height: 340px; padding: 8px; background: white;",
+                                style: "width: 280px; height: 340px; max-height: var(--monoxus-popover-content-available-height); box-sizing: border-box; overflow: auto; padding: 8px; background: white;",
                                 DateRangePickerCalendar {
                                     render_children: move |snap: RangeCalendarSnapshot| rsx! {
                                         for month in snap.months {

@@ -86,6 +86,9 @@ pub fn CommandRoot(props: CommandRootProps) -> Element {
         move || rels
     });
     let registry = use_signal(CommandRegistry::new);
+    let filtered_rev = use_signal(|| 0_u64);
+    let pending_recompute = use_hook(|| CopyValue::new(false));
+    let recompute_request_rev = use_signal(|| 0_u64);
     let search = use_signal(String::new);
     let has_explicit_default = props.default_value.is_some();
     let value_ctl = use_controllable_signal_config(
@@ -104,9 +107,13 @@ pub fn CommandRoot(props: CommandRootProps) -> Element {
     let mut should_filter = use_signal(|| props.should_filter);
     let should_filter_changed = sync_signal(&mut should_filter, props.should_filter);
 
+    let mut prev_filter_prop = use_hook(|| CopyValue::new(props.filter));
+    let filter_changed = prev_filter_prop
+        .try_read()
+        .is_ok_and(|cur| *cur != props.filter);
     let mut filter = use_hook(|| CopyValue::new(props.filter));
-    let filter_changed = filter.try_read().is_ok_and(|cur| *cur != props.filter);
     if filter_changed {
+        prev_filter_prop.set(props.filter);
         filter.set(props.filter);
     }
 
@@ -141,6 +148,9 @@ pub fn CommandRoot(props: CommandRootProps) -> Element {
     let mut ctx = use_context_provider(|| CommandContext {
         relationships,
         registry,
+        filtered_rev,
+        pending_recompute,
+        recompute_request_rev,
         search,
         value: value_sig,
         value_ctl,
@@ -235,6 +245,8 @@ pub fn CommandRoot(props: CommandRootProps) -> Element {
 
     let mut ctx_for_init = ctx;
     use_effect(move || {
+        let _ = *ctx_for_init.recompute_request_rev.read();
+        ctx_for_init.flush_pending_recompute();
         if !*settled.peek() {
             settled.set(true);
         }

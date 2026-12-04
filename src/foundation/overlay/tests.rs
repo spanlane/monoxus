@@ -143,7 +143,7 @@ fn floating_layers_publish_namespaced_geometry_variables() {
     assert_eq!(geometry.transform_origin_x(), 26.0);
     assert_eq!(geometry.transform_origin_y(), 0.0);
     assert_eq!(geometry.available_width(), 120.0);
-    assert_eq!(geometry.available_height(), 80.0);
+    assert_eq!(geometry.available_height(), 36.0);
     assert_eq!(geometry.get("--ui-dialog-floating-x"), Some(24.0));
     assert_eq!(geometry.get("--ui-dialog-available-width"), Some(120.0));
     assert_eq!(
@@ -154,7 +154,7 @@ fn floating_layers_publish_namespaced_geometry_variables() {
             ("--ui-dialog-transform-origin-x".to_string(), 26.0),
             ("--ui-dialog-transform-origin-y".to_string(), 0.0),
             ("--ui-dialog-available-width".to_string(), 120.0),
-            ("--ui-dialog-available-height".to_string(), 80.0),
+            ("--ui-dialog-available-height".to_string(), 36.0),
             ("--ui-dialog-anchor-width".to_string(), 40.0),
             ("--ui-dialog-anchor-height".to_string(), 16.0),
             ("--ui-dialog-content-width".to_string(), 30.0),
@@ -280,7 +280,7 @@ fn geometry_vars_publish_css_values_and_compatibility_aliases() {
             ),
             (
                 "--monoxus-dialog-available-height".to_string(),
-                "80px".to_string(),
+                "36px".to_string(),
             ),
             (
                 "--monoxus-dialog-anchor-width".to_string(),
@@ -315,7 +315,7 @@ fn geometry_vars_publish_css_values_and_compatibility_aliases() {
             ),
             (
                 "--radix-popover-content-available-height".to_string(),
-                "80px".to_string(),
+                "36px".to_string(),
             ),
             (
                 "--radix-popover-trigger-width".to_string(),

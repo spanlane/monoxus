@@ -8,9 +8,9 @@ use crate::foundation::{
         merge_global_attributes, merge_props, push_attr_opt, push_event_handler,
     },
     overlay::{
-        DismissBehavior, OverlayBranchContext, OverlayEscapeGuardContext, OverlayEscapeGuardFn,
-        PlacementAlign, PlacementSide, StickyStrategy, use_overlay_branch_provider,
-        use_register_parent_overlay_branches,
+        DismissBehavior, FloatingReadiness, OverlayBranchContext, OverlayEscapeGuardContext,
+        OverlayEscapeGuardFn, PlacementAlign, PlacementSide, StickyStrategy,
+        use_overlay_branch_provider, use_register_parent_overlay_branches,
     },
     state::DataState,
 };
@@ -592,6 +592,7 @@ pub fn PopoverContent(props: PopoverContentProps) -> Element {
 
     let wrapper_style = runtime.wrapper_style();
     let css_vars = runtime.content_css_custom_properties();
+    let is_measuring = runtime.content_readiness() == FloatingReadiness::Measuring;
 
     let title_id = (ctx.title_id)();
     let desc_id = (ctx.description_id)();
@@ -612,14 +613,16 @@ pub fn PopoverContent(props: PopoverContentProps) -> Element {
     let is_closed_state = *content.data_state() == DataState::Closed;
     let is_hidden = !force_mount && runtime.is_hidden();
 
-    let mut style_parts: Vec<&str> = Vec::with_capacity(2);
+    let mut style_parts: Vec<&str> = Vec::with_capacity(3);
     if !css_vars.trim().is_empty() {
         style_parts.push(css_vars.as_str());
     }
     let has_pointer_events = style
         .as_deref()
         .is_some_and(|s| s.contains("pointer-events:"));
-    if !is_open || is_closed_state {
+    if is_measuring {
+        style_parts.push("animation: none; opacity: 0; pointer-events: none;");
+    } else if !is_open || is_closed_state {
         style_parts.push("pointer-events: none;");
     } else if runtime.should_force_pointer_events_auto() && !has_pointer_events {
         style_parts.push("pointer-events: auto;");

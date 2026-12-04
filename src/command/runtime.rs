@@ -12,10 +12,9 @@ use crate::foundation::{
 
 use super::{
     relationships::CommandRelationships,
-    score::compute_command_score,
     state::{
         CommandRegistry, resolve_command_navigation, select_by_group, select_by_index,
-        select_by_item, select_first_valid_item, should_render_group, should_render_item,
+        select_by_item, should_render_group, should_render_item,
     },
     types::{CommandNavKey, CommandNavModifiers, CommandStateSnapshot},
 };
@@ -26,6 +25,9 @@ pub type CommandFilterCallback = Callback<(String, String, Vec<String>), f64>;
 pub struct CommandContext {
     pub relationships: Signal<CommandRelationships>,
     pub registry: Signal<CommandRegistry>,
+    pub filtered_rev: Signal<u64>,
+    pub(crate) pending_recompute: CopyValue<bool>,
+    pub(crate) recompute_request_rev: Signal<u64>,
     pub search: Signal<String>,
     pub value: Signal<String>,
     pub value_ctl: ControllableSignal<String>,
@@ -59,26 +61,62 @@ pub struct CommandGroupContext {
 }
 
 impl CommandContext {
+    pub(crate) fn schedule_recompute_filtered(&mut self) {
+        let already_pending = self
+            .pending_recompute
+            .try_read()
+            .map(|p| *p)
+            .unwrap_or(true);
+        if already_pending {
+            return;
+        }
+        if let Ok(mut pending) = self.pending_recompute.try_write() {
+            *pending = true;
+        } else {
+            return;
+        }
+        if let Ok(mut rev) = self.recompute_request_rev.try_write() {
+            *rev = rev.wrapping_add(1);
+        }
+    }
+
+    pub(crate) fn flush_pending_recompute(&mut self) {
+        let is_pending = self
+            .pending_recompute
+            .try_read()
+            .map(|p| *p)
+            .unwrap_or(false);
+        if !is_pending {
+            return;
+        }
+        self.recompute_filtered(false);
+    }
+
     pub fn recompute_filtered(&mut self, force_select_first: bool) {
+        let _ = self.pending_recompute.try_write().map(|mut p| *p = false);
         let search = self.search.peek().clone();
         let should_filter = *self.should_filter.peek();
         let custom_filter = self.filter.try_read().ok().and_then(|f| *f);
 
-        {
-            let mut reg = self.registry.write();
+        if let Ok(mut reg) = self.registry.try_write() {
             if let Some(cb) = custom_filter {
                 reg.recompute_filtered(&search, should_filter, |val, q, kws| {
                     cb.call((val.to_string(), q.to_string(), kws.to_vec()))
                 });
             } else {
-                reg.recompute_filtered(&search, should_filter, compute_command_score);
+                reg.recompute_filtered_default(&search, should_filter);
             }
+        }
+        if let Ok(mut rev) = self.filtered_rev.try_write() {
+            *rev = rev.wrapping_add(1);
         }
 
         if force_select_first {
             let first = {
                 let reg = self.registry.peek();
-                select_first_valid_item(&reg, &search, should_filter).unwrap_or_default()
+                reg.first_valid_item(&search, should_filter)
+                    .map(|it| it.value.clone())
+                    .unwrap_or_default()
             };
             if *self.value.peek() != first {
                 self.set_value(first, true);
@@ -170,15 +208,16 @@ impl CommandContext {
             let reg = self.registry.peek();
             !current.is_empty()
                 && reg
-                    .valid_items(&search, should_filter)
-                    .iter()
-                    .any(|it| it.value == current)
+                    .valid_item_dom_id(&current, &search, should_filter)
+                    .is_some()
         };
 
         if !is_current_valid {
             let first = {
                 let reg = self.registry.peek();
-                select_first_valid_item(&reg, &search, should_filter).unwrap_or_default()
+                reg.first_valid_item(&search, should_filter)
+                    .map(|it| it.value.clone())
+                    .unwrap_or_default()
             };
             if *self.value.peek() != first {
                 self.set_value(first, prevent_scroll);
@@ -196,96 +235,65 @@ impl CommandContext {
         keywords: Vec<String>,
         on_select: Option<EventHandler<()>>,
     ) {
-        let normalized = value.trim().to_string();
+        let normalized = value.trim();
         if normalized.is_empty() {
             return;
         }
         if let Some(handler) = on_select {
             self.select_handlers
                 .write()
-                .insert(normalized.clone(), handler);
-        } else {
-            self.select_handlers.write().remove(&normalized);
+                .insert(normalized.to_string(), handler);
+        } else if self.select_handlers.peek().contains_key(normalized) {
+            self.select_handlers.write().remove(normalized);
         }
 
-        let cleaned_keywords: Vec<String> = keywords
-            .iter()
-            .map(|k| k.trim().to_string())
-            .filter(|k| !k.is_empty())
-            .collect();
-
-        let existing_matches = self.registry.peek().items().iter().any(|it| {
-            it.value == normalized
-                && it.dom_id == dom_id
-                && it.group_value == group_value
-                && it.disabled == disabled
-                && it.force_mount == force_mount
-                && it.keywords == cleaned_keywords
-        });
+        let existing_matches = self
+            .registry
+            .peek()
+            .item_by_value(normalized)
+            .is_some_and(|it| {
+                it.dom_id == dom_id
+                    && it.group_value == group_value
+                    && it.disabled == disabled
+                    && it.force_mount == force_mount
+                    && it
+                        .keywords
+                        .iter()
+                        .map(String::as_str)
+                        .eq(keywords.iter().map(|k| k.trim()).filter(|k| !k.is_empty()))
+            });
 
         if !existing_matches {
             self.registry.write().register_item(
-                normalized,
+                normalized.to_string(),
                 dom_id,
                 group_value,
                 disabled,
                 force_mount,
-                cleaned_keywords,
+                keywords,
             );
-            self.recompute_filtered(false);
+            self.schedule_recompute_filtered();
         }
     }
 
     pub fn unregister_item(&mut self, value: &str) {
-        let normalized = value.trim().to_string();
+        let normalized = value.trim();
+        if normalized.is_empty() {
+            return;
+        }
         if let Ok(mut handlers) = self.select_handlers.try_write() {
-            handlers.remove(&normalized);
+            handlers.remove(normalized);
         }
         if let Ok(mut links) = self.link_items.try_write() {
-            links.remove(&normalized);
+            links.remove(normalized);
         }
         let removed = if let Ok(mut reg) = self.registry.try_write() {
-            reg.unregister_item(&normalized)
+            reg.unregister_item(normalized)
         } else {
             false
         };
         if removed {
-            let search = self
-                .search
-                .try_peek()
-                .map(|s| s.clone())
-                .unwrap_or_default();
-            let should_filter = self.should_filter.try_peek().map(|b| *b).unwrap_or(true);
-            let custom_filter = self.filter.try_read().ok().and_then(|f| *f);
-            if let Ok(mut reg) = self.registry.try_write() {
-                if let Some(cb) = custom_filter {
-                    reg.recompute_filtered(&search, should_filter, |val, q, kws| {
-                        cb.call((val.to_string(), q.to_string(), kws.to_vec()))
-                    });
-                } else {
-                    reg.recompute_filtered(&search, should_filter, compute_command_score);
-                }
-            }
-            let next_selection = if let (Ok(current), Ok(reg)) =
-                (self.value.try_peek(), self.registry.try_peek())
-            {
-                let current_val = current.clone();
-                let still_valid = !current_val.is_empty()
-                    && reg
-                        .valid_items(&search, should_filter)
-                        .iter()
-                        .any(|it| it.value == current_val);
-                if !still_valid {
-                    Some(select_first_valid_item(&reg, &search, should_filter).unwrap_or_default())
-                } else {
-                    None
-                }
-            } else {
-                None
-            };
-            if let Some(next) = next_selection {
-                self.value_ctl.set(next);
-            }
+            self.schedule_recompute_filtered();
         }
     }
 
@@ -296,35 +304,44 @@ impl CommandContext {
         heading_id: Option<String>,
         force_mount: bool,
     ) {
-        let normalized = value.trim().to_string();
+        let normalized = value.trim();
         if normalized.is_empty() {
             return;
         }
-        let existing_matches = self.registry.peek().groups().iter().any(|g| {
-            g.value == normalized
-                && g.dom_id == dom_id
-                && (heading_id.is_none() || g.heading_id == heading_id)
-                && g.force_mount == force_mount
-        });
+        let existing_matches = self
+            .registry
+            .peek()
+            .group_by_value(normalized)
+            .is_some_and(|g| {
+                g.dom_id == dom_id
+                    && (heading_id.is_none() || g.heading_id == heading_id)
+                    && g.force_mount == force_mount
+            });
         if !existing_matches {
-            self.registry
-                .write()
-                .register_group(normalized, dom_id, heading_id, force_mount);
-            self.recompute_filtered(false);
+            self.registry.write().register_group(
+                normalized.to_string(),
+                dom_id,
+                heading_id,
+                force_mount,
+            );
+            self.schedule_recompute_filtered();
         }
     }
 
     pub fn unregister_group(&mut self, value: &str) {
-        if let Ok(mut reg) = self.registry.try_write() {
-            reg.unregister_group(value);
+        let removed = if let Ok(mut reg) = self.registry.try_write() {
+            reg.unregister_group(value)
+        } else {
+            false
+        };
+        if removed {
+            self.schedule_recompute_filtered();
         }
     }
 
     pub fn set_group_heading(&mut self, group_value: &str, heading_id: Option<String>) {
         let already_matches = self.registry.try_peek().ok().is_some_and(|reg| {
-            reg.groups()
-                .iter()
-                .find(|g| g.value == group_value.trim())
+            reg.group_by_value(group_value)
                 .is_some_and(|g| g.heading_id == heading_id)
         });
         if !already_matches && let Ok(mut reg) = self.registry.try_write() {
@@ -339,11 +356,11 @@ impl CommandContext {
         }
         let search = self.search.read().clone();
         let should_filter = *self.should_filter.read();
-        let reg = self.registry.read();
-        reg.ranked_visible_items(&search, should_filter)
-            .into_iter()
-            .find(|it| it.value == val)
-            .map(|it| it.dom_id.clone())
+        let _ = *self.filtered_rev.read();
+        self.registry
+            .peek()
+            .visible_item_dom_id(&val, &search, should_filter)
+            .map(str::to_string)
     }
 
     pub fn should_render_item_value(
@@ -352,9 +369,19 @@ impl CommandContext {
         item_force_mount: bool,
         group_force_mount: bool,
     ) -> bool {
-        let search = self.search.read();
+        if item_force_mount || group_force_mount {
+            return true;
+        }
         let should_filter = *self.should_filter.read();
-        let reg = self.registry.read();
+        if !should_filter {
+            return true;
+        }
+        let search = self.search.read();
+        if search.is_empty() {
+            return true;
+        }
+        let _ = *self.filtered_rev.read();
+        let reg = self.registry.peek();
         let score = reg.item_score(value);
         should_render_item(
             item_force_mount,
@@ -366,32 +393,50 @@ impl CommandContext {
     }
 
     pub fn should_render_group_value(&self, group_value: &str, group_force_mount: bool) -> bool {
-        let search = self.search.read();
+        if group_force_mount {
+            return true;
+        }
         let should_filter = *self.should_filter.read();
-        let reg = self.registry.read();
+        if !should_filter {
+            return true;
+        }
+        let search = self.search.read();
+        if search.is_empty() {
+            return true;
+        }
+        let _ = *self.filtered_rev.read();
+        let reg = self.registry.peek();
         let visible = reg.is_group_visible(group_value);
         should_render_group(group_force_mount, should_filter, &search, visible)
     }
 
     pub fn item_visual_order(&self, value: &str) -> Option<usize> {
-        let search = self.search.read();
         let should_filter = *self.should_filter.read();
-        if !should_filter || search.is_empty() {
+        if !should_filter {
             return None;
         }
+        let search = self.search.read();
+        if search.is_empty() {
+            return None;
+        }
+        let _ = *self.filtered_rev.read();
         self.registry
-            .read()
+            .peek()
             .item_visual_order(value, &search, should_filter)
     }
 
     pub fn group_visual_order(&self, group_value: &str) -> Option<usize> {
-        let search = self.search.read();
         let should_filter = *self.should_filter.read();
-        if !should_filter || search.is_empty() {
+        if !should_filter {
             return None;
         }
+        let search = self.search.read();
+        if search.is_empty() {
+            return None;
+        }
+        let _ = *self.filtered_rev.read();
         self.registry
-            .read()
+            .peek()
             .group_visual_order(group_value, &search, should_filter)
     }
 
@@ -455,10 +500,8 @@ impl CommandContext {
         let should_filter = *self.should_filter.peek();
         let dom_id = {
             let reg = self.registry.peek();
-            reg.valid_items(&search, should_filter)
-                .into_iter()
-                .find(|it| it.value == current)
-                .map(|it| it.dom_id.clone())
+            reg.valid_item_dom_id(&current, &search, should_filter)
+                .map(str::to_string)
         };
         let Some(dom_id) = dom_id else {
             return false;

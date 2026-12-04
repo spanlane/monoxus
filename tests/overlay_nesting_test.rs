@@ -492,19 +492,28 @@ fn native_floating_overlay_clamps_tall_flipped_content_inside_800x600_viewport()
 
         let geom = placement.geometry();
         assert!(
-            geom.y() >= 8.0,
-            "flipped tall popover must clamp y >= 8.0, got {}",
-            geom.y()
+            geom.x() >= 8.0 && geom.x() + geom.content_width() <= 792.0,
+            "shifted popover x must stay within [8, 792], got x={} width={}",
+            geom.x(),
+            geom.content_width()
         );
         assert!(
-            geom.y() + geom.content_height() <= 592.0,
-            "clamped popover bottom {} must stay within 592.0",
-            geom.y() + geom.content_height()
-        );
-        assert!(
-            geom.available_height() <= 584.0 && geom.available_height() < 600.0,
-            "available_height must reflect remaining side space (<= 584.0), got {}",
+            geom.available_height() > 0.0 && geom.available_height() <= 272.0,
+            "available_height must reflect remaining space on the resolved side (<= 272.0), got {}",
             geom.available_height()
         );
+        match placement.side() {
+            PlacementSide::Bottom => assert!(
+                geom.y() >= 318.0,
+                "bottom-placed popover must stay below trigger bottom (318.0), got {}",
+                geom.y()
+            ),
+            PlacementSide::Top => assert!(
+                geom.y() + geom.content_height() <= 280.0,
+                "top-placed popover must stay above trigger top (280.0), got bottom {}",
+                geom.y() + geom.content_height()
+            ),
+            other => panic!("expected Top or Bottom placement, got {other:?}"),
+        }
     });
 }

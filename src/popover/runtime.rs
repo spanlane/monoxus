@@ -397,6 +397,8 @@ fn use_popover_runtime_inner(
             modal_keep_ids.push(branch.clone());
         }
     }
+    let wants_scroll_lock = effective_scroll_lock.is_enabled();
+    let modal_layer_active = popover.is_open() && (is_modal || wants_scroll_lock);
     let modal_config = ModalLayerConfig {
         lock_id: popover.relationships().root_id().to_owned(),
         keep_ids: modal_keep_ids,
@@ -405,11 +407,11 @@ fn use_popover_runtime_inner(
         } else {
             ModalShieldPolicy::None
         },
-        prevent_scroll: is_modal && effective_scroll_lock.is_enabled(),
-        prevent_body_pointer_events: effective_pbpe,
+        prevent_scroll: wants_scroll_lock,
+        prevent_body_pointer_events: is_modal && effective_pbpe,
         restore_delay: effective_scroll_lock.restore_delay(),
     };
-    let modal = use_modal_layer(popover.is_open() && is_modal, modal_config);
+    let modal = use_modal_layer(modal_layer_active, modal_config);
 
     let open_focus_policy = open_focus_override
         .read()
