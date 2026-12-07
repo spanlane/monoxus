@@ -386,7 +386,12 @@ fn use_popover_runtime_inner(
     }
 
     let dynamic_branches = dismiss.branches_signal().read().clone();
-    let mut modal_keep_ids = vec![effective_wrapper_id, effective_content_id.clone()];
+    let portal_id = popover.relationships().scope().qualify("portal");
+    let mut modal_keep_ids = vec![
+        effective_wrapper_id,
+        effective_content_id.clone(),
+        portal_id,
+    ];
     for branch in popover.lifecycle().dismiss_layer().branches() {
         if !modal_keep_ids.contains(branch) {
             modal_keep_ids.push(branch.clone());

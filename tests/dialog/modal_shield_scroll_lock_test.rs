@@ -720,4 +720,100 @@ mod native_tests {
             "Second Escape must close parent Dialog"
         );
     }
+
+    #[component]
+    fn ModalDialogWithNestedTeleportedPopoverScenario() -> Element {
+        let mut dialog_open = use_signal(|| false);
+        let mut popover_open = use_signal(|| false);
+
+        rsx! {
+            div {
+                id: "nested-reshield-host",
+                style: "display: contents;",
+                div { id: "nested-reshield-external", "Outside background" }
+                DialogRoot {
+                    id: "nested-reshield-dialog",
+                    open: dialog_open(),
+                    on_open_change: move |v| dialog_open.set(v),
+                    DialogTrigger { id: "nested-reshield-dialog-trigger", "Open Dialog" }
+                    DialogPortal {
+                        DialogOverlay { id: "nested-reshield-dialog-overlay" }
+                        DialogContent {
+                            id: "nested-reshield-dialog-content",
+                            DialogTitle { "Outer Modal Dialog" }
+                            PopoverRoot {
+                                id: "nested-reshield-popover",
+                                modal: true,
+                                open: popover_open(),
+                                on_open_change: move |v| popover_open.set(v),
+                                PopoverTrigger { id: "nested-reshield-popover-trigger", "Open Popover" }
+                                PopoverPortal {
+                                    PopoverContent {
+                                        id: "nested-reshield-popover-content",
+                                        PopoverClose { id: "nested-reshield-popover-close", "Close Popover" }
+                                    }
+                                }
+                            }
+                            DialogClose { id: "nested-reshield-dialog-close", "Close Dialog" }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn test_native_modal_dialog_with_nested_teleported_popover_reshields_without_leaks() {
+        let _lock = NATIVE_TEST_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+        let mut harness = mount_native_scenario(ModalDialogWithNestedTeleportedPopoverScenario);
+
+        let ext_id = harness.node("#nested-reshield-external");
+
+        // 1. Open outer modal Dialog -> external sibling is shielded.
+        click_and_pump(&mut harness, "#nested-reshield-dialog-trigger");
+        advance_frame_and_pump(&mut harness, 0.02);
+        {
+            let base = harness.base();
+            let ext = base.get_node(ext_id).unwrap();
+            assert_eq!(ext.attr("aria-hidden".into()), Some("true"));
+            assert!(ext.attr("inert".into()).is_some());
+        }
+
+        // 2. Open nested modal Popover whose PopoverPortal teleports to <body> ->
+        //    PortalTeleportReshieldContext brackets teleport; popover content remains
+        //    unshielded while external sibling stays shielded.
+        click_and_pump(&mut harness, "#nested-reshield-popover-trigger");
+        advance_frame_and_pump(&mut harness, 0.02);
+        {
+            let pop_cid = harness.node("#nested-reshield-popover-content");
+            let base = harness.base();
+            let ext = base.get_node(ext_id).unwrap();
+            assert_eq!(ext.attr("aria-hidden".into()), Some("true"));
+            assert!(ext.attr("inert".into()).is_some());
+
+            let pop = base.get_node(pop_cid).unwrap();
+            assert_eq!(pop.attr("aria-hidden".into()), None);
+            assert_eq!(pop.attr("inert".into()), None);
+        }
+
+        // 3. Close nested Popover -> outer Dialog shield still protects external sibling.
+        click_and_pump(&mut harness, "#nested-reshield-popover-close");
+        advance_frame_and_pump(&mut harness, 0.25);
+        {
+            let base = harness.base();
+            let ext = base.get_node(ext_id).unwrap();
+            assert_eq!(ext.attr("aria-hidden".into()), Some("true"));
+            assert!(ext.attr("inert".into()).is_some());
+        }
+
+        // 4. Close outer Dialog -> external sibling is completely restored (zero ref-count leak).
+        click_and_pump(&mut harness, "#nested-reshield-dialog-close");
+        advance_frame_and_pump(&mut harness, 0.25);
+        {
+            let base = harness.base();
+            let ext = base.get_node(ext_id).unwrap();
+            assert_eq!(ext.attr("aria-hidden".into()), None);
+            assert_eq!(ext.attr("inert".into()), None);
+        }
+    }
 }

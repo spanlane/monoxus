@@ -4,13 +4,14 @@ use dioxus::{core::ScopeId, prelude::*};
 
 use super::{
     DismissBehavior, DismissCallbacks, DismissConfig, DismissEvent, DismissLayer, FloatingLayer,
-    FloatingReadiness, FocusGuards, FocusScope, GeometryVars, OutsidePressPolicy,
-    OverlayCoordinator, OverlayLayerSpec, PlacementAlign, PlacementSide, PortalHost, Presence,
-    PresenceController, PresenceState, Rect, Size, active_overlay_layers_snapshot,
-    dispatch_central_escape_event_for_test, ensure_active_overlay_layer,
-    is_overlay_escape_consumed, is_topmost_overlay_layer, mark_overlay_escape_consumed,
-    register_overlay_escape_handler, reset_overlay_coordinator_for_test, sync_overlay_layer_spec,
-    unregister_active_overlay_layer, use_dismissable_layer, use_overlay_layer_registration,
+    FloatingReadiness, FocusGuards, FocusScope, GeometryVars, ModalLayerConfig, ModalLayerHandle,
+    ModalShieldPolicy, OutsidePressPolicy, OverlayCoordinator, OverlayLayerSpec, PlacementAlign,
+    PlacementSide, PortalHost, Presence, PresenceController, PresenceState, Rect, Size,
+    active_overlay_layers_snapshot, dispatch_central_escape_event_for_test,
+    ensure_active_overlay_layer, is_overlay_escape_consumed, is_topmost_overlay_layer,
+    mark_overlay_escape_consumed, register_overlay_escape_handler,
+    reset_overlay_coordinator_for_test, sync_overlay_layer_spec, unregister_active_overlay_layer,
+    use_dismissable_layer, use_modal_layer, use_overlay_layer_registration,
 };
 use crate::foundation::shared::Direction;
 
@@ -829,4 +830,299 @@ fn sloppy_pointer_down_defer_otherwise_ignore_and_rename_layer_branch_merge() {
         "target-layer",
         &["unrelated".to_string(), "branch-only-old".to_string()]
     ));
+}
+
+// ---------------------------------------------------------------------------
+// P6.1 PortalTeleportReshieldContext Chaining & Bracket Failure-Mode Tests
+// ---------------------------------------------------------------------------
+
+#[derive(Clone, Props)]
+struct ReshieldChainLeafProps {
+    captured_ctx: Rc<RefCell<Option<super::focus::PortalTeleportReshieldContext>>>,
+}
+
+impl PartialEq for ReshieldChainLeafProps {
+    fn eq(&self, other: &Self) -> bool {
+        Rc::ptr_eq(&self.captured_ctx, &other.captured_ctx)
+    }
+}
+
+#[component]
+fn ReshieldChainLeaf(props: ReshieldChainLeafProps) -> Element {
+    let ctx = try_use_context::<super::focus::PortalTeleportReshieldContext>();
+    *props.captured_ctx.borrow_mut() = ctx;
+    rsx! {}
+}
+
+#[derive(Clone, Props)]
+struct ReshieldChainScenarioProps {
+    recorded_handles: Rc<RefCell<Vec<ModalLayerHandle>>>,
+    captured_ctx: Rc<RefCell<Option<super::focus::PortalTeleportReshieldContext>>>,
+    outer_keep_ids: Vec<String>,
+    inner_keep_ids: Vec<String>,
+}
+
+impl PartialEq for ReshieldChainScenarioProps {
+    fn eq(&self, other: &Self) -> bool {
+        Rc::ptr_eq(&self.recorded_handles, &other.recorded_handles)
+            && Rc::ptr_eq(&self.captured_ctx, &other.captured_ctx)
+            && self.outer_keep_ids == other.outer_keep_ids
+            && self.inner_keep_ids == other.inner_keep_ids
+    }
+}
+
+#[component]
+fn ReshieldChainInnerModal(props: ReshieldChainScenarioProps) -> Element {
+    let inner = use_modal_layer(
+        true,
+        ModalLayerConfig {
+            lock_id: "fm-p6-inner".to_string(),
+            keep_ids: props.inner_keep_ids.clone(),
+            shield_policy: ModalShieldPolicy::InertAndAriaHidden,
+            prevent_scroll: false,
+            prevent_body_pointer_events: false,
+            restore_delay: None,
+        },
+    );
+    {
+        let mut rec = props.recorded_handles.borrow_mut();
+        if !rec.contains(&inner) {
+            rec.push(inner);
+        }
+    }
+    rsx! {
+        ReshieldChainLeaf { captured_ctx: Rc::clone(&props.captured_ctx) }
+    }
+}
+
+#[component]
+fn ReshieldChainIntermediateNonShielding(props: ReshieldChainScenarioProps) -> Element {
+    let mid = use_modal_layer(
+        false,
+        ModalLayerConfig {
+            lock_id: "fm-p6-mid".to_string(),
+            keep_ids: vec!["fm-p6-mid-content".to_string()],
+            shield_policy: ModalShieldPolicy::None,
+            prevent_scroll: false,
+            prevent_body_pointer_events: false,
+            restore_delay: None,
+        },
+    );
+    {
+        let mut rec = props.recorded_handles.borrow_mut();
+        if !rec.contains(&mid) {
+            rec.push(mid);
+        }
+    }
+    rsx! {
+        ReshieldChainInnerModal {
+            recorded_handles: Rc::clone(&props.recorded_handles),
+            captured_ctx: Rc::clone(&props.captured_ctx),
+            outer_keep_ids: props.outer_keep_ids.clone(),
+            inner_keep_ids: props.inner_keep_ids.clone(),
+        }
+    }
+}
+
+#[component]
+fn ReshieldChainOuterModal(props: ReshieldChainScenarioProps) -> Element {
+    let outer = use_modal_layer(
+        true,
+        ModalLayerConfig {
+            lock_id: "fm-p6-outer".to_string(),
+            keep_ids: props.outer_keep_ids.clone(),
+            shield_policy: ModalShieldPolicy::InertAndAriaHidden,
+            prevent_scroll: false,
+            prevent_body_pointer_events: false,
+            restore_delay: None,
+        },
+    );
+    {
+        let mut rec = props.recorded_handles.borrow_mut();
+        if !rec.contains(&outer) {
+            rec.push(outer);
+        }
+    }
+    rsx! {
+        ReshieldChainIntermediateNonShielding {
+            recorded_handles: Rc::clone(&props.recorded_handles),
+            captured_ctx: Rc::clone(&props.captured_ctx),
+            outer_keep_ids: props.outer_keep_ids.clone(),
+            inner_keep_ids: props.inner_keep_ids.clone(),
+        }
+    }
+}
+
+#[test]
+fn fm_p6_portal_teleport_reshield_context_chains_across_non_shielding_and_nested_modals() {
+    let recorded_handles = Rc::new(RefCell::new(Vec::new()));
+    let captured_ctx = Rc::new(RefCell::new(None));
+
+    let mut dom = VirtualDom::new_with_props(
+        ReshieldChainOuterModal,
+        ReshieldChainScenarioProps {
+            recorded_handles: Rc::clone(&recorded_handles),
+            captured_ctx: Rc::clone(&captured_ctx),
+            outer_keep_ids: vec!["fm-p6-outer-content".to_string()],
+            inner_keep_ids: vec!["fm-p6-inner-content".to_string()],
+        },
+    );
+    dom.rebuild_in_place();
+    dom.render_immediate(&mut dioxus::core::NoOpMutations);
+
+    let handles = recorded_handles.borrow().clone();
+    assert_eq!(
+        handles.len(),
+        3,
+        "expected outer, non-shielding intermediate, and inner modal handles"
+    );
+
+    let ctx = captured_ctx
+        .borrow()
+        .clone()
+        .expect("leaf must observe chained PortalTeleportReshieldContext");
+    assert!(
+        ctx.0.as_slice() == handles.as_slice(),
+        "PortalTeleportReshieldContext must preserve outer-to-inner chain without shadowing"
+    );
+
+    // Bracket release/reshield while mounted must succeed cleanly.
+    ctx.release_all_sync();
+    ctx.reshield_all_sync();
+
+    // After dropping VirtualDom (marking `alive = false` and dropping handles),
+    // release_all_sync / reshield_all_sync must remain panic-free no-ops.
+    drop(dom);
+    ctx.release_all_sync();
+    ctx.reshield_all_sync();
+}
+
+#[cfg(feature = "native")]
+#[test]
+fn fm_p6_native_reshield_bracket_reparent_zero_refcount_leaks_and_dropped_ancestor_safety() {
+    use blitz_dom::{Attribute, BaseDocument, DocumentConfig, LocalName, QualName, ns};
+    use oxidase::dom::Document;
+
+    let qname = |tag: &'static str| QualName::new(None, ns!(html), LocalName::from(tag));
+    let attr = |name: &'static str, val: &str| Attribute {
+        name: QualName::new(None, ns!(), LocalName::from(name)),
+        value: val.to_string(),
+    };
+
+    let base_doc = Rc::new(RefCell::new(BaseDocument::new(DocumentConfig::default())));
+    let (ext_id, inner_portal_id, inner_content_id) = {
+        let mut base = base_doc.borrow_mut();
+        let root_id = base.root_node().id;
+        let mut mutator = base.mutate();
+        let html = mutator.create_element(qname("html"), vec![]);
+        let body = mutator.create_element(qname("body"), vec![]);
+        let external = mutator.create_element(qname("div"), vec![attr("id", "p6-ext-sibling")]);
+        let outer_content =
+            mutator.create_element(qname("div"), vec![attr("id", "p6-outer-content")]);
+        let inner_portal =
+            mutator.create_element(qname("div"), vec![attr("id", "p6-inner-portal")]);
+        let inner_content =
+            mutator.create_element(qname("div"), vec![attr("id", "p6-inner-content")]);
+        mutator.append_children(inner_portal, &[inner_content]);
+        mutator.append_children(outer_content, &[inner_portal]);
+        mutator.append_children(body, &[external, outer_content]);
+        mutator.append_children(html, &[body]);
+        mutator.append_children(root_id, &[html]);
+        (external, inner_portal, inner_content)
+    };
+
+    let doc = Document::from_base(base_doc.clone());
+    Document::with_current(doc, || {
+        let recorded_handles = Rc::new(RefCell::new(Vec::new()));
+        let captured_ctx = Rc::new(RefCell::new(None));
+
+        let mut dom = VirtualDom::new_with_props(
+            ReshieldChainOuterModal,
+            ReshieldChainScenarioProps {
+                recorded_handles: Rc::clone(&recorded_handles),
+                captured_ctx: Rc::clone(&captured_ctx),
+                outer_keep_ids: vec![
+                    "p6-outer-content".to_string(),
+                    "p6-inner-portal".to_string(),
+                ],
+                inner_keep_ids: vec![
+                    "p6-inner-content".to_string(),
+                    "p6-inner-portal".to_string(),
+                ],
+            },
+        );
+        dom.rebuild_in_place();
+        dom.render_immediate(&mut dioxus::core::NoOpMutations);
+
+        let ctx = captured_ctx
+            .borrow()
+            .clone()
+            .expect("leaf must observe chained PortalTeleportReshieldContext");
+        assert_eq!(ctx.0.len(), 3);
+
+        // Before teleport bracket: external sibling is shielded by outer + inner modals.
+        {
+            let base = base_doc.borrow();
+            let ext = base.get_node(ext_id).unwrap();
+            assert_eq!(ext.attr("aria-hidden".into()), Some("true"));
+            assert!(ext.attr("inert".into()).is_some());
+        }
+
+        // Step 1: LIFO release clears both shield guards with zero ref-count leak.
+        ctx.release_all_sync();
+        {
+            let base = base_doc.borrow();
+            let ext = base.get_node(ext_id).unwrap();
+            assert_eq!(ext.attr("aria-hidden".into()), None);
+            assert_eq!(ext.attr("inert".into()), None);
+        }
+
+        // Step 2: Reparent inner portal to <body> via real portal teleport.
+        crate::foundation::browser::teleport_element_to_host("p6-inner-portal", None);
+
+        // Step 3: Outer-to-inner reshield re-applies shielding to external sibling
+        // while keeping the teleported inner portal and content unshielded.
+        ctx.reshield_all_sync();
+        {
+            let base = base_doc.borrow();
+            let ext = base.get_node(ext_id).unwrap();
+            assert_eq!(ext.attr("aria-hidden".into()), Some("true"));
+            assert!(ext.attr("inert".into()).is_some());
+
+            let portal = base.get_node(inner_portal_id).unwrap();
+            assert_eq!(portal.attr("aria-hidden".into()), None);
+            assert_eq!(portal.attr("inert".into()), None);
+
+            let content = base.get_node(inner_content_id).unwrap();
+            assert_eq!(content.attr("aria-hidden".into()), None);
+            assert_eq!(content.attr("inert".into()), None);
+        }
+
+        // Step 4: Dropping the VirtualDom releases all shields cleanly (zero ref-count leaks)
+        // and sets `alive = false` on every handle; subsequent reshield_all_sync must be a no-op.
+        drop(dom);
+        {
+            let base = base_doc.borrow();
+            let ext = base.get_node(ext_id).unwrap();
+            assert_eq!(ext.attr("aria-hidden".into()), None);
+            assert_eq!(ext.attr("inert".into()), None);
+        }
+
+        ctx.release_all_sync();
+        ctx.reshield_all_sync();
+        {
+            let base = base_doc.borrow();
+            let ext = base.get_node(ext_id).unwrap();
+            assert_eq!(
+                ext.attr("aria-hidden".into()),
+                None,
+                "dropped handles (`alive == false`) must never re-apply aria-hidden"
+            );
+            assert_eq!(
+                ext.attr("inert".into()),
+                None,
+                "dropped handles (`alive == false`) must never re-apply inert"
+            );
+        }
+    });
 }

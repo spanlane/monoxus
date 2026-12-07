@@ -1,3 +1,5 @@
+use std::rc::Rc;
+
 use dioxus::prelude::*;
 
 pub use ui_sdk::foundation::overlay::focus::*;
@@ -68,6 +70,9 @@ impl ModalLayerConfig {
 /// Zero-overhead `Copy` handle returned by [`use_modal_layer`].
 #[derive(Clone, Copy, PartialEq)]
 pub struct ModalLayerHandle {
+    alive: CopyValue<bool>,
+    active: CopyValue<bool>,
+    config: CopyValue<ModalLayerConfig>,
     shield_guard: CopyValue<Option<ModalShieldGuard>>,
     scroll_lock_held: CopyValue<bool>,
     pointer_lock_held: CopyValue<bool>,
@@ -79,11 +84,43 @@ impl ModalLayerHandle {
         is_modal_pointer_lock_active()
     }
 
-    /// Immediately releases external DOM shielding, scroll lock, and render-time pointer lock.
-    pub fn release(&self) {
+    /// Releases only the external DOM shield guard, preserving scroll and pointer locks.
+    pub(crate) fn release_shield_sync(&self) {
         let mut shield_slot = self.shield_guard;
         let old_shield = shield_slot.try_write().ok().and_then(|mut w| w.take());
         drop(old_shield);
+    }
+
+    /// Re-applies external DOM shielding synchronously if this layer is still alive and active.
+    pub(crate) fn reshield_sync(&self) {
+        let is_alive = self.alive.try_read().map(|g| *g).unwrap_or(false);
+        let is_active = self.active.try_read().map(|g| *g).unwrap_or(false);
+        if !is_alive || !is_active {
+            return;
+        }
+        let Ok(cur_cfg) = self.config.try_read().map(|g| g.clone()) else {
+            return;
+        };
+        let mut shield_slot = self.shield_guard;
+        let old = shield_slot.try_write().ok().and_then(|mut w| w.take());
+        drop(old);
+        if let Some(mode) = cur_cfg.shield_policy.to_shield_mode() {
+            let keep_refs: Vec<&str> = cur_cfg
+                .keep_ids
+                .iter()
+                .filter(|id| !id.is_empty())
+                .map(String::as_str)
+                .collect();
+            let next_guard = shield_external_dom(&keep_refs, mode);
+            if let Ok(mut w) = shield_slot.try_write() {
+                *w = Some(next_guard);
+            }
+        }
+    }
+
+    /// Immediately releases external DOM shielding, scroll lock, and render-time pointer lock.
+    pub fn release(&self) {
+        self.release_shield_sync();
 
         let mut sl_slot = self.scroll_lock_held;
         let was_scroll_locked = sl_slot
@@ -116,14 +153,43 @@ impl ModalLayerHandle {
     }
 }
 
+/// Chained context of enclosing [`ModalLayerHandle`]s (outer-to-inner) consumed by
+/// [`super::use_portal_teleport`] to bracket DOM portal reparenting with LIFO shield
+/// release and outer-to-inner reshielding.
+#[derive(Clone, PartialEq)]
+pub(crate) struct PortalTeleportReshieldContext(pub(crate) Rc<Vec<ModalLayerHandle>>);
+
+impl PortalTeleportReshieldContext {
+    pub(crate) fn release_all_sync(&self) {
+        for handle in self.0.iter().rev() {
+            handle.release_shield_sync();
+        }
+    }
+
+    pub(crate) fn reshield_all_sync(&self) {
+        for handle in self.0.iter() {
+            handle.reshield_sync();
+        }
+    }
+}
+
 /// Shared modal layer hook coordinating external DOM shielding via `browser::shield_external_dom`,
 /// body scroll lock, and render-time `MODAL_POINTER_LOCK_COUNT` (`radix#4105`).
 pub fn use_modal_layer(active: bool, config: ModalLayerConfig) -> ModalLayerHandle {
+    let mut alive = use_hook(|| CopyValue::new(true));
+    let mut active_slot = use_hook(|| CopyValue::new(active));
+    let mut config_slot = use_hook(|| CopyValue::new(config.clone()));
     let mut shield_guard = use_hook(|| CopyValue::new(Option::<ModalShieldGuard>::None));
     let scroll_lock_held = use_hook(|| CopyValue::new(false));
     let mut pointer_lock_held = use_hook(|| CopyValue::new(false));
     let mut lock_id_slot = use_hook(|| CopyValue::new(config.lock_id.clone()));
 
+    if active_slot.try_read().is_ok_and(|cur| *cur != active) {
+        active_slot.set(active);
+    }
+    if config_slot.try_read().is_ok_and(|cur| *cur != config) {
+        config_slot.set(config.clone());
+    }
     if lock_id_slot
         .try_read()
         .is_ok_and(|cur| cur.as_str() != config.lock_id.as_str())
@@ -149,11 +215,24 @@ pub fn use_modal_layer(active: bool, config: ModalLayerConfig) -> ModalLayerHand
     }
 
     let handle = ModalLayerHandle {
+        alive,
+        active: active_slot,
+        config: config_slot,
         shield_guard,
         scroll_lock_held,
         pointer_lock_held,
         lock_id: lock_id_slot,
     };
+
+    let parent = use_hook(|| try_consume_context::<PortalTeleportReshieldContext>());
+    let _reshield_ctx = use_context_provider(|| {
+        let mut chain = parent
+            .as_ref()
+            .map(|ctx| (*ctx.0).clone())
+            .unwrap_or_default();
+        chain.push(handle);
+        PortalTeleportReshieldContext(Rc::new(chain))
+    });
 
     use_effect(use_reactive(
         (&active, &config),
@@ -221,6 +300,9 @@ pub fn use_modal_layer(active: bool, config: ModalLayerConfig) -> ModalLayerHand
     ));
 
     use_drop(move || {
+        if let Ok(mut flag) = alive.try_write() {
+            *flag = false;
+        }
         handle.release();
     });
 

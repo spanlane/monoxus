@@ -730,6 +730,7 @@ pub(crate) fn use_portal_teleport(
     let state: Rc<RefCell<(String, bool)>> =
         use_hook(|| Rc::new(RefCell::new((pid.clone(), false))));
     let floating_recalc = try_use_context::<floating::PortalTeleportRecalcContext>();
+    let modal_reshield = try_use_context::<focus::PortalTeleportReshieldContext>();
 
     {
         let state_effect = Rc::clone(&state);
@@ -747,7 +748,13 @@ pub(crate) fn use_portal_teleport(
                         PortalHost::Named(name) => Some(name.as_ref()),
                         PortalHost::Inline => None,
                     };
+                    if let Some(ref ctx) = modal_reshield {
+                        ctx.release_all_sync();
+                    }
                     crate::foundation::browser::teleport_element_to_host(&cur_pid, host_id);
+                    if let Some(ref ctx) = modal_reshield {
+                        ctx.reshield_all_sync();
+                    }
                     if let Some(ctx) = floating_recalc {
                         let _ = ctx.0.recalculate_sync();
                     }
