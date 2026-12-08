@@ -79,7 +79,7 @@ pub fn ComponentDocPage(slug: String) -> Element {
 
     let markdown_content = component_to_markdown(doc, demo_source(doc.slug));
     let source_url = format!(
-        "https://github.com/techton7/monoxus/blob/main/{}",
+        "https://github.com/spanlane/monoxus/blob/main/{}",
         doc.source_path
     );
     let highlighted_anatomy = highlighted_anatomy(doc.slug);

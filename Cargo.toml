@@ -11,8 +11,8 @@ edition = "2024"
 description = "Headless Dioxus primitives and shared foundations for accessible, composable component systems."
 readme = "README.md"
 license = "MIT"
-repository = "https://github.com/techton7/monoxus"
-homepage = "https://github.com/techton7/monoxus"
+repository = "https://github.com/spanlane/monoxus"
+homepage = "https://github.com/spanlane/monoxus"
 documentation = "https://docs.rs/monoxus"
 keywords = ["dioxus", "ui", "headless", "accessibility", "components"]
 categories = ["gui", "accessibility", "web-programming"]
@@ -56,12 +56,12 @@ serde_json = "1.0"
 manganis = "0.8.0-alpha.4"
 
 [target.'cfg(not(target_arch = "wasm32"))'.dev-dependencies]
-blitz-host = { git = "https://github.com/techton7/blitz-host.git", tag = "blitz-host-v0.3.12", features = ["dioxus-native"] }
-blitz-dom = { git = "https://github.com/techton7/blitz.git", tag = "techton-main-v0.3.13" }
-blitz-test-harness = { git = "https://github.com/techton7/blitz.git", tag = "techton-main-v0.3.13" }
-dioxus-native-dom = { git = "https://github.com/techton7/blitz.git", tag = "techton-main-v0.3.13" }
-dioxus-native = { git = "https://github.com/techton7/blitz.git", tag = "techton-main-v0.3.13" }
-blitz-traits = { git = "https://github.com/techton7/blitz.git", tag = "techton-main-v0.3.13" }
+blitz-host = { git = "https://github.com/spanlane/blitz-host.git", tag = "blitz-host-v0.3.13", features = ["dioxus-native"] }
+blitz-dom = { git = "https://github.com/spanlane/blitz.git", tag = "spanlane-main-v0.3.13" }
+blitz-test-harness = { git = "https://github.com/spanlane/blitz.git", tag = "spanlane-main-v0.3.13" }
+dioxus-native-dom = { git = "https://github.com/spanlane/blitz.git", tag = "spanlane-main-v0.3.13" }
+dioxus-native = { git = "https://github.com/spanlane/blitz.git", tag = "spanlane-main-v0.3.13" }
+blitz-traits = { git = "https://github.com/spanlane/blitz.git", tag = "spanlane-main-v0.3.13" }
 keyboard-types = "0.8"
 
 [profile.dev]
@@ -73,11 +73,11 @@ debug = false
 
 [patch.crates-io]
 ui-sdk = { path = "../ui-sdk" }
-blitz-shell = { git = "https://github.com/techton7/blitz.git", tag = "techton-main-v0.3.13" }
-blitz-dom = { git = "https://github.com/techton7/blitz.git", tag = "techton-main-v0.3.13" }
-blitz-traits = { git = "https://github.com/techton7/blitz.git", tag = "techton-main-v0.3.13" }
-blitz-paint = { git = "https://github.com/techton7/blitz.git", tag = "techton-main-v0.3.13" }
-dioxus-native = { git = "https://github.com/techton7/blitz.git", tag = "techton-main-v0.3.13" }
-dioxus-native-dom = { git = "https://github.com/techton7/blitz.git", tag = "techton-main-v0.3.13" }
+blitz-shell = { git = "https://github.com/spanlane/blitz.git", tag = "spanlane-main-v0.3.13" }
+blitz-dom = { git = "https://github.com/spanlane/blitz.git", tag = "spanlane-main-v0.3.13" }
+blitz-traits = { git = "https://github.com/spanlane/blitz.git", tag = "spanlane-main-v0.3.13" }
+blitz-paint = { git = "https://github.com/spanlane/blitz.git", tag = "spanlane-main-v0.3.13" }
+dioxus-native = { git = "https://github.com/spanlane/blitz.git", tag = "spanlane-main-v0.3.13" }
+dioxus-native-dom = { git = "https://github.com/spanlane/blitz.git", tag = "spanlane-main-v0.3.13" }
 
 

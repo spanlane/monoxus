@@ -1,6 +1,6 @@
 # monoxus-site
 
-Official documentation and interactive showcase website for [Monoxus](https://github.com/techton7/monoxus) headless Dioxus primitives.
+Official documentation and interactive showcase website for [Monoxus](https://github.com/spanlane/monoxus) headless Dioxus primitives.
 
 ## Local Development
 

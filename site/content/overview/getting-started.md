@@ -3,7 +3,7 @@ title: Getting Started
 description: Install Monoxus in your Dioxus project, configure Web and Blitz Native targets, and run your first accessible primitive.
 ---
 
-Install [monoxus](https://github.com/techton7/monoxus) in a [Dioxus](https://dioxuslabs.com) project and build an accessible dialog that runs on both **Web (WASM)** and **[Blitz](https://github.com/DioxusLabs/blitz) Native** from a single codebase.
+Install [monoxus](https://github.com/spanlane/monoxus) in a [Dioxus](https://dioxuslabs.com) project and build an accessible dialog that runs on both **Web (WASM)** and **[Blitz](https://github.com/DioxusLabs/blitz) Native** from a single codebase.
 
 ## Installation
 
@@ -40,7 +40,7 @@ dx serve --native --no-default-features --features native
 cargo run --no-default-features --features native
 ```
 
-> **Note**: Targeting Blitz Native currently requires the `[patch.crates-io]` block documented in the [monoxus README](https://github.com/techton7/monoxus#blitz-native-opt-in-native-feature).
+> **Note**: Targeting Blitz Native currently requires the `[patch.crates-io]` block documented in the [monoxus README](https://github.com/spanlane/monoxus#blitz-native-opt-in-native-feature).
 
 ## Minimal Example
 

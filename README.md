@@ -1,5 +1,5 @@
 <p align="center">
-  <img src="https://raw.githubusercontent.com/techton7/monoxus/main/assets/icon.svg" alt="monoxus logo" width="160" height="160" />
+  <img src="https://raw.githubusercontent.com/spanlane/monoxus/main/assets/icon.svg" alt="monoxus logo" width="160" height="160" />
 </p>
 
 <h1 align="center">monoxus</h1>
@@ -11,12 +11,12 @@
 <p align="center">
   <a href="https://crates.io/crates/monoxus"><img src="https://img.shields.io/crates/v/monoxus.svg" alt="Crates.io" /></a>
   <a href="https://docs.rs/monoxus"><img src="https://docs.rs/monoxus/badge.svg" alt="docs.rs" /></a>
-  <a href="https://github.com/techton7/monoxus/blob/main/LICENSE"><img src="https://img.shields.io/badge/license-MIT-blue.svg" alt="License" /></a>
+  <a href="https://github.com/spanlane/monoxus/blob/main/LICENSE"><img src="https://img.shields.io/badge/license-MIT-blue.svg" alt="License" /></a>
 </p>
 
 ---
 
-Headless, WAI-ARIA compliant Dioxus (`0.8.0-alpha.4`) UI primitives and shared foundations for Web (WASM) and Blitz Native applications, built on [`ui-sdk`](https://github.com/techton7/ui-sdk) and [`oxidase`](https://github.com/techton7/oxidase).
+Headless, WAI-ARIA compliant Dioxus (`0.8.0-alpha.4`) UI primitives and shared foundations for Web (WASM) and Blitz Native applications, built on [`ui-sdk`](https://github.com/spanlane/ui-sdk) and [`oxidase`](https://github.com/spanlane/oxidase).
 
 ## Overview
 
@@ -74,33 +74,33 @@ fn App() -> Element {
 
 ### Blitz Native (opt-in `native` feature)
 
-- Enabled via `--no-default-features --features native` (or `features = ["native"]` in `Cargo.toml`), which activates `oxidase/native` targeting the downstream Blitz fork (`https://github.com/techton7/blitz.git`, consumed via pinned release tags such as `techton-main-v0.3.13`).
-- **Upstream-First Commitment**: The `techton7/blitz` fork and optional upstream patches below are strictly temporary bridges for features not yet released upstream. As soon as equivalent capabilities land in upstream `DioxusLabs/blitz`, `DioxusLabs/dioxus`, or `winit`, `monoxus` will promptly adopt them and drop the corresponding fork/patch overrides.
-- **Workspace-root `[patch.crates-io]` required**: Cargo does not propagate `[patch.crates-io]` from dependency crates (`oxidase`). Native consumer apps should add a workspace-root `[patch.crates-io]` pinning the matching `techton7/blitz` release tag:
+- Enabled via `--no-default-features --features native` (or `features = ["native"]` in `Cargo.toml`), which activates `oxidase/native` targeting the downstream Blitz fork (`https://github.com/spanlane/blitz.git`, consumed via pinned release tags such as `spanlane-main-v0.3.13`).
+- **Upstream-First Commitment**: The `spanlane/blitz` fork and optional upstream patches below are strictly temporary bridges for features not yet released upstream. As soon as equivalent capabilities land in upstream `DioxusLabs/blitz`, `DioxusLabs/dioxus`, or `winit`, `monoxus` will promptly adopt them and drop the corresponding fork/patch overrides.
+- **Workspace-root `[patch.crates-io]` required**: Cargo does not propagate `[patch.crates-io]` from dependency crates (`oxidase`). Native consumer apps should add a workspace-root `[patch.crates-io]` pinning the matching `spanlane/blitz` release tag:
 
 ```toml
 [patch.crates-io]
-blitz-shell = { git = "https://github.com/techton7/blitz.git", tag = "techton-main-v0.3.13" }
-blitz-dom = { git = "https://github.com/techton7/blitz.git", tag = "techton-main-v0.3.13" }
-blitz-traits = { git = "https://github.com/techton7/blitz.git", tag = "techton-main-v0.3.13" }
-blitz-paint = { git = "https://github.com/techton7/blitz.git", tag = "techton-main-v0.3.13" }
-dioxus-native = { git = "https://github.com/techton7/blitz.git", tag = "techton-main-v0.3.13" }
-dioxus-native-dom = { git = "https://github.com/techton7/blitz.git", tag = "techton-main-v0.3.13" }
+blitz-shell = { git = "https://github.com/spanlane/blitz.git", tag = "spanlane-main-v0.3.13" }
+blitz-dom = { git = "https://github.com/spanlane/blitz.git", tag = "spanlane-main-v0.3.13" }
+blitz-traits = { git = "https://github.com/spanlane/blitz.git", tag = "spanlane-main-v0.3.13" }
+blitz-paint = { git = "https://github.com/spanlane/blitz.git", tag = "spanlane-main-v0.3.13" }
+dioxus-native = { git = "https://github.com/spanlane/blitz.git", tag = "spanlane-main-v0.3.13" }
+dioxus-native-dom = { git = "https://github.com/spanlane/blitz.git", tag = "spanlane-main-v0.3.13" }
 ```
 
-### Optional Upstream Patches for Native Consumers (Outside `techton7/blitz`)
+### Optional Upstream Patches for Native Consumers (Outside `spanlane/blitz`)
 
-The following optional fixes belong to separate upstream repositories (`DioxusLabs/dioxus` and `rust-windowing/winit`), so they cannot be merged into `techton7/blitz`. When opting into either patch, Cargo requires a workspace-root `[patch.crates-io]` so `crates.io` and `git` instances unify across the dependency graph:
+The following optional fixes belong to separate upstream repositories (`DioxusLabs/dioxus` and `rust-windowing/winit`), so they cannot be merged into `spanlane/blitz`. When opting into either patch, Cargo requires a workspace-root `[patch.crates-io]` so `crates.io` and `git` instances unify across the dependency graph:
 
 1. **Standalone `asset!()` without `dx` (`manganis`, `manganis-core`, `manganis-macro`, `dioxus-asset-resolver`)**: Upstream `dioxus` `0.8.0-alpha.4` expects `dx` to patch `bundled_path` or `CARGO_MANIFEST_DIR` (set by `cargo run`) to resolve source paths; running a `cargo build` binary directly without `CARGO_MANIFEST_DIR` fails to resolve `asset!()` assets. Tracked upstream at https://github.com/DioxusLabs/dioxus/pull/6025 (not required when running via `dx` or `cargo run`, or when inlining CSS with `include_str!`).
 2. **macOS Korean IME Input-Source Switch Fix (`winit`, `winit-appkit` `0.31.0-beta.4`)**: Optional patch mitigating macOS Korean IME daemon cold-start timeout on input source switch and returning `nil` from `inputContext` when IME is disabled. Only needed for Native macOS apps hitting Korean IME issues until merged upstream.
 
 ## Related Crates
 
-- [`ui-sdk`](https://github.com/techton7/ui-sdk) — Pure-Rust `#![no_std]` headless UI kernel and state machines.
-- [`oxidase`](https://github.com/techton7/oxidase) — Cross-platform Web/Blitz DOM, geometry, and floating positioning engine.
-- [`shadcn-dioxus`](https://github.com/techton7/shadcn-dioxus) — Styled Dioxus component library built on `monoxus`.
+- [`ui-sdk`](https://github.com/spanlane/ui-sdk) — Pure-Rust `#![no_std]` headless UI kernel and state machines.
+- [`oxidase`](https://github.com/spanlane/oxidase) — Cross-platform Web/Blitz DOM, geometry, and floating positioning engine.
+- [`shadcn-dioxus`](https://github.com/spanlane/shadcn-dioxus) — Styled Dioxus component library built on `monoxus`.
 
 ## License
 
-Licensed under the [MIT License](https://github.com/techton7/monoxus/blob/main/LICENSE).
+Licensed under the [MIT License](https://github.com/spanlane/monoxus/blob/main/LICENSE).

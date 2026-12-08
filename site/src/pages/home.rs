@@ -102,7 +102,7 @@ pub fn Home() -> Element {
                             "LLMs"
                         }
                         a {
-                            href: "https://github.com/techton7/monoxus",
+                            href: "https://github.com/spanlane/monoxus",
                             target: "_blank",
                             rel: "noreferrer",
                             class: "transition-colors hover:text-foreground",

@@ -3,7 +3,7 @@ title: Introduction
 description: Headless, accessible, composable UI primitives for Dioxus on Web and Blitz Native.
 ---
 
-[monoxus](https://github.com/techton7/monoxus) provides unstyled, accessible, and composable Rust UI primitives for [Dioxus](https://dioxuslabs.com) that run identically on both **Web (WASM)** and **[Blitz](https://github.com/DioxusLabs/blitz) Native** from a single component API. It delivers WAI-ARIA state machines, keyboard navigation, focus management, and floating positioning while leaving all styling and visual design to your application.
+[monoxus](https://github.com/spanlane/monoxus) provides unstyled, accessible, and composable Rust UI primitives for [Dioxus](https://dioxuslabs.com) that run identically on both **Web (WASM)** and **[Blitz](https://github.com/DioxusLabs/blitz) Native** from a single component API. It delivers WAI-ARIA state machines, keyboard navigation, focus management, and floating positioning while leaving all styling and visual design to your application.
 
 ## Why Monoxus
 
@@ -17,9 +17,9 @@ Building interactive UI components such as dialogs, selects, tabs, and tooltips 
 
 ## Dual-Host Architecture
 
-[monoxus](https://github.com/techton7/monoxus) separates pure UI behavior from host rendering so the same component API works across **Web (WASM)** and **[Blitz](https://github.com/DioxusLabs/blitz) Native**:
+[monoxus](https://github.com/spanlane/monoxus) separates pure UI behavior from host rendering so the same component API works across **Web (WASM)** and **[Blitz](https://github.com/DioxusLabs/blitz) Native**:
 
 - **[ui-sdk](https://crates.io/crates/ui-sdk)**: Pure `#![no_std]` headless Rust state machines, deterministic ID relationship builders, attribute projectors, and layout math with zero dependency on [Dioxus](https://dioxuslabs.com), `web-sys`, or browser APIs.
-- **[monoxus](https://github.com/techton7/monoxus)**: [Dioxus](https://dioxuslabs.com) components, reactive signals, and event handlers that delegate DOM, focus, observer, and timing operations to the host-neutral [oxidase](https://github.com/techton7/oxidase) substrate.
+- **[monoxus](https://github.com/spanlane/monoxus)**: [Dioxus](https://dioxuslabs.com) components, reactive signals, and event handlers that delegate DOM, focus, observer, and timing operations to the host-neutral [oxidase](https://github.com/spanlane/oxidase) substrate.
 
 Switch between Web and [Blitz](https://github.com/DioxusLabs/blitz) Native by toggling crate features (`default` vs `native`) without changing your RSX or component code.

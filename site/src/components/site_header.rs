@@ -112,7 +112,7 @@ pub fn SiteHeader() -> Element {
                     }
 
                     Button {
-                        href: "https://github.com/techton7/monoxus",
+                        href: "https://github.com/spanlane/monoxus",
                         target: "_blank",
                         rel: "noreferrer",
                         aria_label: "Monoxus on GitHub",
