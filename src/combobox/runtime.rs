@@ -25,16 +25,19 @@ use crate::foundation::{
 
 use super::{
     attrs::{
-        ComboboxContentAttrs, ComboboxInputAttrs, ComboboxItemAttrs, ComboboxTriggerAttrs,
-        ComboboxViewportAttrs,
+        ComboboxContentAttrs, ComboboxEmptyAttrs, ComboboxInputAttrs, ComboboxItemAttrs,
+        ComboboxTriggerAttrs, ComboboxViewportAttrs,
     },
     monitors::ComboboxInteractOutsideEvent,
     registry::ComboboxOptionRegistry,
     relationships::ComboboxRelationships,
-    state::{ComboboxState, apply_multiple_toggle, apply_single_toggle, resolve_input_keydown},
+    state::{
+        ComboboxQueryFreeze, ComboboxState, apply_multiple_toggle, apply_single_toggle,
+        resolve_filter_highlight, resolve_input_keydown_in_items, should_bypass_filtering,
+    },
     types::{
-        ComboboxContext, ComboboxItemData, ComboboxMode, ComboboxNavKey, ComboboxScrollAlignment,
-        PressedComboboxItem,
+        ComboboxAutoHighlight, ComboboxContext, ComboboxFilterMode, ComboboxItemData, ComboboxMode,
+        ComboboxNavKey, ComboboxScrollAlignment, PressedComboboxItem, matches_item_query,
     },
 };
 
@@ -66,6 +69,11 @@ pub struct ComboboxRuntimeState {
     pub scroll_alignment: Signal<ComboboxScrollAlignment>,
     pub allow_deselect: Signal<bool>,
     pub clear_on_deselect: Signal<bool>,
+    pub should_filter: Signal<bool>,
+    pub filter_mode: Signal<ComboboxFilterMode>,
+    pub auto_highlight: Signal<ComboboxAutoHighlight>,
+    pub highlight_item_on_hover: Signal<bool>,
+    pub query_freeze: Signal<ComboboxQueryFreeze>,
     pub name: Signal<Option<String>>,
     pub form: Signal<Option<String>>,
 
@@ -158,6 +166,10 @@ impl ComboboxRuntime {
             .with_scroll_alignment(self.scroll_alignment_untracked())
             .with_allow_deselect(self.allow_deselect_untracked())
             .with_clear_on_deselect(self.clear_on_deselect())
+            .with_should_filter(self.should_filter_untracked())
+            .with_filter_mode(self.filter_mode_untracked())
+            .with_auto_highlight(self.auto_highlight_untracked())
+            .with_highlight_item_on_hover(self.highlight_item_on_hover_untracked())
             .with_name(self.name_untracked())
             .with_form(self.form_untracked())
             .with_portal_host(PortalHost::default())
@@ -292,6 +304,229 @@ impl ComboboxRuntime {
         sync_signal(&mut sig, clear);
     }
 
+    pub fn should_filter(&self) -> bool {
+        *self.state.should_filter.read()
+    }
+
+    pub fn should_filter_untracked(&self) -> bool {
+        self.state
+            .should_filter
+            .try_peek()
+            .map(|g| *g)
+            .unwrap_or(true)
+    }
+
+    pub fn filter_mode(&self) -> ComboboxFilterMode {
+        *self.state.filter_mode.read()
+    }
+
+    pub fn filter_mode_untracked(&self) -> ComboboxFilterMode {
+        self.state
+            .filter_mode
+            .try_peek()
+            .map(|g| *g)
+            .unwrap_or(ComboboxFilterMode::Contains)
+    }
+
+    pub fn auto_highlight(&self) -> ComboboxAutoHighlight {
+        *self.state.auto_highlight.read()
+    }
+
+    pub fn auto_highlight_untracked(&self) -> ComboboxAutoHighlight {
+        self.state
+            .auto_highlight
+            .try_peek()
+            .map(|g| *g)
+            .unwrap_or(ComboboxAutoHighlight::Off)
+    }
+
+    pub fn highlight_item_on_hover(&self) -> bool {
+        *self.state.highlight_item_on_hover.read()
+    }
+
+    pub fn highlight_item_on_hover_untracked(&self) -> bool {
+        self.state
+            .highlight_item_on_hover
+            .try_peek()
+            .map(|g| *g)
+            .unwrap_or(true)
+    }
+
+    pub fn query_freeze(&self) -> ComboboxQueryFreeze {
+        self.state.query_freeze.read().clone()
+    }
+
+    pub fn record_query_input_change(&self) {
+        let mut sig = self.state.query_freeze;
+        let already_recorded = sig
+            .try_peek()
+            .is_ok_and(|f| !f.is_frozen() && f.query_changed_after_open());
+        if !already_recorded && let Ok(mut w) = sig.try_write() {
+            w.record_input_change();
+        }
+    }
+
+    pub fn freeze_query_on_close(&self, query: &str) {
+        let mut sig = self.state.query_freeze;
+        if sig.try_peek().is_ok_and(|f| f.is_frozen()) {
+            return;
+        }
+        if let Ok(mut w) = sig.try_write() {
+            w.freeze_on_close(query);
+        }
+    }
+
+    pub fn release_query_freeze(&self) {
+        let mut sig = self.state.query_freeze;
+        if sig
+            .try_peek()
+            .is_ok_and(|f| f.is_frozen() || f.query_changed_after_open())
+            && let Ok(mut w) = sig.try_write()
+        {
+            w.release();
+        }
+    }
+
+    pub fn effective_query(&self) -> String {
+        let is_open = self.is_open();
+        let input_val = self.input_value();
+        let freeze = self.state.query_freeze.read();
+        freeze.effective_query(is_open, &input_val).to_owned()
+    }
+
+    pub fn effective_query_untracked(&self) -> String {
+        let is_open = self.is_open_untracked();
+        let input_val = self.input_value_untracked();
+        self.state
+            .query_freeze
+            .try_peek()
+            .map(|f| f.effective_query(is_open, &input_val).to_owned())
+            .unwrap_or_else(|_| input_val.trim().to_owned())
+    }
+
+    pub fn effective_filter_query(&self) -> String {
+        let should_filter = self.should_filter();
+        let filter_mode = self.filter_mode();
+        if !should_filter || filter_mode.is_none() {
+            return String::new();
+        }
+        let is_open = self.is_open();
+        let input_val = self.input_value();
+        let freeze = self.state.query_freeze.read();
+        let raw = freeze.effective_query(is_open, &input_val);
+        if raw.is_empty() {
+            return String::new();
+        }
+        let mode = self.mode();
+        let selected_label = if mode.is_single() {
+            self.value()
+                .and_then(|v| self.state.registry.read().label_for(&v).map(str::to_owned))
+        } else {
+            None
+        };
+        if should_bypass_filtering(
+            mode,
+            freeze.query_changed_after_open(),
+            raw,
+            selected_label.as_deref(),
+        ) {
+            String::new()
+        } else {
+            raw.to_owned()
+        }
+    }
+
+    pub fn effective_filter_query_untracked(&self) -> String {
+        let should_filter = self.should_filter_untracked();
+        let filter_mode = self.filter_mode_untracked();
+        if !should_filter || filter_mode.is_none() {
+            return String::new();
+        }
+        let is_open = self.is_open_untracked();
+        let input_val = self.input_value_untracked();
+        let (raw, changed_after_open) = self
+            .state
+            .query_freeze
+            .try_peek()
+            .map(|f| {
+                (
+                    f.effective_query(is_open, &input_val).to_owned(),
+                    f.query_changed_after_open(),
+                )
+            })
+            .unwrap_or_else(|_| (input_val.trim().to_owned(), false));
+        if raw.is_empty() {
+            return String::new();
+        }
+        let mode = self.mode_untracked();
+        let selected_label = if mode.is_single() {
+            self.value_untracked().and_then(|v| {
+                self.state
+                    .registry
+                    .try_peek()
+                    .ok()
+                    .and_then(|r| r.label_for(&v).map(str::to_owned))
+            })
+        } else {
+            None
+        };
+        if should_bypass_filtering(mode, changed_after_open, &raw, selected_label.as_deref()) {
+            String::new()
+        } else {
+            raw
+        }
+    }
+
+    pub fn item_matches_filter(&self, value: &str, label: &str) -> bool {
+        let should_filter = self.should_filter();
+        let filter_mode = self.filter_mode();
+        if !should_filter || filter_mode.is_none() {
+            return true;
+        }
+        let query = self.effective_filter_query();
+        matches_item_query(value, label, &query, should_filter, filter_mode)
+    }
+
+    pub fn visible_item_count(&self) -> usize {
+        let _ = *self.state.registry_version.read();
+        let should_filter = self.should_filter();
+        let filter_mode = self.filter_mode();
+        let query = self.effective_filter_query();
+        self.state
+            .registry
+            .read()
+            .visible_count_for(&query, should_filter, filter_mode)
+    }
+
+    pub fn visible_item_count_untracked(&self) -> usize {
+        let should_filter = self.should_filter_untracked();
+        let filter_mode = self.filter_mode_untracked();
+        let query = self.effective_filter_query_untracked();
+        self.state
+            .registry
+            .try_peek()
+            .map(|r| r.visible_count_for(&query, should_filter, filter_mode))
+            .unwrap_or(0)
+    }
+
+    pub fn is_empty(&self) -> bool {
+        self.visible_item_count() == 0
+    }
+
+    pub fn is_empty_untracked(&self) -> bool {
+        self.visible_item_count_untracked() == 0
+    }
+
+    pub fn group_is_empty(&self, group_id: &str) -> bool {
+        let _ = *self.state.registry_version.read();
+        let should_filter = self.should_filter();
+        let filter_mode = self.filter_mode();
+        let query = self.effective_filter_query();
+        let reg = self.state.registry.read();
+        reg.has_items_in_group(group_id)
+            && !reg.has_visible_items_in_group(group_id, &query, should_filter, filter_mode)
+    }
+
     pub fn set_composing(&self, composing: bool) {
         let mut sig = self.state.is_composing;
         sync_signal(&mut sig, composing);
@@ -382,7 +617,7 @@ impl ComboboxRuntime {
         let _ = ver.try_write().map(|mut w| *w = w.wrapping_add(1));
     }
 
-    fn bump_pending_input_reconcile(&self) {
+    pub(crate) fn bump_pending_input_reconcile(&self) {
         let mut sig = self.state.pending_input_reconcile;
         let _ = sig.try_write().map(|mut w| *w = w.wrapping_add(1));
     }
@@ -542,6 +777,8 @@ impl ComboboxRuntime {
 
         let cid = self.current_content_id_untracked();
         if !next {
+            let current_query = self.input_value_untracked();
+            self.freeze_query_on_close(&current_query);
             let mut pending = self.state.pending_open_highlight;
             let _ = pending.try_write().map(|mut w| *w = None);
             self.set_user_has_scrolled(false);
@@ -550,7 +787,22 @@ impl ComboboxRuntime {
             unregister_active_overlay_layer(&cid);
             self.state.presence.sync(false, &cid);
         } else {
+            self.release_query_freeze();
             self.set_user_has_scrolled(false);
+            if self.auto_highlight_untracked() == ComboboxAutoHighlight::Always
+                && self
+                    .state
+                    .pending_open_highlight
+                    .try_peek()
+                    .ok()
+                    .and_then(|g| *g)
+                    .is_none()
+            {
+                let mut pending = self.state.pending_open_highlight;
+                let _ = pending
+                    .try_write()
+                    .map(|mut w| *w = Some(ComboboxPendingHighlight::First));
+            }
             ensure_active_overlay_layer(&cid);
             self.start_dismiss_monitor();
             self.state.presence.sync(true, &cid);
@@ -689,23 +941,46 @@ impl ComboboxRuntime {
 
     pub fn highlighted_item_id(&self) -> Option<String> {
         let hl = self.highlighted_value()?;
+        let should_filter = self.should_filter();
+        let filter_mode = self.filter_mode();
+        let query = self.effective_filter_query();
         let reg = self.state.registry.read();
+        if let Some(item) = reg.get(&hl) {
+            if item.disabled
+                || !matches_item_query(&item.value, &item.label, &query, should_filter, filter_mode)
+            {
+                return None;
+            }
+            return Some(item.dom_id.clone());
+        }
         if reg.is_disabled(&hl) {
             return None;
         }
-        Some(
-            reg.dom_id_for(&hl)
-                .map(str::to_owned)
-                .unwrap_or_else(|| self.relationships.item_id(&hl)),
-        )
+        Some(self.relationships.item_id(&hl))
     }
 
     pub fn set_highlighted(&self, next: Option<String>, should_scroll: bool) {
+        let should_filter = self.should_filter_untracked();
+        let filter_mode = self.filter_mode_untracked();
+        let query = self.effective_filter_query_untracked();
         let effective = next.filter(|v| {
             self.state
                 .registry
                 .try_peek()
-                .map(|r| !r.is_disabled(v))
+                .map(|r| {
+                    if let Some(item) = r.get(v) {
+                        !item.disabled
+                            && matches_item_query(
+                                &item.value,
+                                &item.label,
+                                &query,
+                                should_filter,
+                                filter_mode,
+                            )
+                    } else {
+                        !r.is_disabled(v)
+                    }
+                })
                 .unwrap_or(true)
         });
         let mut sig = self.state.highlighted_value;
@@ -753,9 +1028,20 @@ impl ComboboxRuntime {
     }
 
     pub fn register_item(&self, value: String, label: String, dom_id: String, disabled: bool) {
+        self.register_item_with_group(value, label, dom_id, disabled, None);
+    }
+
+    pub fn register_item_with_group(
+        &self,
+        value: String,
+        label: String,
+        dom_id: String,
+        disabled: bool,
+        group_id: Option<String>,
+    ) {
         let mut reg = self.state.registry;
         if let Ok(mut w) = reg.try_write() {
-            w.register(value, label, dom_id, disabled);
+            w.register_with_group(value, label, dom_id, disabled, group_id);
         }
         self.bump_registry_version();
         if self.is_open_untracked() {
@@ -766,15 +1052,23 @@ impl ComboboxRuntime {
             && self.is_open_untracked()
             && let Ok(Some(pending)) = self.state.pending_open_highlight.try_peek().map(|g| *g)
         {
-            let candidate = self
-                .state
-                .registry
-                .try_peek()
-                .ok()
-                .and_then(|r| match pending {
-                    ComboboxPendingHighlight::First => r.first_enabled().map(|i| i.value.clone()),
-                    ComboboxPendingHighlight::Last => r.last_enabled().map(|i| i.value.clone()),
-                });
+            let should_filter = self.should_filter_untracked();
+            let filter_mode = self.filter_mode_untracked();
+            let query = self.effective_filter_query_untracked();
+            let candidate = self.state.registry.try_peek().ok().and_then(|r| {
+                let filtered = r.filtered_items_for(&query, should_filter, filter_mode);
+                match pending {
+                    ComboboxPendingHighlight::First => filtered
+                        .iter()
+                        .find(|i| !i.disabled)
+                        .map(|i| i.value.clone()),
+                    ComboboxPendingHighlight::Last => filtered
+                        .iter()
+                        .rev()
+                        .find(|i| !i.disabled)
+                        .map(|i| i.value.clone()),
+                }
+            });
             if let Some(val) = candidate {
                 self.set_highlighted(Some(val), true);
             }
@@ -782,6 +1076,9 @@ impl ComboboxRuntime {
     }
 
     pub fn unregister_item(&self, dom_id: &str) {
+        let should_filter = self.should_filter_untracked();
+        let filter_mode = self.filter_mode_untracked();
+        let query = self.effective_filter_query_untracked();
         let (removed_val, old_enabled_idx) = self
             .state
             .registry
@@ -793,9 +1090,12 @@ impl ComboboxRuntime {
                     .iter()
                     .find(|i| i.dom_id == dom_id)
                     .map(|i| i.value.clone());
-                let idx = val
-                    .as_deref()
-                    .and_then(|v| r.enabled_items().iter().position(|i| i.value == v));
+                let idx = val.as_deref().and_then(|v| {
+                    r.filtered_items_for(&query, should_filter, filter_mode)
+                        .into_iter()
+                        .filter(|i| !i.disabled)
+                        .position(|i| i.value == v)
+                });
                 (val, idx)
             })
             .unwrap_or((None, None));
@@ -812,7 +1112,11 @@ impl ComboboxRuntime {
                 && self.highlighted_value_untracked() == removed_val
             {
                 let replacement = self.state.registry.try_peek().ok().and_then(|r| {
-                    let enabled = r.enabled_items();
+                    let enabled: Vec<_> = r
+                        .filtered_items_for(&query, should_filter, filter_mode)
+                        .into_iter()
+                        .filter(|i| !i.disabled)
+                        .collect();
                     if enabled.is_empty() {
                         None
                     } else {
@@ -828,22 +1132,52 @@ impl ComboboxRuntime {
     }
 
     pub fn sync_dom_order(&self, content_id: &str) {
-        let dom_ids: Vec<String> = self
+        let should_filter = self.should_filter_untracked();
+        let filter_mode = self.filter_mode_untracked();
+        let query = self.effective_filter_query_untracked();
+        let (all_dom_ids, visible_dom_ids): (Vec<String>, Vec<String>) = self
             .state
             .registry
             .try_peek()
-            .map(|r| r.ordered_dom_ids().into_iter().map(str::to_owned).collect())
+            .map(|r| {
+                let all = r.ordered_dom_ids().into_iter().map(str::to_owned).collect();
+                let visible = r
+                    .filtered_items_for(&query, should_filter, filter_mode)
+                    .into_iter()
+                    .map(|i| i.dom_id.clone())
+                    .collect();
+                (all, visible)
+            })
             .unwrap_or_default();
-        if dom_ids.len() <= 1 {
+        if visible_dom_ids.len() <= 1 {
             return;
         }
-        let refs: Vec<&str> = dom_ids.iter().map(String::as_str).collect();
+        let refs: Vec<&str> = visible_dom_ids.iter().map(String::as_str).collect();
         if let Ok(ordered) = query_descendant_order(content_id, &refs)
-            && ordered != dom_ids
+            && ordered.len() == visible_dom_ids.len()
+            && ordered != visible_dom_ids
         {
+            // When all registered items are visible, reorder the registry directly;
+            // when a subset is hidden by built-in filtering, preserve hidden items'
+            // relative slots and only permute the visible positions.
+            let full_ordered = if ordered.len() == all_dom_ids.len() {
+                ordered
+            } else {
+                let mut iter = ordered.into_iter();
+                all_dom_ids
+                    .iter()
+                    .map(|id| {
+                        if visible_dom_ids.contains(id) {
+                            iter.next().unwrap_or_else(|| id.clone())
+                        } else {
+                            id.clone()
+                        }
+                    })
+                    .collect()
+            };
             let mut reg = self.state.registry;
             if let Ok(mut w) = reg.try_write() {
-                w.reorder_by_dom_ids(&ordered);
+                w.reorder_by_dom_ids(&full_ordered);
             }
         }
     }
@@ -857,30 +1191,40 @@ impl ComboboxRuntime {
             return;
         }
 
+        let should_filter = self.should_filter_untracked();
+        let filter_mode = self.filter_mode_untracked();
+        let filter_query = self.effective_filter_query_untracked();
+        let has_registered_items = self
+            .state
+            .registry
+            .try_peek()
+            .map(|r| !r.is_empty())
+            .unwrap_or(false);
+
+        let mut handled_pending_open = false;
         if let Ok(Some(pending)) = self.state.pending_open_highlight.try_peek().map(|g| *g) {
-            let has_items = self
-                .state
-                .registry
-                .try_peek()
-                .map(|r| !r.is_empty())
-                .unwrap_or(false);
-            if has_items {
+            if has_registered_items {
+                handled_pending_open = true;
                 let selected = match self.mode_untracked() {
                     ComboboxMode::Single => self.value_untracked(),
                     ComboboxMode::Multiple => self.values_untracked().first().cloned(),
                 };
                 let candidate = self.state.registry.try_peek().ok().and_then(|r| {
+                    let filtered = r.filtered_items_for(&filter_query, should_filter, filter_mode);
                     selected
                         .as_deref()
-                        .filter(|val| r.contains_enabled(val))
+                        .filter(|val| filtered.iter().any(|i| !i.disabled && i.value == *val))
                         .map(str::to_owned)
                         .or_else(|| match pending {
-                            ComboboxPendingHighlight::First => {
-                                r.first_enabled().map(|i| i.value.clone())
-                            }
-                            ComboboxPendingHighlight::Last => {
-                                r.last_enabled().map(|i| i.value.clone())
-                            }
+                            ComboboxPendingHighlight::First => filtered
+                                .iter()
+                                .find(|i| !i.disabled)
+                                .map(|i| i.value.clone()),
+                            ComboboxPendingHighlight::Last => filtered
+                                .iter()
+                                .rev()
+                                .find(|i| !i.disabled)
+                                .map(|i| i.value.clone()),
                         })
                 });
                 self.set_highlighted(candidate, true);
@@ -924,22 +1268,41 @@ impl ComboboxRuntime {
         }
 
         if current_reconcile_ver != *seen_reconcile_ver {
-            *seen_reconcile_ver = current_reconcile_ver;
+            if has_registered_items {
+                *seen_reconcile_ver = current_reconcile_ver;
+            }
             self.reconcile_highlight_for_input();
+        } else if !handled_pending_open {
+            self.reconcile_highlight_for_filter(false);
         }
     }
 
     pub fn reconcile_highlight_for_input(&self) {
+        self.reconcile_highlight_for_filter(true);
+    }
+
+    pub fn reconcile_highlight_for_filter(&self, from_input_change: bool) {
         if !self.is_open_untracked() {
             return;
         }
-        let first = self
-            .state
-            .registry
-            .try_peek()
-            .ok()
-            .and_then(|r| r.first_enabled().map(|i| i.value.clone()));
-        self.set_highlighted(first, true);
+        let should_filter = self.should_filter_untracked();
+        let filter_mode = self.filter_mode_untracked();
+        let filter_query = self.effective_filter_query_untracked();
+        let raw_query = self.effective_query_untracked();
+        let policy = self.auto_highlight_untracked();
+        let current_hl = self.highlighted_value_untracked();
+        let next = self.state.registry.try_peek().ok().and_then(|r| {
+            let filtered = r.filtered_items_for(&filter_query, should_filter, filter_mode);
+            resolve_filter_highlight(
+                &filtered,
+                current_hl.as_deref(),
+                &raw_query,
+                from_input_change,
+                policy,
+            )
+        });
+        let should_scroll = next.is_some() && next != current_hl;
+        self.set_highlighted(next, should_scroll);
     }
 
     pub fn handle_input_change(&self, next_value: String) {
@@ -950,6 +1313,7 @@ impl ComboboxRuntime {
         if !self.is_open_untracked() {
             self.open_menu();
         }
+        self.record_query_input_change();
         self.bump_pending_input_reconcile();
         self.refresh_scroll_buttons();
     }
@@ -990,6 +1354,7 @@ impl ComboboxRuntime {
         match self.mode_untracked() {
             ComboboxMode::Single => {
                 let current = self.value_untracked();
+                let pre_select_query = self.input_value_untracked();
                 let is_val_controlled = self.state.value_ctl.is_controlled();
                 let is_input_controlled = self.state.input_value_ctl.is_controlled();
                 let outcome = apply_single_toggle(
@@ -1006,6 +1371,9 @@ impl ComboboxRuntime {
                 };
                 if change_outcome.is_canceled() {
                     return change_outcome;
+                }
+                if outcome.should_close {
+                    self.freeze_query_on_close(&pre_select_query);
                 }
                 let should_sync_input = !outcome.changed
                     || !is_val_controlled
@@ -1119,14 +1487,19 @@ impl ComboboxRuntime {
             ComboboxMode::Multiple => self.values_untracked().first().cloned(),
         };
         let input_non_empty = !self.input_value_untracked().is_empty();
+        let should_filter = self.should_filter_untracked();
+        let filter_mode = self.filter_mode_untracked();
+        let filter_query = self.effective_filter_query_untracked();
+        let auto_highlight = self.auto_highlight_untracked();
 
         let outcome = self
             .state
             .registry
             .try_peek()
             .map(|reg| {
-                resolve_input_keydown(
-                    &reg,
+                let filtered = reg.filtered_items_for(&filter_query, should_filter, filter_mode);
+                resolve_input_keydown_in_items(
+                    &filtered,
                     is_open,
                     highlighted.as_deref(),
                     selected.as_deref(),
@@ -1147,9 +1520,12 @@ impl ComboboxRuntime {
             if next_open && !is_open {
                 let pending_mode = match nav_key {
                     ComboboxNavKey::ArrowUp => Some(ComboboxPendingHighlight::Last),
-                    ComboboxNavKey::ArrowDown
-                    | ComboboxNavKey::Printable
-                    | ComboboxNavKey::Backspace => Some(ComboboxPendingHighlight::First),
+                    ComboboxNavKey::ArrowDown => Some(ComboboxPendingHighlight::First),
+                    ComboboxNavKey::Printable | ComboboxNavKey::Backspace
+                        if auto_highlight.is_enabled() =>
+                    {
+                        Some(ComboboxPendingHighlight::First)
+                    }
                     _ => None,
                 };
                 if let Some(mode) = pending_mode
@@ -1166,7 +1542,12 @@ impl ComboboxRuntime {
             self.set_open(next_open);
         }
 
-        if let Some(next_hl) = outcome.next_highlighted {
+        // Defer printable-key highlight updates to `handle_input_change` ->
+        // `reconcile_highlight_for_input` so `ComboboxAutoHighlight` evaluates against
+        // the post-edit query rather than pre-edit text.
+        if nav_key != ComboboxNavKey::Printable
+            && let Some(next_hl) = outcome.next_highlighted
+        {
             if next_hl.is_some() {
                 let mut p = self.state.pending_open_highlight;
                 let _ = p.try_write().map(|mut w| *w = None);
@@ -1312,10 +1693,15 @@ impl ComboboxRuntime {
         align: PlacementAlign,
     ) -> ComboboxContentAttrs {
         ComboboxContentAttrs::new(id, self.mode(), self.is_open(), side, align)
+            .with_empty(self.is_empty())
     }
 
     pub fn viewport_attributes(&self, id: String) -> ComboboxViewportAttrs {
-        ComboboxViewportAttrs::new(id)
+        ComboboxViewportAttrs::new(id).with_empty(self.is_empty())
+    }
+
+    pub fn empty_attributes(&self, id: String) -> ComboboxEmptyAttrs {
+        ComboboxEmptyAttrs::new(id).with_empty(self.is_empty())
     }
 
     pub fn item_attributes(

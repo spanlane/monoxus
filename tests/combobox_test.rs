@@ -1,10 +1,11 @@
 use dioxus::prelude::*;
 use monoxus::{
     combobox::{
-        COMBOBOX_PARTS, Combobox, ComboboxArrow, ComboboxContent, ComboboxContentStatic,
-        ComboboxGroup, ComboboxGroupHeading, ComboboxInput, ComboboxInputAttrs, ComboboxItem,
-        ComboboxItemAttrs, ComboboxItemData, ComboboxMode, ComboboxNavKey, ComboboxOptionRegistry,
-        ComboboxPart, ComboboxPortal, ComboboxRelationships, ComboboxRoot, ComboboxScrollAlignment,
+        COMBOBOX_PARTS, Combobox, ComboboxArrow, ComboboxAutoHighlight, ComboboxContent,
+        ComboboxContentStatic, ComboboxEmpty, ComboboxFilterMode, ComboboxGroup,
+        ComboboxGroupHeading, ComboboxInput, ComboboxInputAttrs, ComboboxItem, ComboboxItemAttrs,
+        ComboboxItemData, ComboboxMode, ComboboxNavKey, ComboboxOptionRegistry, ComboboxPart,
+        ComboboxPortal, ComboboxRelationships, ComboboxRoot, ComboboxScrollAlignment,
         ComboboxScrollDownButton, ComboboxScrollUpButton, ComboboxSeparator, ComboboxTrigger,
         ComboboxViewport, apply_multiple_toggle, apply_single_toggle, resolve_input_keydown,
     },
@@ -29,6 +30,7 @@ fn combobox_public_parts_and_relationships_contract() {
             "content-static",
             "viewport",
             "item",
+            "empty",
             "group",
             "group-heading",
             "scroll-up-button",
@@ -46,6 +48,7 @@ fn combobox_public_parts_and_relationships_contract() {
     assert_eq!(rels.trigger_id(), scope.qualify("trigger"));
     assert_eq!(rels.content_id(), scope.qualify("content"));
     assert_eq!(rels.viewport_id(), scope.qualify("viewport"));
+    assert_eq!(rels.empty_id(), scope.qualify("empty"));
     assert_eq!(rels.group_id("g1"), scope.qualify("group-g1"));
     assert_eq!(
         rels.group_heading_id("g1"),
@@ -2109,5 +2112,723 @@ fn combobox_value_change_details_cancel_suppresses_input_change_and_keeps_popup_
     assert_eq!(
         harness.attr("#p1-veto-input", "aria-expanded").as_deref(),
         Some("true")
+    );
+}
+
+#[cfg(feature = "native")]
+fn send_backspace_and_pump<D: blitz_dom::Document>(harness: &mut blitz_test_harness::Harness<D>) {
+    use common::native_fixture::*;
+    use keyboard_types::{Code, Key, NamedKey};
+
+    #[cfg(target_os = "macos")]
+    {
+        use blitz_traits::SmolStr;
+        use blitz_traits::events::{BlitzKeyEvent, KeyState, UiEvent};
+        use keyboard_types::{Location, Modifiers};
+
+        harness.dispatch(UiEvent::AppleStandardKeybinding(SmolStr::new(
+            "deleteBackward:",
+        )));
+        let up_event = BlitzKeyEvent {
+            key: Key::Named(NamedKey::Backspace),
+            code: Code::Backspace,
+            modifiers: Modifiers::default(),
+            location: Location::Standard,
+            is_auto_repeating: false,
+            is_composing: false,
+            state: KeyState::Released,
+            text: None,
+        };
+        harness.dispatch(UiEvent::KeyUp(up_event));
+        drain_polls_and_resolve(harness);
+        oxidase::frame::tick(std::time::Duration::from_millis(16));
+        drain_polls_and_resolve(harness);
+        harness.tick(0.01);
+    }
+    #[cfg(not(target_os = "macos"))]
+    {
+        send_key_and_pump(harness, Key::Named(NamedKey::Backspace), Code::Backspace);
+    }
+}
+
+#[cfg(feature = "native")]
+#[test]
+fn fm_cbx_u1_builtin_filtering_empty_state_clear_restore_and_hidden_nav_guard() {
+    use common::native_fixture::*;
+    use keyboard_types::{Code, Key, NamedKey};
+
+    let _guard = NATIVE_TEST_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+
+    #[component]
+    fn BuiltinFilterScenario() -> Element {
+        let mut selected = use_signal(|| None::<String>);
+
+        rsx! {
+            div { style: "padding: 24px;",
+                span {
+                    id: "u1-f-selected",
+                    "{selected().unwrap_or_else(|| \"none\".to_string())}"
+                }
+                ComboboxRoot {
+                    id: Some("u1-f-cbx".to_string()),
+                    value: Some(selected()),
+                    on_value_change: move |v| selected.set(v),
+                    ComboboxInput {
+                        id: Some("u1-f-input".to_string()),
+                        style: Some("width: 200px; height: 32px;".to_string()),
+                    }
+                    ComboboxTrigger {
+                        id: Some("u1-f-trigger".to_string()),
+                        style: Some("width: 32px; height: 32px;".to_string()),
+                        "v"
+                    }
+                    ComboboxContentStatic {
+                        id: Some("u1-f-content".to_string()),
+                        ComboboxViewport {
+                            id: Some("u1-f-viewport".to_string()),
+                            ComboboxEmpty {
+                                id: Some("u1-f-empty".to_string()),
+                                "No results found"
+                            }
+                            ComboboxGroup {
+                                id: Some("u1-f-grp-fruits".to_string()),
+                                group_key: Some("fruits".to_string()),
+                                ComboboxGroupHeading { "Fruits" }
+                                ComboboxItem {
+                                    id: Some("u1-f-opt-apple".to_string()),
+                                    value: "apple".to_string(),
+                                    label: Some("Apple".to_string()),
+                                    style: Some("height: 24px;".to_string()),
+                                    "Apple"
+                                }
+                                ComboboxItem {
+                                    id: Some("u1-f-opt-banana".to_string()),
+                                    value: "banana".to_string(),
+                                    label: Some("Banana".to_string()),
+                                    style: Some("height: 24px;".to_string()),
+                                    "Banana"
+                                }
+                                ComboboxItem {
+                                    id: Some("u1-f-opt-pineapple".to_string()),
+                                    value: "pineapple".to_string(),
+                                    label: Some("Pineapple".to_string()),
+                                    style: Some("height: 24px;".to_string()),
+                                    "Pineapple"
+                                }
+                            }
+                            ComboboxGroup {
+                                id: Some("u1-f-grp-veggies".to_string()),
+                                group_key: Some("veggies".to_string()),
+                                ComboboxGroupHeading { "Veggies" }
+                                ComboboxItem {
+                                    id: Some("u1-f-opt-carrot".to_string()),
+                                    value: "carrot".to_string(),
+                                    label: Some("Carrot".to_string()),
+                                    style: Some("height: 24px;".to_string()),
+                                    "Carrot"
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    let mut harness = mount_native_scenario(BuiltinFilterScenario);
+
+    // Open menu: all 4 items visible, ComboboxEmpty absent, data-empty absent
+    click_and_pump(&mut harness, "#u1-f-trigger");
+    assert_eq!(
+        harness.attr("#u1-f-input", "aria-expanded").as_deref(),
+        Some("true")
+    );
+    assert!(harness.query("#u1-f-opt-apple").is_some());
+    assert!(harness.query("#u1-f-opt-banana").is_some());
+    assert!(harness.query("#u1-f-opt-pineapple").is_some());
+    assert!(harness.query("#u1-f-opt-carrot").is_some());
+    assert!(harness.query("#u1-f-empty").is_none());
+    assert_eq!(harness.attr("#u1-f-content", "data-empty"), None);
+    assert_eq!(harness.attr("#u1-f-viewport", "data-empty"), None);
+
+    // Type non-matching query "zzz" directly into the focused input
+    for _ in 0..3 {
+        send_key_and_pump(&mut harness, Key::Character("z".into()), Code::KeyZ);
+    }
+    assert!(harness.query("#u1-f-opt-apple").is_none());
+    assert!(harness.query("#u1-f-opt-banana").is_none());
+    assert!(harness.query("#u1-f-opt-pineapple").is_none());
+    assert!(harness.query("#u1-f-opt-carrot").is_none());
+    assert_eq!(
+        harness.attr("#u1-f-content", "data-empty").as_deref(),
+        Some("")
+    );
+    assert_eq!(
+        harness.attr("#u1-f-viewport", "data-empty").as_deref(),
+        Some("")
+    );
+    assert_eq!(
+        harness.attr("#u1-f-grp-fruits", "data-empty").as_deref(),
+        Some("")
+    );
+    assert_eq!(
+        harness.attr("#u1-f-grp-veggies", "data-empty").as_deref(),
+        Some("")
+    );
+    assert!(harness.query("#u1-f-empty").is_some());
+    assert_eq!(
+        harness.attr("#u1-f-empty", "data-combobox-empty").as_deref(),
+        Some("")
+    );
+    assert_eq!(
+        harness.attr("#u1-f-empty", "data-empty").as_deref(),
+        Some("")
+    );
+
+    // Pressing ArrowDown and Enter MUST NOT highlight or select hidden items
+    send_key_and_pump(
+        &mut harness,
+        Key::Named(NamedKey::ArrowDown),
+        Code::ArrowDown,
+    );
+    assert_eq!(harness.attr("#u1-f-input", "aria-activedescendant"), None);
+    send_key_and_pump(&mut harness, Key::Named(NamedKey::Enter), Code::Enter);
+    assert_eq!(harness.text_content("#u1-f-selected"), "none");
+    assert_eq!(
+        harness.attr("#u1-f-input", "aria-expanded").as_deref(),
+        Some("true")
+    );
+
+    // Clearing the query (3 backspaces) restores ALL registered items and hides ComboboxEmpty
+    for _ in 0..3 {
+        send_backspace_and_pump(&mut harness);
+    }
+    assert!(harness.query("#u1-f-opt-apple").is_some());
+    assert!(harness.query("#u1-f-opt-banana").is_some());
+    assert!(harness.query("#u1-f-opt-pineapple").is_some());
+    assert!(harness.query("#u1-f-opt-carrot").is_some());
+    assert!(harness.query("#u1-f-empty").is_none());
+    assert_eq!(harness.attr("#u1-f-content", "data-empty"), None);
+    assert_eq!(harness.attr("#u1-f-viewport", "data-empty"), None);
+    assert_eq!(harness.attr("#u1-f-grp-fruits", "data-empty"), None);
+    assert_eq!(harness.attr("#u1-f-grp-veggies", "data-empty"), None);
+
+    // Filter to "car" -> only Carrot visible; Fruits group empty, Veggies group visible
+    send_key_and_pump(&mut harness, Key::Character("c".into()), Code::KeyC);
+    send_key_and_pump(&mut harness, Key::Character("a".into()), Code::KeyA);
+    send_key_and_pump(&mut harness, Key::Character("r".into()), Code::KeyR);
+    assert!(harness.query("#u1-f-opt-carrot").is_some());
+    assert!(harness.query("#u1-f-opt-apple").is_none());
+    assert_eq!(
+        harness.attr("#u1-f-grp-fruits", "data-empty").as_deref(),
+        Some("")
+    );
+    assert_eq!(harness.attr("#u1-f-grp-veggies", "data-empty"), None);
+
+    // ArrowDown + Enter selects visible Carrot, closes menu, sets input value to "Carrot"
+    send_key_and_pump(
+        &mut harness,
+        Key::Named(NamedKey::ArrowDown),
+        Code::ArrowDown,
+    );
+    assert_eq!(
+        harness
+            .attr("#u1-f-input", "aria-activedescendant")
+            .as_deref(),
+        Some("u1-f-opt-carrot")
+    );
+    send_key_and_pump(&mut harness, Key::Named(NamedKey::Enter), Code::Enter);
+    assert_eq!(harness.text_content("#u1-f-selected"), "carrot");
+    assert_eq!(
+        harness.attr("#u1-f-input", "value").as_deref(),
+        Some("Carrot")
+    );
+
+    // Reopening single-select with input matching selected label bypasses filtering
+    click_and_pump(&mut harness, "#u1-f-trigger");
+    assert!(harness.query("#u1-f-opt-apple").is_some());
+    assert!(harness.query("#u1-f-opt-banana").is_some());
+    assert!(harness.query("#u1-f-opt-pineapple").is_some());
+    assert!(harness.query("#u1-f-opt-carrot").is_some());
+}
+
+#[cfg(feature = "native")]
+#[test]
+fn fm_cbx_u1_auto_highlight_input_change_and_always_never_jump_hidden() {
+    use common::native_fixture::*;
+    use keyboard_types::{Code, Key, NamedKey};
+
+    let _guard = NATIVE_TEST_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+
+    #[component]
+    fn AutoHighlightScenario() -> Element {
+        let mut selected_ic = use_signal(|| None::<String>);
+        let mut selected_al = use_signal(|| None::<String>);
+
+        rsx! {
+            div { style: "padding: 24px;",
+                span {
+                    id: "u1-ah-ic-val",
+                    "{selected_ic().unwrap_or_else(|| \"none\".to_string())}"
+                }
+                ComboboxRoot {
+                    id: Some("u1-ah-ic".to_string()),
+                    auto_highlight: ComboboxAutoHighlight::InputChange,
+                    value: Some(selected_ic()),
+                    on_value_change: move |v| selected_ic.set(v),
+                    ComboboxInput {
+                        id: Some("u1-ah-ic-input".to_string()),
+                        style: Some("width: 180px; height: 32px;".to_string()),
+                    }
+                    ComboboxTrigger {
+                        id: Some("u1-ah-ic-trig".to_string()),
+                        style: Some("width: 32px; height: 32px;".to_string()),
+                        "v"
+                    }
+                    ComboboxContentStatic {
+                        id: Some("u1-ah-ic-content".to_string()),
+                        ComboboxViewport {
+                            ComboboxItem {
+                                id: Some("u1-ah-ic-apricot".to_string()),
+                                value: "apricot".to_string(),
+                                label: Some("Apricot".to_string()),
+                                disabled: true,
+                                "Apricot"
+                            }
+                            ComboboxItem {
+                                id: Some("u1-ah-ic-apple".to_string()),
+                                value: "apple".to_string(),
+                                label: Some("Apple".to_string()),
+                                "Apple"
+                            }
+                            ComboboxItem {
+                                id: Some("u1-ah-ic-pineapple".to_string()),
+                                value: "pineapple".to_string(),
+                                label: Some("Pineapple".to_string()),
+                                "Pineapple"
+                            }
+                        }
+                    }
+                }
+
+                span {
+                    id: "u1-ah-al-val",
+                    "{selected_al().unwrap_or_else(|| \"none\".to_string())}"
+                }
+                ComboboxRoot {
+                    id: Some("u1-ah-al".to_string()),
+                    auto_highlight: ComboboxAutoHighlight::Always,
+                    value: Some(selected_al()),
+                    on_value_change: move |v| selected_al.set(v),
+                    ComboboxInput {
+                        id: Some("u1-ah-al-input".to_string()),
+                        style: Some("width: 180px; height: 32px;".to_string()),
+                    }
+                    ComboboxTrigger {
+                        id: Some("u1-ah-al-trig".to_string()),
+                        style: Some("width: 32px; height: 32px;".to_string()),
+                        "v"
+                    }
+                    ComboboxContentStatic {
+                        id: Some("u1-ah-al-content".to_string()),
+                        ComboboxViewport {
+                            ComboboxItem {
+                                id: Some("u1-ah-al-apricot".to_string()),
+                                value: "apricot".to_string(),
+                                label: Some("Apricot".to_string()),
+                                disabled: true,
+                                "Apricot"
+                            }
+                            ComboboxItem {
+                                id: Some("u1-ah-al-apple".to_string()),
+                                value: "apple".to_string(),
+                                label: Some("Apple".to_string()),
+                                "Apple"
+                            }
+                            ComboboxItem {
+                                id: Some("u1-ah-al-banana".to_string()),
+                                value: "banana".to_string(),
+                                label: Some("Banana".to_string()),
+                                "Banana"
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    let mut harness = mount_native_scenario(AutoHighlightScenario);
+
+    // 1. InputChange: open without typing -> no initial highlight
+    click_and_pump(&mut harness, "#u1-ah-ic-trig");
+    assert_eq!(
+        harness.attr("#u1-ah-ic-input", "aria-activedescendant"),
+        None
+    );
+
+    // Type "pi" -> auto-highlights first matching enabled item ("Pineapple")
+    send_key_and_pump(&mut harness, Key::Character("p".into()), Code::KeyP);
+    send_key_and_pump(&mut harness, Key::Character("i".into()), Code::KeyI);
+    assert_eq!(
+        harness
+            .attr("#u1-ah-ic-input", "aria-activedescendant")
+            .as_deref(),
+        Some("u1-ah-ic-pineapple")
+    );
+
+    // Type "z" ("piz" -> 0 matches) -> clears highlight, Enter does NOT select hidden item
+    send_key_and_pump(&mut harness, Key::Character("z".into()), Code::KeyZ);
+    assert_eq!(
+        harness.attr("#u1-ah-ic-input", "aria-activedescendant"),
+        None
+    );
+    send_key_and_pump(&mut harness, Key::Named(NamedKey::Enter), Code::Enter);
+    assert_eq!(harness.text_content("#u1-ah-ic-val"), "none");
+
+    // Backspace to "pi" -> re-highlights Pineapple; Enter selects it
+    send_backspace_and_pump(&mut harness);
+    assert_eq!(
+        harness
+            .attr("#u1-ah-ic-input", "aria-activedescendant")
+            .as_deref(),
+        Some("u1-ah-ic-pineapple")
+    );
+    send_key_and_pump(&mut harness, Key::Named(NamedKey::Enter), Code::Enter);
+    assert_eq!(harness.text_content("#u1-ah-ic-val"), "pineapple");
+
+    // 2. Always: opening immediately highlights first enabled ("Apple", skipping disabled "Apricot")
+    click_and_pump(&mut harness, "#u1-ah-al-trig");
+    assert_eq!(
+        harness
+            .attr("#u1-ah-al-input", "aria-activedescendant")
+            .as_deref(),
+        Some("u1-ah-al-apple")
+    );
+
+    // Type "ban" -> auto-highlights "Banana"
+    send_key_and_pump(&mut harness, Key::Character("b".into()), Code::KeyB);
+    send_key_and_pump(&mut harness, Key::Character("a".into()), Code::KeyA);
+    send_key_and_pump(&mut harness, Key::Character("n".into()), Code::KeyN);
+    assert_eq!(
+        harness
+            .attr("#u1-ah-al-input", "aria-activedescendant")
+            .as_deref(),
+        Some("u1-ah-al-banana")
+    );
+
+    // Clear input -> Always re-highlights first enabled ("Apple")
+    for _ in 0..3 {
+        send_backspace_and_pump(&mut harness);
+    }
+    assert_eq!(
+        harness
+            .attr("#u1-ah-al-input", "aria-activedescendant")
+            .as_deref(),
+        Some("u1-ah-al-apple")
+    );
+}
+
+#[cfg(feature = "native")]
+#[test]
+fn fm_cbx_u1_should_filter_false_and_filter_mode_none_disable_filtering() {
+    use common::native_fixture::*;
+    use keyboard_types::{Code, Key, NamedKey};
+
+    let _guard = NATIVE_TEST_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+
+    #[component]
+    fn DisableFilterScenario() -> Element {
+        let mut selected_sf = use_signal(|| None::<String>);
+
+        rsx! {
+            div { style: "padding: 24px;",
+                span {
+                    id: "u1-sf-val",
+                    "{selected_sf().unwrap_or_else(|| \"none\".to_string())}"
+                }
+                ComboboxRoot {
+                    id: Some("u1-sf-cbx".to_string()),
+                    should_filter: false,
+                    value: Some(selected_sf()),
+                    on_value_change: move |v| selected_sf.set(v),
+                    ComboboxInput {
+                        id: Some("u1-sf-input".to_string()),
+                        style: Some("width: 180px; height: 32px;".to_string()),
+                    }
+                    ComboboxTrigger {
+                        id: Some("u1-sf-trig".to_string()),
+                        style: Some("width: 32px; height: 32px;".to_string()),
+                        "v"
+                    }
+                    ComboboxContentStatic {
+                        id: Some("u1-sf-content".to_string()),
+                        ComboboxViewport {
+                            ComboboxEmpty {
+                                id: Some("u1-sf-empty".to_string()),
+                                "No matches"
+                            }
+                            ComboboxItem {
+                                id: Some("u1-sf-opt-apple".to_string()),
+                                value: "apple".to_string(),
+                                label: Some("Apple".to_string()),
+                                "Apple"
+                            }
+                            ComboboxItem {
+                                id: Some("u1-sf-opt-banana".to_string()),
+                                value: "banana".to_string(),
+                                label: Some("Banana".to_string()),
+                                "Banana"
+                            }
+                        }
+                    }
+                }
+
+                ComboboxRoot {
+                    id: Some("u1-fn-cbx".to_string()),
+                    filter_mode: ComboboxFilterMode::None,
+                    ComboboxInput {
+                        id: Some("u1-fn-input".to_string()),
+                        style: Some("width: 180px; height: 32px;".to_string()),
+                    }
+                    ComboboxTrigger {
+                        id: Some("u1-fn-trig".to_string()),
+                        style: Some("width: 32px; height: 32px;".to_string()),
+                        "v"
+                    }
+                    ComboboxContentStatic {
+                        id: Some("u1-fn-content".to_string()),
+                        ComboboxViewport {
+                            ComboboxEmpty {
+                                id: Some("u1-fn-empty".to_string()),
+                                "No matches"
+                            }
+                            ComboboxItem {
+                                id: Some("u1-fn-opt-apple".to_string()),
+                                value: "apple".to_string(),
+                                label: Some("Apple".to_string()),
+                                "Apple"
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    let mut harness = mount_native_scenario(DisableFilterScenario);
+
+    // should_filter: false keeps all items visible even for non-matching "zzz"
+    click_and_pump(&mut harness, "#u1-sf-trig");
+    for _ in 0..3 {
+        send_key_and_pump(&mut harness, Key::Character("z".into()), Code::KeyZ);
+    }
+    assert!(harness.query("#u1-sf-opt-apple").is_some());
+    assert!(harness.query("#u1-sf-opt-banana").is_some());
+    assert!(harness.query("#u1-sf-empty").is_none());
+    assert_eq!(harness.attr("#u1-sf-content", "data-empty"), None);
+    send_key_and_pump(
+        &mut harness,
+        Key::Named(NamedKey::ArrowDown),
+        Code::ArrowDown,
+    );
+    send_key_and_pump(&mut harness, Key::Named(NamedKey::Enter), Code::Enter);
+    assert_eq!(harness.text_content("#u1-sf-val"), "apple");
+
+    // filter_mode: ComboboxFilterMode::None also disables built-in filtering
+    click_and_pump(&mut harness, "#u1-fn-trig");
+    for _ in 0..3 {
+        send_key_and_pump(&mut harness, Key::Character("z".into()), Code::KeyZ);
+    }
+    assert!(harness.query("#u1-fn-opt-apple").is_some());
+    assert!(harness.query("#u1-fn-empty").is_none());
+    assert_eq!(harness.attr("#u1-fn-content", "data-empty"), None);
+}
+
+#[cfg(feature = "native")]
+#[test]
+fn fm_cbx_u1_query_freeze_preserves_filtered_items_during_presence_exit() {
+    use std::{cell::RefCell, rc::Rc};
+
+    use common::native_fixture::*;
+    use keyboard_types::{Code, Key};
+    use monoxus::combobox::{ComboboxContext, ComboboxRuntime};
+    use monoxus::foundation::overlay::PresenceState;
+
+    let _guard = NATIVE_TEST_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+
+    #[derive(Clone, PartialEq)]
+    struct FreezeRtSlot(Rc<RefCell<Option<ComboboxRuntime>>>);
+
+    #[component]
+    fn FreezeRtProbe(slot: FreezeRtSlot) -> Element {
+        let ctx = use_context::<ComboboxContext>();
+        *slot.0.borrow_mut() = Some(ctx.runtime.clone());
+        rsx! {}
+    }
+
+    let rt_slot = FreezeRtSlot(Rc::new(RefCell::new(None)));
+
+    #[component]
+    fn QueryFreezeScenario(slot: FreezeRtSlot) -> Element {
+        rsx! {
+            div { style: "padding: 24px;",
+                ComboboxRoot {
+                    id: Some("u1-qf-cbx".to_string()),
+                    default_open: true,
+                    ComboboxInput {
+                        id: Some("u1-qf-input".to_string()),
+                        style: Some("width: 180px; height: 32px;".to_string()),
+                    }
+                    ComboboxContentStatic {
+                        id: Some("u1-qf-content".to_string()),
+                        ComboboxViewport {
+                            ComboboxItem {
+                                id: Some("u1-qf-opt-apple".to_string()),
+                                value: "apple".to_string(),
+                                label: Some("Apple".to_string()),
+                                "Apple"
+                            }
+                            ComboboxItem {
+                                id: Some("u1-qf-opt-banana".to_string()),
+                                value: "banana".to_string(),
+                                label: Some("Banana".to_string()),
+                                "Banana"
+                            }
+                        }
+                    }
+                    FreezeRtProbe { slot }
+                }
+            }
+        }
+    }
+
+    let mut harness = mount_native_scenario_with_props(
+        QueryFreezeScenario,
+        QueryFreezeScenarioProps {
+            slot: rt_slot.clone(),
+        },
+    );
+
+    click_and_pump(&mut harness, "#u1-qf-input");
+    send_key_and_pump(&mut harness, Key::Character("b".into()), Code::KeyB);
+    send_key_and_pump(&mut harness, Key::Character("a".into()), Code::KeyA);
+    assert!(harness.query("#u1-qf-opt-apple").is_none());
+    assert!(harness.query("#u1-qf-opt-banana").is_some());
+
+    // Close menu and clear input during PresenceState::Suspended exit animation:
+    // QueryFreeze must keep "ba" active so Apple does NOT flash back into the exiting popup.
+    let rt = rt_slot.0.borrow().clone().expect("combobox runtime");
+    rt.close_menu();
+    rt.set_input_value(String::new(), false);
+    assert_eq!(rt.presence_state(), PresenceState::Suspended);
+    assert!(rt.query_freeze().is_frozen());
+    assert_eq!(rt.query_freeze().frozen_query(), Some("ba"));
+
+    {
+        use blitz_dom::Document as _;
+        harness.doc.poll(None);
+        let t = harness.time();
+        harness.doc.inner_mut().resolve(t);
+    }
+    assert!(harness.query("#u1-qf-content").is_some());
+    assert!(harness.query("#u1-qf-opt-apple").is_none());
+    assert!(harness.query("#u1-qf-opt-banana").is_some());
+
+    // Completing exit unmounts popup and releases frozen query
+    assert!(rt.finish_active_exit());
+    drain_polls_and_resolve(&mut harness);
+    assert_eq!(rt.presence_state(), PresenceState::Unmounted);
+    assert!(!rt.query_freeze().is_frozen());
+}
+
+#[cfg(feature = "native")]
+#[test]
+fn fm_cbx_u1_highlight_item_on_hover_false_and_empty_as_child() {
+    use blitz_traits::events::UiEvent;
+    use common::native_fixture::*;
+
+    let _guard = NATIVE_TEST_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+
+    #[component]
+    fn HoverAndEmptyChildScenario() -> Element {
+        rsx! {
+            div { style: "padding: 24px;",
+                ComboboxRoot {
+                    id: Some("u1-hov-cbx".to_string()),
+                    default_open: true,
+                    highlight_item_on_hover: false,
+                    ComboboxInput {
+                        id: Some("u1-hov-input".to_string()),
+                        style: Some("width: 180px; height: 32px;".to_string()),
+                    }
+                    ComboboxContentStatic {
+                        id: Some("u1-hov-content".to_string()),
+                        ComboboxViewport {
+                            ComboboxItem {
+                                id: Some("u1-hov-opt-a".to_string()),
+                                value: "a".to_string(),
+                                style: Some("width: 180px; height: 32px;".to_string()),
+                                "Alpha"
+                            }
+                        }
+                    }
+                }
+                ComboboxRoot {
+                    id: Some("u1-emp-child-cbx".to_string()),
+                    default_open: true,
+                    ComboboxInput {
+                        id: Some("u1-emp-child-input".to_string()),
+                        style: Some("width: 180px; height: 32px;".to_string()),
+                    }
+                    ComboboxContentStatic {
+                        id: Some("u1-emp-child-content".to_string()),
+                        ComboboxViewport {
+                            ComboboxEmpty {
+                                id: Some("u1-emp-child-node".to_string()),
+                                child: move |props: Vec<Attribute>| rsx! {
+                                    p {
+                                        "data-custom-empty": "yes",
+                                        ..props,
+                                        "Custom empty"
+                                    }
+                                },
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    let mut harness = mount_native_scenario(HoverAndEmptyChildScenario);
+
+    // Moving pointer over item with highlight_item_on_hover = false must NOT highlight it
+    let (x, y) = harness.center_of("#u1-hov-opt-a");
+    let move_ev = blitz_test_harness::mouse_pointer_event(x, y);
+    harness.dispatch(UiEvent::PointerMove(move_ev));
+    drain_polls_and_resolve(&mut harness);
+    assert_eq!(harness.attr("#u1-hov-opt-a", "data-highlighted"), None);
+    assert_eq!(
+        harness.attr("#u1-hov-input", "aria-activedescendant"),
+        None
+    );
+
+    // ComboboxEmpty `child` composition renders custom element with expected attrs
+    assert_eq!(
+        harness
+            .attr("#u1-emp-child-node", "data-custom-empty")
+            .as_deref(),
+        Some("yes")
+    );
+    assert_eq!(
+        harness
+            .attr("#u1-emp-child-node", "data-combobox-empty")
+            .as_deref(),
+        Some("")
+    );
+    assert_eq!(
+        harness.attr("#u1-emp-child-node", "data-empty").as_deref(),
+        Some("")
     );
 }

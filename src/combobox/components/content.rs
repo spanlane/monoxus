@@ -109,14 +109,27 @@ pub(crate) fn render_combobox_surface(spec: ComboboxSurfaceSpec) -> Element {
     // DEF-CBX-01/02/04: Tracked DOM order sync + post-render open/input highlight reconciliation.
     let reg_ver = *ctx.runtime.state.registry_version.read();
     let reconcile_ver = *ctx.runtime.state.pending_input_reconcile.read();
+    let filter_query = ctx.runtime.effective_filter_query();
+    let should_filter = ctx.runtime.should_filter();
+    let filter_mode = ctx.runtime.filter_mode();
+    let auto_highlight = ctx.runtime.auto_highlight();
     let seen_reconcile: Rc<RefCell<u64>> = use_hook(|| Rc::new(RefCell::new(0)));
     {
         let cid = content_id.clone();
         let rt = ctx.runtime.clone();
         let seen = Rc::clone(&seen_reconcile);
         use_effect(use_reactive(
-            (&is_open, &reg_ver, &reconcile_ver, &cid),
-            move |(open, _ver, r_ver, cur_cid)| {
+            (
+                &is_open,
+                &reg_ver,
+                &reconcile_ver,
+                &cid,
+                &filter_query,
+                &should_filter,
+                &filter_mode,
+                &auto_highlight,
+            ),
+            move |(open, _ver, r_ver, cur_cid, _q, _sf, _fm, _ah)| {
                 if open {
                     rt.sync_dom_order(&cur_cid);
                     rt.flush_pending_open_and_input_reconcile(&mut seen.borrow_mut(), r_ver);
@@ -178,14 +191,16 @@ pub(crate) fn render_combobox_surface(spec: ComboboxSurfaceSpec) -> Element {
         let tabindex_str = attrs.tabindex();
         let aria_multiselectable = attrs.aria_multiselectable();
         let data_state_str = attrs.data_state_str();
+        let data_empty = attrs.data_empty();
 
-        let mut base = Vec::with_capacity(14);
+        let mut base = Vec::with_capacity(15);
         base.push(Attribute::new("id", id_str, None, false));
         base.push(Attribute::new("role", role_str, None, false));
         base.push(Attribute::new("tabindex", tabindex_str, None, false));
         push_attr_opt(&mut base, "aria-multiselectable", aria_multiselectable);
         base.push(Attribute::new("data-combobox-content", "", None, false));
         base.push(Attribute::new("data-state", data_state_str, None, false));
+        push_attr_opt(&mut base, "data-empty", data_empty);
         push_attr_opt(
             &mut base,
             "data-starting-style",
@@ -309,8 +324,9 @@ pub(crate) fn render_combobox_surface(spec: ComboboxSurfaceSpec) -> Element {
     let data_state_str = attrs.data_state_str();
     let data_side_str = attrs.data_side_str();
     let data_align_str = attrs.data_align_str();
+    let data_empty = attrs.data_empty();
 
-    let mut base = Vec::with_capacity(17);
+    let mut base = Vec::with_capacity(18);
     base.push(Attribute::new("id", id_str, None, false));
     base.push(Attribute::new("role", role_str, None, false));
     base.push(Attribute::new("tabindex", tabindex_str, None, false));
@@ -319,6 +335,7 @@ pub(crate) fn render_combobox_surface(spec: ComboboxSurfaceSpec) -> Element {
     base.push(Attribute::new("data-state", data_state_str, None, false));
     base.push(Attribute::new("data-side", data_side_str, None, false));
     base.push(Attribute::new("data-align", data_align_str, None, false));
+    push_attr_opt(&mut base, "data-empty", data_empty);
     push_attr_opt(
         &mut base,
         "data-starting-style",

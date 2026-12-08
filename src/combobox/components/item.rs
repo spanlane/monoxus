@@ -3,7 +3,10 @@ use std::rc::Rc;
 
 use dioxus::prelude::*;
 
-use crate::combobox::{runtime::use_combobox_context, types::ComboboxItemRenderState};
+use crate::combobox::{
+    runtime::use_combobox_context,
+    types::{ComboboxGroupContext, ComboboxItemRenderState},
+};
 use crate::foundation::compose::{
     collect_user_attrs, merge_props, push_attr_opt, push_event_handler,
 };
@@ -46,6 +49,7 @@ pub fn ComboboxItem(props: ComboboxItemProps) -> Element {
         .id
         .clone()
         .unwrap_or_else(|| ctx.runtime.relationships().item_id(&props.value));
+    let group_id = try_consume_context::<ComboboxGroupContext>().map(|g| g.group_id);
 
     // DEF-CBX-12: Track latest dynamic `item_id` so prop ID changes unregister the stale ID
     // and `use_drop` always unregisters the current ID.
@@ -57,10 +61,11 @@ pub fn ComboboxItem(props: ComboboxItemProps) -> Element {
         let l = label_str.clone();
         let dom_id = item_id.clone();
         let dis = props.disabled;
+        let gid = group_id.clone();
         let tracked = Rc::clone(&tracked_dom_id);
         use_effect(use_reactive(
-            (&v, &l, &dom_id, &dis),
-            move |(val, lbl, id, disabled)| {
+            (&v, &l, &dom_id, &dis, &gid),
+            move |(val, lbl, id, disabled, grp)| {
                 let prev = tracked.borrow().clone();
                 if let Some(prev_id) = prev {
                     if prev_id != id {
@@ -68,7 +73,7 @@ pub fn ComboboxItem(props: ComboboxItemProps) -> Element {
                     }
                 }
                 *tracked.borrow_mut() = Some(id.clone());
-                rt.register_item(val, lbl, id, disabled);
+                rt.register_item_with_group(val, lbl, id, disabled, grp);
             },
         ));
     }
@@ -83,10 +88,12 @@ pub fn ComboboxItem(props: ComboboxItemProps) -> Element {
         });
     }
 
+    let is_visible = ctx.runtime.item_matches_filter(&props.value, &label_str);
+
     let attrs = ctx
         .runtime
         .item_attributes(item_id, &props.value, &label_str, props.disabled);
-    let is_hl = attrs.is_highlighted();
+    let is_hl = is_visible && attrs.is_highlighted();
     let is_sel = attrs.is_selected();
     let is_dis = attrs.is_disabled();
     let render_state = ComboboxItemRenderState {
@@ -113,6 +120,12 @@ pub fn ComboboxItem(props: ComboboxItemProps) -> Element {
             }
         }
     }));
+
+    // Gate rendered DOM on active filter match while keeping this component instance
+    // mounted so option registration stays intact when the query is cleared.
+    if !is_visible {
+        return rsx! {};
+    }
 
     // Prevent mousedown/pointerdown focus transfer so `<input>` keeps DOM focus.
     let on_mouse_down = EventHandler::new(move |evt: MouseEvent| {
@@ -169,7 +182,7 @@ pub fn ComboboxItem(props: ComboboxItemProps) -> Element {
     let pm_rt = ctx.runtime.clone();
     let pm_val = props.value.clone();
     let on_pointer_move = EventHandler::new(move |evt: PointerEvent| {
-        if is_dis || evt.pointer_type() == "touch" {
+        if is_dis || evt.pointer_type() == "touch" || !pm_rt.highlight_item_on_hover_untracked() {
             return;
         }
         pm_rt.set_highlighted(Some(pm_val.clone()), false);

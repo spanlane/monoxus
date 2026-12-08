@@ -28,8 +28,12 @@ use super::hidden_input::ComboboxHiddenInput;
 use crate::combobox::{
     registry::ComboboxOptionRegistry,
     relationships::ComboboxRelationships,
-    runtime::{ComboboxRuntime, ComboboxRuntimeState},
-    types::{ComboboxContext, ComboboxItemData, ComboboxMode, ComboboxScrollAlignment},
+    runtime::{ComboboxPendingHighlight, ComboboxRuntime, ComboboxRuntimeState},
+    state::ComboboxQueryFreeze,
+    types::{
+        ComboboxAutoHighlight, ComboboxContext, ComboboxFilterMode, ComboboxItemData, ComboboxMode,
+        ComboboxScrollAlignment,
+    },
 };
 
 #[derive(Props, Clone, PartialEq)]
@@ -94,6 +98,14 @@ pub struct ComboboxRootProps {
     pub items: Vec<ComboboxItemData>,
     #[props(default = true)]
     pub allow_deselect: bool,
+    #[props(default = true)]
+    pub should_filter: bool,
+    #[props(default)]
+    pub filter_mode: ComboboxFilterMode,
+    #[props(default)]
+    pub auto_highlight: ComboboxAutoHighlight,
+    #[props(default = true)]
+    pub highlight_item_on_hover: bool,
     #[props(default)]
     pub agent: Option<AgentHints>,
     pub children: Element,
@@ -175,7 +187,7 @@ pub fn ComboboxRoot(props: ComboboxRootProps) -> Element {
     let values_sig = values_ctl.signal();
 
     let input_value_ctl = use_controllable_signal_config(
-        ControllableConfig::new(props.input_value, baseline_input_value.clone())
+        ControllableConfig::new(props.input_value.clone(), baseline_input_value.clone())
             .with_explicit_default(props.default_input_value.is_some())
             .with_on_change(props.on_input_value_change)
             .with_on_change_details(props.on_input_value_change_details)
@@ -207,6 +219,18 @@ pub fn ComboboxRoot(props: ComboboxRootProps) -> Element {
     let mut allow_deselect_sig = use_signal(|| props.allow_deselect);
     sync_signal(&mut allow_deselect_sig, props.allow_deselect);
     let clear_on_deselect_sig = use_signal(|| false);
+    let mut should_filter_sig = use_signal(|| props.should_filter);
+    sync_signal(&mut should_filter_sig, props.should_filter);
+    let mut filter_mode_sig = use_signal(|| props.filter_mode);
+    sync_signal(&mut filter_mode_sig, props.filter_mode);
+    let mut auto_highlight_sig = use_signal(|| props.auto_highlight);
+    sync_signal(&mut auto_highlight_sig, props.auto_highlight);
+    let mut highlight_item_on_hover_sig = use_signal(|| props.highlight_item_on_hover);
+    sync_signal(
+        &mut highlight_item_on_hover_sig,
+        props.highlight_item_on_hover,
+    );
+    let mut query_freeze_sig = use_signal(ComboboxQueryFreeze::new);
     let mut name_sig = use_signal(|| effective_name.clone());
     sync_signal(&mut name_sig, effective_name.clone());
     let mut form_sig = use_signal(|| props.form.clone());
@@ -226,13 +250,45 @@ pub fn ComboboxRoot(props: ComboboxRootProps) -> Element {
     });
 
     let mut highlighted_value = use_signal(|| None::<String>);
-    let mut pending_open_highlight = use_signal(|| None);
-    let pending_input_reconcile = use_signal(|| 0_u64);
+    let initial_open = props.open.unwrap_or(props.default_open);
+    let mut pending_open_highlight = use_signal(|| {
+        if initial_open && props.auto_highlight == ComboboxAutoHighlight::Always {
+            Some(ComboboxPendingHighlight::First)
+        } else {
+            None
+        }
+    });
+    let mut pending_input_reconcile = use_signal(|| 0_u64);
     let registry = use_signal(|| {
         let mut reg = ComboboxOptionRegistry::new();
         reg.seed_items(&props.items);
         reg
     });
+
+    // Track controlled `props.input_value` edits while open so built-in filtering and
+    // `ComboboxAutoHighlight` reconcile even when input changes are driven externally.
+    let mut prev_controlled_input =
+        use_hook(|| CopyValue::new(input_value_sig.try_peek().map(|g| g.clone()).unwrap_or_default()));
+    if let Some(ref ext_input) = props.input_value {
+        let changed = prev_controlled_input
+            .try_read()
+            .is_ok_and(|prev| prev.as_str() != ext_input.as_str());
+        if changed {
+            prev_controlled_input.set(ext_input.clone());
+            if open_sig.try_peek().is_ok_and(|o| *o) {
+                if query_freeze_sig
+                    .try_peek()
+                    .is_ok_and(|f| f.is_frozen() || !f.query_changed_after_open())
+                    && let Ok(mut w) = query_freeze_sig.try_write()
+                {
+                    w.record_input_change();
+                }
+                let _ = pending_input_reconcile
+                    .try_write()
+                    .map(|mut w| *w = w.wrapping_add(1));
+            }
+        }
+    }
 
     // Sync uncontrolled `input_value` when controlled `props.value` updates on re-render,
     // falling back to the declarative item `registry` when `props.items` does not contain `v`.
@@ -329,11 +385,36 @@ pub fn ComboboxRoot(props: ComboboxRootProps) -> Element {
         let was_open = prev_open_for_focus.try_read().map(|w| *w).unwrap_or(false);
         prev_open_for_focus.set(is_open);
         if was_open && !is_open {
+            if !query_freeze_sig.try_peek().is_ok_and(|f| f.is_frozen()) {
+                let current_query = input_value_sig
+                    .try_peek()
+                    .map(|g| g.clone())
+                    .unwrap_or_default();
+                if let Ok(mut w) = query_freeze_sig.try_write() {
+                    w.freeze_on_close(&current_query);
+                }
+            }
             let _ = pending_open_highlight.try_write().map(|mut w| *w = None);
             sync_signal(&mut user_has_scrolled, false);
             let _ = highlighted_value.try_write().map(|mut w| *w = None);
             handle_region_dismiss.call(());
         } else if !was_open && is_open {
+            if query_freeze_sig.try_peek().is_ok_and(|f| f.is_frozen())
+                && let Ok(mut w) = query_freeze_sig.try_write()
+            {
+                w.release();
+            }
+            if *auto_highlight_sig.peek() == ComboboxAutoHighlight::Always
+                && pending_open_highlight
+                    .try_peek()
+                    .ok()
+                    .and_then(|g| *g)
+                    .is_none()
+            {
+                let _ = pending_open_highlight
+                    .try_write()
+                    .map(|mut w| *w = Some(ComboboxPendingHighlight::First));
+            }
             sync_signal(&mut user_has_scrolled, false);
         }
     }
@@ -346,8 +427,13 @@ pub fn ComboboxRoot(props: ComboboxRootProps) -> Element {
         true,
         *keep_mounted.read(),
         Some(EventHandler::new(move |open_now: bool| {
-            if !open_now && let Some(f) = floating_slot.try_read().ok().and_then(|g| *g) {
-                f.clear();
+            if !open_now {
+                if let Some(f) = floating_slot.try_read().ok().and_then(|g| *g) {
+                    f.clear();
+                }
+                if let Some(rt) = rt_slot.try_read().ok().and_then(|g| g.clone()) {
+                    rt.release_query_freeze();
+                }
             }
             if let Some(cb) = on_open_change_complete_slot
                 .try_read()
@@ -389,6 +475,9 @@ pub fn ComboboxRoot(props: ComboboxRootProps) -> Element {
         move |(open_now, p_state)| {
             if !open_now && p_state == PresenceState::Unmounted {
                 floating.clear();
+                if let Some(rt) = rt_slot.try_read().ok().and_then(|g| g.clone()) {
+                    rt.release_query_freeze();
+                }
             }
         },
     ));
@@ -473,6 +562,11 @@ pub fn ComboboxRoot(props: ComboboxRootProps) -> Element {
             scroll_alignment: scroll_alignment_sig,
             allow_deselect: allow_deselect_sig,
             clear_on_deselect: clear_on_deselect_sig,
+            should_filter: should_filter_sig,
+            filter_mode: filter_mode_sig,
+            auto_highlight: auto_highlight_sig,
+            highlight_item_on_hover: highlight_item_on_hover_sig,
+            query_freeze: query_freeze_sig,
             name: name_sig,
             form: form_sig,
             on_open_change_complete: on_open_change_complete_slot,
@@ -674,6 +768,8 @@ pub fn ComboboxRoot(props: ComboboxRootProps) -> Element {
                             cancel_current_agent_action();
                             DispatchExecResult::ok().with_canceled(true)
                         } else {
+                            agent_rt.record_query_input_change();
+                            agent_rt.bump_pending_input_reconcile();
                             DispatchExecResult::ok()
                         }
                     }
@@ -695,6 +791,8 @@ pub fn ComboboxRoot(props: ComboboxRootProps) -> Element {
                                 true,
                                 dispatch.ctx,
                             );
+                            agent_rt.record_query_input_change();
+                            agent_rt.bump_pending_input_reconcile();
                             DispatchExecResult::ok()
                         }
                     }

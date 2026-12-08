@@ -47,18 +47,31 @@ pub fn ComboboxGroup(props: ComboboxGroupProps) -> Element {
         heading_id,
     });
 
-    let attrs = ComboboxGroupAttrs::new(group_id, heading_id.read().clone());
+    let is_empty = ctx.runtime.group_is_empty(&group_id);
+    let attrs = ComboboxGroupAttrs::new(group_id, heading_id.read().clone()).with_empty(is_empty);
     let id_str = attrs.id().to_owned();
     let role_str = attrs.role();
     let aria_labelledby = attrs.aria_labelledby().map(str::to_owned);
+    let data_empty = attrs.data_empty();
 
-    let mut base = Vec::with_capacity(4);
+    let mut base = Vec::with_capacity(7);
     base.push(Attribute::new("id", id_str, None, false));
     base.push(Attribute::new("role", role_str, None, false));
     push_attr_opt(&mut base, "aria-labelledby", aria_labelledby);
     base.push(Attribute::new("data-combobox-group", "", None, false));
+    push_attr_opt(&mut base, "data-empty", data_empty);
+    if is_empty {
+        base.push(Attribute::new("hidden", true, None, false));
+        base.push(Attribute::new("style", "display: none;", None, false));
+    }
 
-    let user = collect_user_attrs(props.class, props.style, props.attributes);
+    let user = if is_empty {
+        let mut filtered = collect_user_attrs(props.class, None, props.attributes);
+        filtered.retain(|a| !(a.namespace.is_none() && a.name == "style"));
+        filtered
+    } else {
+        collect_user_attrs(props.class, props.style, props.attributes)
+    };
     let merged = merge_props(base, user);
 
     if let Some(child) = props.child {

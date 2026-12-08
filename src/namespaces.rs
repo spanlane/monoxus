@@ -75,11 +75,11 @@ pub mod Collapsible {
 #[allow(non_snake_case)]
 pub mod Combobox {
     pub use crate::combobox::{
-        Arrow, ArrowProps, Content, ContentProps, ContentStatic, ContentStaticProps, Group,
-        GroupHeading, GroupHeadingProps, GroupProps, HiddenInput, HiddenInputProps, Input,
-        InputProps, Item, ItemProps, Portal, PortalProps, Root, RootProps, ScrollDownButton,
-        ScrollDownButtonProps, ScrollUpButton, ScrollUpButtonProps, Separator, SeparatorProps,
-        Trigger, TriggerProps, Viewport, ViewportProps,
+        Arrow, ArrowProps, Content, ContentProps, ContentStatic, ContentStaticProps, Empty,
+        EmptyProps, Group, GroupHeading, GroupHeadingProps, GroupProps, HiddenInput,
+        HiddenInputProps, Input, InputProps, Item, ItemProps, Portal, PortalProps, Root, RootProps,
+        ScrollDownButton, ScrollDownButtonProps, ScrollUpButton, ScrollUpButtonProps, Separator,
+        SeparatorProps, Trigger, TriggerProps, Viewport, ViewportProps,
     };
 }
 

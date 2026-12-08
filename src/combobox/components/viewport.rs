@@ -6,7 +6,9 @@ use dioxus::prelude::*;
 use crate::foundation::browser::{
     ResizeObserverBox, WatcherGuard, start_element_scroll_monitor, start_resize_monitor,
 };
-use crate::foundation::compose::{collect_user_attrs, merge_props, push_event_handler};
+use crate::foundation::compose::{
+    collect_user_attrs, merge_props, push_attr_opt, push_event_handler,
+};
 
 use crate::combobox::runtime::use_combobox_context;
 
@@ -109,11 +111,13 @@ pub fn ComboboxViewport(props: ComboboxViewportProps) -> Element {
 
     let id_str = attrs.id().to_owned();
     let role_str = attrs.role();
+    let data_empty = attrs.data_empty();
 
-    let mut base = Vec::with_capacity(6);
+    let mut base = Vec::with_capacity(7);
     base.push(Attribute::new("id", id_str, None, false));
     base.push(Attribute::new("role", role_str, None, false));
     base.push(Attribute::new("data-combobox-viewport", "", None, false));
+    push_attr_opt(&mut base, "data-empty", data_empty);
     base.push(Attribute::new("style", default_style, None, false));
     push_event_handler(&mut base, "onwheel", Some(on_wheel));
     push_event_handler(&mut base, "ontouchmove", Some(on_touch_move));

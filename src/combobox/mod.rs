@@ -11,7 +11,8 @@ pub use self::{components::*, monitors::*, runtime::*, types::*};
 pub use self::{
     ComboboxArrow as Arrow, ComboboxArrowProps as ArrowProps, ComboboxContent as Content,
     ComboboxContentProps as ContentProps, ComboboxContentStatic as ContentStatic,
-    ComboboxContentStaticProps as ContentStaticProps, ComboboxGroup as Group,
+    ComboboxContentStaticProps as ContentStaticProps, ComboboxEmpty as Empty,
+    ComboboxEmptyProps as EmptyProps, ComboboxGroup as Group,
     ComboboxGroupHeading as GroupHeading, ComboboxGroupHeadingProps as GroupHeadingProps,
     ComboboxGroupProps as GroupProps, ComboboxHiddenInput as HiddenInput,
     ComboboxHiddenInputProps as HiddenInputProps, ComboboxInput as Input,
