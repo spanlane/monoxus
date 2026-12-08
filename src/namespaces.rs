@@ -326,8 +326,8 @@ pub mod TimeRangeField {
 #[allow(non_snake_case)]
 pub mod Toast {
     pub use crate::toast::{
-        Action, ActionProps, Close, CloseProps, Description, DescriptionProps, Provider,
-        ProviderProps, Root, RootProps, Title, TitleProps, Viewport, ViewportProps,
+        Action, ActionProps, Close, CloseProps, Description, DescriptionProps, Portal, PortalProps,
+        Provider, ProviderProps, Root, RootProps, Title, TitleProps, Viewport, ViewportProps,
     };
 }
 

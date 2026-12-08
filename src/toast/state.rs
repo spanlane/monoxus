@@ -2,7 +2,7 @@ use std::ops::{Deref, DerefMut};
 
 use crate::compat::toast::state::{ToastQueue, ToastQueueItem};
 
-pub use crate::compat::toast::state::ToastInteractionState;
+pub use crate::compat::toast::state::{ToastInteractionState, ToastUpdateOutcome};
 
 use super::types::*;
 
@@ -40,10 +40,28 @@ impl ToastStore {
         Self::with_config(ToastConfig::default())
     }
 
+    pub fn with_toaster_id(toaster_id: impl Into<String>) -> Self {
+        Self {
+            queue: ToastQueue::with_toaster_id(toaster_id),
+        }
+    }
+
     pub fn with_config(config: ToastConfig) -> Self {
         Self {
             queue: ToastQueue::with_config(config),
         }
+    }
+
+    pub fn with_config_and_toaster_id(config: ToastConfig, toaster_id: Option<String>) -> Self {
+        Self {
+            queue: ToastQueue::with_config_and_toaster_id(config, toaster_id),
+        }
+    }
+
+    /// Returns the optional isolation identifier bound to this store (`None` = default store).
+    #[inline]
+    pub fn toaster_id(&self) -> Option<&str> {
+        self.queue.toaster_id()
     }
 
     pub(crate) fn begin_viewport_pointer_press(&mut self) -> u64 {
@@ -107,6 +125,59 @@ impl ToastStore {
         } else {
             false
         }
+    }
+
+    /// Applies a structured [`ToastUpdate`] patch to an existing toast in place, incrementing
+    /// `content_generation` and returning [`ToastUpdateOutcome`] so the runtime can re-arm
+    /// auto-dismiss timers when transitioning out of `ToastType::Loading` or changing duration.
+    pub fn update(&mut self, id: ToastId, patch: ToastUpdate) -> ToastUpdateOutcome {
+        let outcome = self.queue.update_with(id, ToastInstant::now(), |item| {
+            if let Some(toast_type) = patch.toast_type {
+                item.toast_type = toast_type;
+            }
+            if let Some(title) = patch.title {
+                item.title = title;
+            }
+            if let Some(description) = patch.description {
+                item.description = description.clone();
+                item.meta.description = description;
+            }
+            if let Some(duration) = patch.duration {
+                item.duration = duration;
+                item.meta.duration = Some(duration);
+            }
+            if let Some(action) = patch.action {
+                item.meta.action = action;
+            }
+            if let Some(cancel) = patch.cancel {
+                item.meta.cancel = cancel;
+            }
+            if let Some(on_dismiss) = patch.on_dismiss {
+                item.meta.on_dismiss = on_dismiss;
+            }
+            if let Some(on_auto_close) = patch.on_auto_close {
+                item.meta.on_auto_close = on_auto_close;
+            }
+            if let Some(dismissible) = patch.dismissible {
+                item.meta.dismissible = dismissible;
+            }
+            if let Some(close_button) = patch.close_button {
+                item.meta.close_button = close_button;
+            }
+            if let Some(position) = patch.position {
+                item.meta.position = position;
+            }
+            if let Some(test_id) = patch.test_id {
+                item.meta.test_id = test_id;
+            }
+            if let Some(custom_renderer) = patch.custom_renderer {
+                item.meta.custom_renderer = custom_renderer;
+            }
+        });
+        if outcome.updated {
+            super::runtime::notify_toast_timers();
+        }
+        outcome
     }
 
     /// Marks a toast as dismissing (`data-state="closed"`).
@@ -228,6 +299,34 @@ impl ToastStore {
     /// Evaluates visibility for all queued toasts without dropping any items.
     pub fn visible_items(&self) -> Vec<(&ToastQueueItem<ToastOptions, ToastInstant>, bool)> {
         self.queue.visible_items()
+    }
+
+    /// Evaluates visibility for queued toasts whose effective position matches `position`.
+    ///
+    /// An item's effective position is `item.meta.position.unwrap_or(self.config.position)`.
+    /// Visibility (`idx < self.config.visible_toasts`) is evaluated strictly within that
+    /// position's stack slice.
+    pub fn visible_items_for_position(
+        &self,
+        position: ToastPosition,
+    ) -> Vec<(&ToastQueueItem<ToastOptions, ToastInstant>, bool)> {
+        let default_pos = self.config.position;
+        self.queue
+            .visible_items_filtered(|item| item.meta.position.unwrap_or(default_pos) == position)
+    }
+
+    /// Returns the distinct effective positions currently present across queued toasts,
+    /// preserving first-seen order.
+    pub fn active_positions(&self) -> Vec<ToastPosition> {
+        let default_pos = self.config.position;
+        let mut positions = Vec::new();
+        for item in &self.queue.toasts {
+            let pos = item.meta.position.unwrap_or(default_pos);
+            if !positions.contains(&pos) {
+                positions.push(pos);
+            }
+        }
+        positions
     }
 }
 

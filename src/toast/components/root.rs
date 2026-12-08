@@ -15,10 +15,13 @@ use crate::foundation::{
     overlay::Point2D,
 };
 use crate::toast::attrs::ToastRootAttrs;
+use crate::toast::components::provider::use_toast_toaster_id;
 use crate::toast::gesture::{SwipeAction, SwipeAxis, SwipeGestureReducer, SwipeReducerConfig};
 use crate::toast::layout::ToastComputedStyle;
-use crate::toast::runtime::{TOAST_STORE, toast, toast_now_ms};
-use crate::toast::types::{ToastId, ToastPhase, ToastPosition, ToastType};
+use crate::toast::runtime::{
+    default_fallback_viewport_id, toast, toast_now_ms, toast_store_signal,
+};
+use crate::toast::types::{ToastId, ToastPhase, ToastPosition, ToastType, toast_dom_id};
 
 fn is_button_target(evt: &PointerData) -> bool {
     oxidase::dom::is_interactive_button_target(evt)
@@ -30,12 +33,13 @@ fn measure_toast_auto_height(dom_id: &str) -> Option<f64> {
         .filter(|&h| h.is_finite() && h > 0.0)
 }
 
-fn try_record_toast_height(toast_id: ToastId, height: f64) {
+fn try_record_toast_height(toaster_id: Option<&str>, toast_id: ToastId, height: f64) {
     if !height.is_finite() || height <= 0.0 || dioxus::core::Runtime::try_current().is_none() {
         return;
     }
+    let mut store_sig = toast_store_signal(toaster_id);
     {
-        let store = TOAST_STORE.peek();
+        let store = store_sig.peek();
         if !store.toasts.iter().any(|t| t.id == toast_id) {
             return;
         }
@@ -45,10 +49,10 @@ fn try_record_toast_height(toast_id: ToastId, height: f64) {
             return;
         }
     }
-    TOAST_STORE.write().set_toast_height(toast_id, height);
+    store_sig.write().set_toast_height(toast_id, height);
 }
 
-fn blur_toast_card_if_active(dom_id: &str) -> bool {
+fn blur_toast_card_if_active(toaster_id: Option<&str>, dom_id: &str) -> bool {
     let Some(doc) = oxidase::dom::Document::current() else {
         return false;
     };
@@ -58,12 +62,14 @@ fn blur_toast_card_if_active(dom_id: &str) -> bool {
     if doc.is_element_active(dom_id) {
         let _ = el.blur_sync();
         let vp_id = crate::toast::hotkey::resolve_enclosing_viewport_id(dom_id)
-            .unwrap_or_else(|| "monoxus-toast-viewport".to_string());
+            .unwrap_or_else(|| default_fallback_viewport_id(toaster_id));
         if dioxus::core::Runtime::try_current().is_some()
-            && !crate::toast::hotkey::is_focus_within_element(&vp_id)
-            && TOAST_STORE.peek().interaction_state.focused
+            && !crate::toast::hotkey::is_focus_within_any_viewport_for_toaster(toaster_id, &vp_id)
         {
-            TOAST_STORE.write().set_focused(false);
+            let mut store_sig = toast_store_signal(toaster_id);
+            if store_sig.peek().interaction_state.focused {
+                store_sig.write().set_focused(false);
+            }
         }
     }
     true
@@ -74,6 +80,9 @@ pub struct ToastRootProps {
     pub id: ToastId,
     #[props(default, into)]
     pub dom_id: Option<String>,
+    /// Optional toaster isolation identifier (`None` inherits from enclosing viewport/provider).
+    #[props(default, into)]
+    pub toaster_id: Option<String>,
     #[props(default)]
     pub toast_type: ToastType,
     #[props(default)]
@@ -82,6 +91,9 @@ pub struct ToastRootProps {
     pub dismissible: bool,
     #[props(default)]
     pub position: Option<ToastPosition>,
+    /// Content revision counter triggering auto-height re-measurement when incremented.
+    #[props(default)]
+    pub content_generation: u64,
     #[props(default, into)]
     pub class: Option<String>,
     #[props(default, into)]
@@ -99,6 +111,7 @@ pub struct ToastRootProps {
 pub(crate) struct ToastRootSpec {
     pub id: ToastId,
     pub dom_id: Option<String>,
+    pub toaster_id: Option<String>,
     pub toast_type: ToastType,
     pub phase: ToastPhase,
     pub index: usize,
@@ -120,6 +133,8 @@ pub(crate) struct ToastRootSpec {
 #[derive(Props, Clone, PartialEq)]
 pub(crate) struct ManagedToastRootProps {
     pub id: ToastId,
+    #[props(default, into)]
+    pub toaster_id: Option<String>,
     #[props(default)]
     pub toast_type: ToastType,
     #[props(default)]
@@ -149,6 +164,7 @@ pub(crate) fn ManagedToastRoot(props: ManagedToastRootProps) -> Element {
     render_toast_root(ToastRootSpec {
         id: props.id,
         dom_id: None,
+        toaster_id: props.toaster_id,
         toast_type: props.toast_type,
         phase: props.phase,
         index: props.index,
@@ -174,6 +190,7 @@ pub fn ToastRoot(props: ToastRootProps) -> Element {
     render_toast_root(ToastRootSpec {
         id: props.id,
         dom_id: props.dom_id,
+        toaster_id: props.toaster_id,
         toast_type: props.toast_type,
         phase: props.phase,
         index: 0,
@@ -185,7 +202,7 @@ pub fn ToastRoot(props: ToastRootProps) -> Element {
         class: props.class,
         style: props.style,
         computed_style: None,
-        content_generation: 0,
+        content_generation: props.content_generation,
         child: props.child,
         agent: props.agent,
         attributes: props.attributes,
@@ -194,10 +211,11 @@ pub fn ToastRoot(props: ToastRootProps) -> Element {
 }
 
 pub(crate) fn render_toast_root(spec: ToastRootSpec) -> Element {
+    let resolved_toaster_id = use_toast_toaster_id(spec.toaster_id.as_deref());
     let dom_id = spec
         .dom_id
         .clone()
-        .unwrap_or_else(|| format!("monoxus-toast-{}", spec.id.0));
+        .unwrap_or_else(|| toast_dom_id(resolved_toaster_id.as_deref(), spec.id));
     let effective_dismissible = spec.dismissible && spec.toast_type != ToastType::Loading;
     let position = spec.position.unwrap_or(ToastPosition::BottomRight);
     let attrs = ToastRootAttrs::with_options_and_position(
@@ -212,13 +230,16 @@ pub(crate) fn render_toast_root(spec: ToastRootSpec) -> Element {
     .with_dismissible(effective_dismissible);
 
     let agent_toast_id = spec.id;
+    let agent_tid = resolved_toaster_id.clone();
+    let agent_tid_exec = resolved_toaster_id.clone();
     let is_closed = matches!(spec.phase, ToastPhase::Dismissing);
     let mut effective_hints = spec.agent.clone().unwrap_or_default();
     if is_closed {
         effective_hints.hidden = true;
     }
     let build_toast_snapshot = move || {
-        let store = TOAST_STORE.peek();
+        let store_sig = toast_store_signal(agent_tid.as_deref());
+        let store = store_sig.peek();
         let paused = store.paused;
         let title = store
             .toasts
@@ -234,7 +255,7 @@ pub(crate) fn render_toast_root(spec: ToastRootSpec) -> Element {
         }
         snap
     };
-    let reader_snap = build_toast_snapshot;
+    let reader_snap = build_toast_snapshot.clone();
     use_agent_surface(
         Some(&effective_hints),
         SurfaceMetaDefaults::new(),
@@ -255,6 +276,7 @@ pub(crate) fn render_toast_root(spec: ToastRootSpec) -> Element {
                 .with_actions(actions)
         },
         move || {
+            let tid_exec = agent_tid_exec.clone();
             Rc::new(
                 move |dispatch: &ActionDispatch| match dispatch.action.as_str() {
                     "dismiss" => {
@@ -262,11 +284,11 @@ pub(crate) fn render_toast_root(spec: ToastRootSpec) -> Element {
                             return DispatchExecResult::ok()
                                 .with_host_error("toast is not dismissible");
                         }
-                        toast::dismiss(Some(agent_toast_id));
+                        toast::dismiss_for_toaster(tid_exec.as_deref(), Some(agent_toast_id));
                         DispatchExecResult::ok()
                     }
                     "pause" => {
-                        TOAST_STORE.write().pause_all();
+                        toast_store_signal(tid_exec.as_deref()).write().pause_all();
                         DispatchExecResult::ok()
                     }
                     other => DispatchExecResult::ok()
@@ -274,7 +296,7 @@ pub(crate) fn render_toast_root(spec: ToastRootSpec) -> Element {
                 },
             )
         },
-        move || Rc::new(reader_snap),
+        move || Rc::new(reader_snap.clone()),
     );
 
     let mut is_mounted = use_signal(|| false);
@@ -298,6 +320,7 @@ pub(crate) fn render_toast_root(spec: ToastRootSpec) -> Element {
     {
         let dom_id_for_remeasure = dom_id.clone();
         let toast_id = spec.id;
+        let tid_remeasure = resolved_toaster_id.clone();
         let last_unmeasured = use_hook(|| std::cell::Cell::new(false));
         let last_content_gen = use_hook(|| std::cell::Cell::new(spec.content_generation));
         let was_unmeasured = last_unmeasured.replace(needs_measurement);
@@ -309,7 +332,7 @@ pub(crate) fn render_toast_root(spec: ToastRootSpec) -> Element {
             crate::foundation::browser::spawn_root_task(async move {
                 let _ = oxidase::frame::next_frame().await;
                 if let Some(h) = measure_toast_auto_height(&dom_id_for_remeasure) {
-                    try_record_toast_height(toast_id, h);
+                    try_record_toast_height(tid_remeasure.as_deref(), toast_id, h);
                 }
             });
         }
@@ -318,11 +341,14 @@ pub(crate) fn render_toast_root(spec: ToastRootSpec) -> Element {
     use_drop({
         let stream_guard_cell = pointer_stream_guard.clone();
         let swiping_sig = is_swiping_local;
+        let tid_drop = resolved_toaster_id.clone();
         move || {
             let _ = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
                 stream_guard_cell.borrow_mut().take();
                 if dioxus::core::Runtime::try_current().is_some() && *swiping_sig.peek() {
-                    TOAST_STORE.write().set_swiping(false);
+                    toast_store_signal(tid_drop.as_deref())
+                        .write()
+                        .set_swiping(false);
                 }
             }));
         }
@@ -336,6 +362,7 @@ pub(crate) fn render_toast_root(spec: ToastRootSpec) -> Element {
         let toast_id = spec.id;
         let effective_position = position;
         let dom_id_for_down = dom_id.clone();
+        let tid_down = resolved_toaster_id.clone();
 
         move |evt: PointerEvent| {
             if evt.trigger_button() == Some(dioxus::html::input_data::MouseButton::Secondary) {
@@ -345,16 +372,17 @@ pub(crate) fn render_toast_root(spec: ToastRootSpec) -> Element {
                 return;
             }
             if !effective_dismissible {
-                blur_toast_card_if_active(&dom_id_for_down);
+                blur_toast_card_if_active(tid_down.as_deref(), &dom_id_for_down);
                 let dom_id_blur = dom_id_for_down.clone();
+                let tid_blur = tid_down.clone();
                 crate::foundation::browser::spawn_root_task(async move {
                     let _ = oxidase::frame::next_frame().await;
-                    blur_toast_card_if_active(&dom_id_blur);
+                    blur_toast_card_if_active(tid_blur.as_deref(), &dom_id_blur);
                 });
                 return;
             }
 
-            let store_config = TOAST_STORE.peek().config.clone();
+            let store_config = toast_store_signal(tid_down.as_deref()).peek().config.clone();
             let allowed_dirs = store_config
                 .swipe_directions
                 .clone()
@@ -378,6 +406,7 @@ pub(crate) fn render_toast_root(spec: ToastRootSpec) -> Element {
                 let mut sx = swipe_delta_x;
                 let mut sy = swipe_delta_y;
                 let mut swiping_sig = is_swiping_local;
+                let tid_stream = tid_down.clone();
 
                 let guard = crate::foundation::browser::start_document_pointer_stream(
                     move |pt: Point2D| {
@@ -388,7 +417,9 @@ pub(crate) fn render_toast_root(spec: ToastRootSpec) -> Element {
                                 sy.set(delta_y);
                                 if red.is_swiping() {
                                     swiping_sig.set(true);
-                                    TOAST_STORE.write().set_swiping(true);
+                                    toast_store_signal(tid_stream.as_deref())
+                                        .write()
+                                        .set_swiping(true);
                                 }
                             }
                         }
@@ -404,6 +435,7 @@ pub(crate) fn render_toast_root(spec: ToastRootSpec) -> Element {
         let mut sx = swipe_delta_x;
         let mut sy = swipe_delta_y;
         let mut swiping_sig = is_swiping_local;
+        let tid_move = resolved_toaster_id.clone();
 
         move |evt: PointerEvent| {
             let mut cell = reducer_cell.borrow_mut();
@@ -415,7 +447,9 @@ pub(crate) fn render_toast_root(spec: ToastRootSpec) -> Element {
                     sy.set(delta_y);
                     if red.is_swiping() {
                         swiping_sig.set(true);
-                        TOAST_STORE.write().set_swiping(true);
+                        toast_store_signal(tid_move.as_deref())
+                            .write()
+                            .set_swiping(true);
                     }
                 }
             }
@@ -433,6 +467,7 @@ pub(crate) fn render_toast_root(spec: ToastRootSpec) -> Element {
         let mut swipe_out_sig = swipe_out;
         let mut swipe_dir_sig = swipe_direction_name;
         let dom_id_for_end = dom_id.clone();
+        let tid_end = resolved_toaster_id.clone();
 
         move |evt_opt: Option<&PointerEvent>, is_cancel: bool| {
             guard_cell.borrow_mut().take();
@@ -454,8 +489,9 @@ pub(crate) fn render_toast_root(spec: ToastRootSpec) -> Element {
                     reducer.handle_release(now_ms)
                 };
 
-                if was_swiping || TOAST_STORE.peek().interaction_state.swiping {
-                    TOAST_STORE.write().set_swiping(false);
+                let mut store_sig = toast_store_signal(tid_end.as_deref());
+                if was_swiping || store_sig.peek().interaction_state.swiping {
+                    store_sig.write().set_swiping(false);
                 }
                 if *swiping_sig.peek() {
                     swiping_sig.set(false);
@@ -482,18 +518,19 @@ pub(crate) fn render_toast_root(spec: ToastRootSpec) -> Element {
                         };
                         swipe_out_sig.set(true);
                         swipe_dir_sig.set(Some(dir_str));
-                        toast::dismiss(Some(ToastId(id)));
+                        toast::dismiss_for_toaster(tid_end.as_deref(), Some(ToastId(id)));
                     }
                     SwipeAction::SnapBack => {
                         sx.set(0.0);
                         sy.set(0.0);
                         swipe_out_sig.set(false);
                         swipe_dir_sig.set(None);
-                        if !blur_toast_card_if_active(&dom_id_for_end) {
+                        if !blur_toast_card_if_active(tid_end.as_deref(), &dom_id_for_end) {
                             let dom_id_blur = dom_id_for_end.clone();
+                            let tid_blur = tid_end.clone();
                             crate::foundation::browser::spawn_root_task(async move {
                                 let _ = oxidase::frame::next_frame().await;
-                                blur_toast_card_if_active(&dom_id_blur);
+                                blur_toast_card_if_active(tid_blur.as_deref(), &dom_id_blur);
                             });
                         }
                     }
@@ -542,7 +579,11 @@ pub(crate) fn render_toast_root(spec: ToastRootSpec) -> Element {
     let captured_for_lost = captured_pointer_id.clone();
     let root_for_mount = mounted_root.clone();
 
-    let mut base = Vec::with_capacity(32);
+    let tid_mount = resolved_toaster_id.clone();
+    let tid_anim = resolved_toaster_id.clone();
+    let tid_trans = resolved_toaster_id.clone();
+
+    let mut base = Vec::with_capacity(33);
     base.push(Attribute::new("id", dom_id, None, false));
     base.push(Attribute::new("tabindex", "0", None, false));
     base.push(Attribute::new("role", attrs.role, None, false));
@@ -554,6 +595,7 @@ pub(crate) fn render_toast_root(spec: ToastRootSpec) -> Element {
         false,
     ));
     base.push(Attribute::new("data-sonner-toast", "", None, false));
+    push_attr_opt(&mut base, "data-toaster-id", resolved_toaster_id);
     base.push(Attribute::new("data-mounted", mounted_flag, None, false));
     base.push(Attribute::new(
         "data-id",
@@ -623,14 +665,15 @@ pub(crate) fn render_toast_root(spec: ToastRootSpec) -> Element {
                 *root_for_mount.borrow_mut() = Some(mounted_el);
 
                 if let Some(h) = measure_toast_auto_height(&dom_id_for_mount) {
-                    try_record_toast_height(toast_id, h);
+                    try_record_toast_height(tid_mount.as_deref(), toast_id, h);
                 }
 
                 let dom_id_async = dom_id_for_mount.clone();
+                let tid_async = tid_mount.clone();
                 crate::foundation::browser::spawn_root_task(async move {
                     let _ = oxidase::frame::next_frame().await;
                     if let Some(h) = measure_toast_auto_height(&dom_id_async) {
-                        try_record_toast_height(toast_id, h);
+                        try_record_toast_height(tid_async.as_deref(), toast_id, h);
                     }
                     let _ = is_mounted.try_write().map(|mut m| *m = true);
                 });
@@ -704,13 +747,14 @@ pub(crate) fn render_toast_root(spec: ToastRootSpec) -> Element {
         "onanimationend",
         AttributeValue::Listener(
             ListenerCallback::<PlatformEventData>::new(move |_evt: Event<PlatformEventData>| {
-                if TOAST_STORE
+                let mut store_sig = toast_store_signal(tid_anim.as_deref());
+                if store_sig
                     .peek()
                     .toasts
                     .iter()
                     .any(|t| t.id == toast_id && t.phase == ToastPhase::Dismissing)
                 {
-                    TOAST_STORE.write().remove_toast_if_dismissing(toast_id);
+                    store_sig.write().remove_toast_if_dismissing(toast_id);
                 }
             })
             .erase(),
@@ -722,13 +766,14 @@ pub(crate) fn render_toast_root(spec: ToastRootSpec) -> Element {
         "ontransitionend",
         AttributeValue::Listener(
             ListenerCallback::<PlatformEventData>::new(move |_evt: Event<PlatformEventData>| {
-                if TOAST_STORE
+                let mut store_sig = toast_store_signal(tid_trans.as_deref());
+                if store_sig
                     .peek()
                     .toasts
                     .iter()
                     .any(|t| t.id == toast_id && t.phase == ToastPhase::Dismissing)
                 {
-                    TOAST_STORE.write().remove_toast_if_dismissing(toast_id);
+                    store_sig.write().remove_toast_if_dismissing(toast_id);
                 }
             })
             .erase(),

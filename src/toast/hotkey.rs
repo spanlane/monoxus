@@ -2,8 +2,11 @@ use crate::foundation::browser::{
     FocusOptions, blur_active_element, focus_element_sync_or_defer, is_element_focused_by_id,
     is_focus_within_element as foundation_is_focus_within_element, spawn_root_task,
 };
-use crate::toast::runtime::TOAST_STORE;
-use crate::toast::types::ToastId;
+use crate::toast::runtime::{
+    TOAST_STORE, mounted_viewports_for_toaster, toast_store_signal,
+};
+use crate::toast::state::ToastStore;
+use crate::toast::types::{ToastId, normalize_toaster_id, toast_dom_id};
 use dioxus::prelude::*;
 
 /// Checks whether active keyboard focus currently resides on or within `element_id`.
@@ -11,8 +14,22 @@ pub(crate) fn is_focus_within_element(element_id: &str) -> bool {
     foundation_is_focus_within_element(element_id)
 }
 
-fn is_focus_within_viewport_or_toast(viewport_id: &str) -> bool {
-    if is_focus_within_element(viewport_id) {
+/// Checks whether active keyboard focus resides within any mounted viewport belonging to
+/// `toaster_id` (or `fallback_viewport_id`).
+pub(crate) fn is_focus_within_any_viewport_for_toaster(
+    toaster_id: Option<&str>,
+    fallback_viewport_id: &str,
+) -> bool {
+    if is_focus_within_element(fallback_viewport_id) {
+        return true;
+    }
+    mounted_viewports_for_toaster(toaster_id)
+        .iter()
+        .any(|vp_id| vp_id != fallback_viewport_id && is_focus_within_element(vp_id))
+}
+
+fn is_focus_within_viewport_or_toast(toaster_id: Option<&str>, viewport_id: &str) -> bool {
+    if is_focus_within_any_viewport_for_toaster(toaster_id, viewport_id) {
         return true;
     }
     let Some(doc) = oxidase::dom::Document::current() else {
@@ -21,15 +38,31 @@ fn is_focus_within_viewport_or_toast(viewport_id: &str) -> bool {
     let Some(active) = doc.active_element() else {
         return false;
     };
-    if active
-        .id()
-        .or_else(|| active.get_attribute("id"))
-        .is_some_and(|id| id.starts_with("monoxus-toast-"))
-    {
-        return true;
+    let normalized = normalize_toaster_id(toaster_id);
+    if let Some(id) = active.id().or_else(|| active.get_attribute("id")) {
+        let matches_prefix = match normalized.as_deref() {
+            Some(tid) => id.starts_with(&format!("monoxus-toast-{tid}-")),
+            None => id
+                .strip_prefix("monoxus-toast-")
+                .is_some_and(|rest| rest.chars().all(|c| c.is_ascii_digit()) && !rest.is_empty()),
+        };
+        if matches_prefix {
+            return true;
+        }
     }
-    active.closest("[data-sonner-toast]").is_some()
-        || active.closest("[data-sonner-toaster]").is_some()
+    if let Some(vp) = active.closest("[data-sonner-toaster]") {
+        let vp_tid = vp.get_attribute("data-toaster-id").filter(|s| !s.is_empty());
+        if vp_tid == normalized {
+            return true;
+        }
+    }
+    if let Some(card) = active.closest("[data-sonner-toast]") {
+        let card_tid = card.get_attribute("data-toaster-id").filter(|s| !s.is_empty());
+        if card_tid == normalized {
+            return true;
+        }
+    }
+    false
 }
 
 /// Restores keyboard focus to the enclosing toast viewport landmark when a focused toast
@@ -52,40 +85,51 @@ pub(crate) fn handle_post_dismiss_focus(
     dismissed_toast_id: Option<ToastId>,
     fallback_viewport_id: &str,
 ) {
+    handle_post_dismiss_focus_for_toaster(None, dismissed_toast_id, fallback_viewport_id);
+}
+
+/// Scoped post-dismiss focus reconciliation targeting a specific `toaster_id` store.
+pub(crate) fn handle_post_dismiss_focus_for_toaster(
+    toaster_id: Option<&str>,
+    dismissed_toast_id: Option<ToastId>,
+    fallback_viewport_id: &str,
+) {
     if dioxus::core::Runtime::try_current().is_none() {
         return;
     }
 
-    let has_active_toasts = TOAST_STORE.peek().has_active_toasts();
+    let normalized_tid = normalize_toaster_id(toaster_id);
+    let mut store_sig = toast_store_signal(normalized_tid.as_deref());
+
+    let has_active_toasts = store_sig.peek().has_active_toasts();
     if has_active_toasts {
         let Some(toast_id) = dismissed_toast_id else {
             return;
         };
-        let toast_dom_id = format!("monoxus-toast-{}", toast_id.0);
-        let keyboard_focused = TOAST_STORE.peek().interaction_state.focused;
+        let dom_id = toast_dom_id(normalized_tid.as_deref(), toast_id);
+        let keyboard_focused = store_sig.peek().interaction_state.focused;
         if !keyboard_focused {
-            if is_focus_within_element(&toast_dom_id) {
+            if is_focus_within_element(&dom_id) {
                 let _ = blur_active_element();
             }
             return;
         }
-        if is_focus_within_element(&toast_dom_id) {
-            let viewport_id = resolve_enclosing_viewport_id(&toast_dom_id)
+        if is_focus_within_element(&dom_id) {
+            let viewport_id = resolve_enclosing_viewport_id(&dom_id)
                 .unwrap_or_else(|| fallback_viewport_id.to_string());
-            focus_landmark_viewport(&viewport_id);
+            focus_landmark_viewport_for_toaster(normalized_tid.as_deref(), &viewport_id);
         } else if oxidase::dom::Document::current()
             .is_some_and(|doc| doc.element_by_id(fallback_viewport_id).is_none())
         {
             let fallback_vp = fallback_viewport_id.to_string();
             spawn_root_task(async move {
                 let _ = oxidase::frame::next_frame().await;
-                if TOAST_STORE.peek().has_active_toasts() && is_focus_within_element(&toast_dom_id)
-                {
-                    let vp = resolve_enclosing_viewport_id(&toast_dom_id).unwrap_or(fallback_vp);
+                if store_sig.peek().has_active_toasts() && is_focus_within_element(&dom_id) {
+                    let vp = resolve_enclosing_viewport_id(&dom_id).unwrap_or(fallback_vp);
                     let opts = FocusOptions::with_focus_visible(true, Some(true));
                     focus_element_sync_or_defer(&vp, opts);
                     if is_focus_within_element(&vp) {
-                        TOAST_STORE.write().set_focused(true);
+                        store_sig.write().set_focused(true);
                     }
                 }
             });
@@ -93,10 +137,10 @@ pub(crate) fn handle_post_dismiss_focus(
         return;
     }
 
-    TOAST_STORE.write().clear_interaction_if_queue_empty();
+    store_sig.write().clear_interaction_if_queue_empty();
 
     let viewport_id = dismissed_toast_id
-        .and_then(|tid| resolve_enclosing_viewport_id(&format!("monoxus-toast-{}", tid.0)))
+        .and_then(|tid| resolve_enclosing_viewport_id(&toast_dom_id(normalized_tid.as_deref(), tid)))
         .unwrap_or_else(|| fallback_viewport_id.to_string());
 
     let seq = POST_DISMISS_SEQ.with(|c| {
@@ -105,8 +149,8 @@ pub(crate) fn handle_post_dismiss_focus(
         next
     });
 
-    if is_focus_within_viewport_or_toast(&viewport_id) {
-        let prev_id = TOAST_STORE.peek().last_focused_element_id.clone();
+    if is_focus_within_viewport_or_toast(normalized_tid.as_deref(), &viewport_id) {
+        let prev_id = store_sig.peek().last_focused_element_id.clone();
         let focus_opts = FocusOptions::with_focus_visible(false, Some(false));
         let restored_sync = if let Some(prev) = prev_id.as_deref() {
             if let Some(doc) = oxidase::dom::Document::current()
@@ -117,23 +161,24 @@ pub(crate) fn handle_post_dismiss_focus(
             is_element_focused_by_id(prev)
         } else {
             let _ = blur_active_element();
-            !is_focus_within_viewport_or_toast(&viewport_id)
+            !is_focus_within_viewport_or_toast(normalized_tid.as_deref(), &viewport_id)
         };
         if restored_sync {
-            TOAST_STORE.write().last_focused_element_id = None;
+            store_sig.write().last_focused_element_id = None;
         }
     }
 
     let vp_id = viewport_id;
+    let tid_for_task = normalized_tid;
     spawn_root_task(async move {
         let _ = oxidase::frame::next_frame().await;
         if POST_DISMISS_SEQ.with(|c| c.get()) != seq {
             return;
         }
-        if !TOAST_STORE.peek().has_active_toasts() {
-            TOAST_STORE.write().clear_interaction_if_queue_empty();
-            if is_focus_within_viewport_or_toast(&vp_id) {
-                let prev_id = TOAST_STORE.write().last_focused_element_id.take();
+        if !store_sig.peek().has_active_toasts() {
+            store_sig.write().clear_interaction_if_queue_empty();
+            if is_focus_within_viewport_or_toast(tid_for_task.as_deref(), &vp_id) {
+                let prev_id = store_sig.write().last_focused_element_id.take();
                 let focus_opts = FocusOptions::with_focus_visible(false, Some(false));
                 if let Some(prev) = prev_id.as_deref()
                     && let Some(doc) = oxidase::dom::Document::current()
@@ -144,7 +189,7 @@ pub(crate) fn handle_post_dismiss_focus(
                     let _ = blur_active_element();
                 }
             } else {
-                TOAST_STORE.write().last_focused_element_id = None;
+                store_sig.write().last_focused_element_id = None;
             }
         }
     });
@@ -195,33 +240,40 @@ pub fn evaluate_landmark_hotkey(
 /// Dispatches immediate focus where supported and schedules next-frame confirmation
 /// when running inside an active Dioxus runtime.
 pub fn focus_landmark_viewport(viewport_id: &str) -> bool {
+    focus_landmark_viewport_for_toaster(None, viewport_id)
+}
+
+pub(crate) fn focus_landmark_viewport_for_toaster(
+    toaster_id: Option<&str>,
+    viewport_id: &str,
+) -> bool {
     let opts = FocusOptions::with_focus_visible(true, Some(true));
 
     if dioxus::core::Runtime::try_current().is_some() {
-        TOAST_STORE.write().clear_viewport_pointer_press();
+        let mut store_sig = toast_store_signal(toaster_id);
+        store_sig.write().clear_viewport_pointer_press();
     }
 
     focus_element_sync_or_defer(viewport_id, opts);
 
     if dioxus::core::Runtime::try_current().is_some() {
-        if is_focus_within_element(viewport_id) && TOAST_STORE.peek().has_active_toasts() {
-            TOAST_STORE.write().set_focused(true);
+        let mut store_sig = toast_store_signal(toaster_id);
+        if is_focus_within_element(viewport_id) && store_sig.peek().has_active_toasts() {
+            store_sig.write().set_focused(true);
         }
         let target_id = viewport_id.to_string();
         spawn_root_task(async move {
             for _ in 0..5 {
                 let _ = oxidase::frame::next_frame().await;
-                if !TOAST_STORE.peek().has_active_toasts() && !TOAST_STORE.peek().toasts.is_empty()
-                {
+                if !store_sig.peek().has_active_toasts() && !store_sig.peek().toasts.is_empty() {
                     break;
                 }
                 let doc = oxidase::dom::Document::current().unwrap_or_else(oxidase::document);
                 if let Some(el) = doc.element_by_id(&target_id)
                     && el.focus_with_options(opts).await.is_ok()
                 {
-                    if is_focus_within_element(&target_id) && TOAST_STORE.peek().has_active_toasts()
-                    {
-                        TOAST_STORE.write().set_focused(true);
+                    if is_focus_within_element(&target_id) && store_sig.peek().has_active_toasts() {
+                        store_sig.write().set_focused(true);
                     }
                     break;
                 }
@@ -251,6 +303,24 @@ pub(crate) fn handle_landmark_keydown_with_origin(
     origin_target_id: Option<&str>,
     origin_inside_viewport: bool,
 ) -> bool {
+    handle_landmark_keydown_with_origin_for_toaster(
+        None,
+        pressed_key,
+        configured_hotkey,
+        viewport_id,
+        origin_target_id,
+        origin_inside_viewport,
+    )
+}
+
+pub(crate) fn handle_landmark_keydown_with_origin_for_toaster(
+    toaster_id: Option<&str>,
+    pressed_key: &str,
+    configured_hotkey: &str,
+    viewport_id: &str,
+    origin_target_id: Option<&str>,
+    origin_inside_viewport: bool,
+) -> bool {
     if evaluate_landmark_hotkey(pressed_key, configured_hotkey, viewport_id).is_some() {
         if dioxus::core::Runtime::try_current().is_some()
             && !origin_inside_viewport
@@ -265,9 +335,10 @@ pub(crate) fn handle_landmark_keydown_with_origin(
                         !id.is_empty() && id != viewport_id && !id.starts_with("monoxus-toast-")
                     })
                 });
-            TOAST_STORE.write().last_focused_element_id = prev_focus_id;
+            let mut store_sig = toast_store_signal(toaster_id);
+            store_sig.write().last_focused_element_id = prev_focus_id;
         }
-        focus_landmark_viewport(viewport_id);
+        focus_landmark_viewport_for_toaster(toaster_id, viewport_id);
         true
     } else {
         false
@@ -326,19 +397,28 @@ impl ToastVisibilityManager {
     }
 }
 
+/// Applies a document visibility change directly to a target store signal.
+pub(crate) fn apply_visibility_change_for_store(
+    mut store_sig: Signal<ToastStore>,
+    is_visible: bool,
+    pause_when_page_is_hidden: bool,
+) -> VisibilityTransition {
+    let mut manager = ToastVisibilityManager::new(pause_when_page_is_hidden)
+        .with_hidden(store_sig.peek().interaction_state.page_hidden);
+
+    let transition = manager.handle_visibility_change(is_visible);
+    if transition != VisibilityTransition::Unchanged {
+        store_sig.write().set_page_hidden(!is_visible);
+    }
+    transition
+}
+
 /// Applies a document visibility change directly to the global `TOAST_STORE`.
 pub fn apply_visibility_change(
     is_visible: bool,
     pause_when_page_is_hidden: bool,
 ) -> VisibilityTransition {
-    let mut manager = ToastVisibilityManager::new(pause_when_page_is_hidden)
-        .with_hidden(TOAST_STORE.peek().interaction_state.page_hidden);
-
-    let transition = manager.handle_visibility_change(is_visible);
-    if transition != VisibilityTransition::Unchanged {
-        TOAST_STORE.write().set_page_hidden(!is_visible);
-    }
-    transition
+    apply_visibility_change_for_store(TOAST_STORE.signal(), is_visible, pause_when_page_is_hidden)
 }
 
 #[cfg(test)]

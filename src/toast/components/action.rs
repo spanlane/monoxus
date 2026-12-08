@@ -6,7 +6,8 @@ use crate::foundation::compose::{
     collect_user_attrs, merge_props, push_bool_data_attr, push_event_handler,
 };
 use crate::toast::attrs::ToastActionAttrs;
-use crate::toast::runtime::toast;
+use crate::toast::components::{provider::use_toast_toaster_id, viewport::ToastViewportContext};
+use crate::toast::runtime::{default_fallback_viewport_id, toast};
 use crate::toast::types::ToastId;
 
 #[derive(Props, Clone, PartialEq)]
@@ -15,6 +16,9 @@ pub struct ToastActionProps {
     pub alt_text: String,
     #[props(default)]
     pub toast_id: Option<ToastId>,
+    /// Optional toaster isolation identifier (`None` inherits from enclosing viewport/provider).
+    #[props(default, into)]
+    pub toaster_id: Option<String>,
     #[props(default)]
     pub on_click: Option<EventHandler<MouseEvent>>,
     #[props(default = false)]
@@ -35,6 +39,10 @@ pub struct ToastActionProps {
 /// dismissing the toast unless `event.prevent_default()` was called.
 #[component]
 pub fn ToastAction(props: ToastActionProps) -> Element {
+    let resolved_toaster_id = use_toast_toaster_id(props.toaster_id.as_deref());
+    let fallback_vp = try_use_context::<ToastViewportContext>()
+        .map(|ctx| ctx.viewport_id.read().clone())
+        .unwrap_or_else(|| default_fallback_viewport_id(resolved_toaster_id.as_deref()));
     let attrs = ToastActionAttrs::new(props.alt_text);
     let toast_id = props.toast_id;
 
@@ -50,10 +58,11 @@ pub fn ToastAction(props: ToastActionProps) -> Element {
                 if evt.default_action_enabled()
                     && let Some(id) = toast_id
                 {
-                    toast::dismiss(Some(id));
-                    crate::toast::hotkey::handle_post_dismiss_focus(
+                    toast::dismiss_for_toaster(resolved_toaster_id.as_deref(), Some(id));
+                    crate::toast::hotkey::handle_post_dismiss_focus_for_toaster(
+                        resolved_toaster_id.as_deref(),
                         Some(id),
-                        "monoxus-toast-viewport",
+                        &fallback_vp,
                     );
                 }
             })

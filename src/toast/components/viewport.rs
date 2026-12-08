@@ -1,3 +1,7 @@
+use std::cell::RefCell;
+use std::rc::Rc;
+use std::sync::atomic::{AtomicU64, Ordering};
+
 use dioxus::core::{AttributeValue, Event, ListenerCallback};
 use dioxus::html::PlatformEventData;
 use dioxus::prelude::*;
@@ -8,11 +12,23 @@ use crate::foundation::{
 };
 use crate::toast::attrs::ToastViewportAttrs;
 use crate::toast::components::{
-    ToastAction, ToastClose, ToastDescription, ToastTitle, root::ManagedToastRoot,
+    ToastAction, ToastClose, ToastDescription, ToastTitle, provider::use_toast_toaster_id,
+    root::ManagedToastRoot,
 };
 use crate::toast::layout::ToastStackLayout;
-use crate::toast::runtime::TOAST_STORE;
+use crate::toast::runtime::{
+    ensure_toast_watcher_for, has_mounted_viewport_for_toaster, is_viewport_id_mounted,
+    release_toast_watcher, toast_store_signal,
+};
 use crate::toast::types::{ToastActionEvent, ToastDirection, ToastPosition};
+
+static NEXT_TOAST_VIEWPORT_INSTANCE: AtomicU64 = AtomicU64::new(1);
+
+#[derive(Clone, Copy)]
+pub(crate) struct ToastViewportContext {
+    pub toaster_id: Signal<Option<String>>,
+    pub viewport_id: Signal<String>,
+}
 
 #[derive(Props, Clone, PartialEq)]
 pub struct ToastViewportProps {
@@ -20,10 +36,19 @@ pub struct ToastViewportProps {
     pub class: Option<String>,
     #[props(default, into)]
     pub id: Option<String>,
+    /// Optional toaster isolation identifier (`None` inherits from enclosing `ToastProvider`,
+    /// or falls back to the default global `TOAST_STORE`).
+    #[props(default, into)]
+    pub toaster_id: Option<String>,
     #[props(default)]
     pub dir: Option<Direction>,
     #[props(default, into)]
     pub style: Option<String>,
+    /// Optional viewport corner filter.
+    ///
+    /// - `None` (default): renders all toasts in the bound store (single-viewport behavior).
+    /// - `Some(pos)`: renders only toasts whose effective position matches `pos`, computing
+    ///   `--front-toast-height` and `ToastStackLayout` strictly for that viewport's slice.
     #[props(default)]
     pub position: Option<ToastPosition>,
     #[props(default)]
@@ -34,15 +59,15 @@ pub struct ToastViewportProps {
     pub children: Option<Element>,
 }
 
-fn schedule_viewport_pointer_press_release() {
-    if TOAST_STORE.peek().pointer_down_in_viewport {
-        let seq = TOAST_STORE.peek().pointer_down_seq;
+fn schedule_viewport_pointer_press_release(toaster_id: Option<String>) {
+    let mut store_sig = toast_store_signal(toaster_id.as_deref());
+    if store_sig.peek().pointer_down_in_viewport {
+        let seq = store_sig.peek().pointer_down_seq;
         crate::foundation::browser::spawn_root_task(async move {
             let _ = oxidase::frame::next_frame().await;
-            if TOAST_STORE.peek().pointer_down_in_viewport
-                && TOAST_STORE.peek().pointer_down_seq == seq
+            if store_sig.peek().pointer_down_in_viewport && store_sig.peek().pointer_down_seq == seq
             {
-                TOAST_STORE.write().end_viewport_pointer_press(seq);
+                store_sig.write().end_viewport_pointer_press(seq);
             }
         });
     }
@@ -51,30 +76,85 @@ fn schedule_viewport_pointer_press_release() {
 /// Landmark container (<ol role="region">) mounting and structuring active notifications.
 #[component]
 pub fn ToastViewport(props: ToastViewportProps) -> Element {
-    let viewport_id = props
-        .id
-        .clone()
-        .unwrap_or_else(|| "monoxus-toast-viewport".to_string());
+    let resolved_toaster_id = use_toast_toaster_id(props.toaster_id.as_deref());
+    let instance_seq = use_hook(|| NEXT_TOAST_VIEWPORT_INSTANCE.fetch_add(1, Ordering::Relaxed));
+    let registered_vp_id = use_hook(|| Rc::new(RefCell::new(None::<String>)));
+    let registered_tid = use_hook(|| Rc::new(RefCell::new(resolved_toaster_id.clone())));
+    *registered_tid.borrow_mut() = resolved_toaster_id.clone();
+    let registered_key =
+        use_hook(|| Rc::new(RefCell::new(None::<(Option<String>, Option<ToastPosition>)>)));
+
+    let viewport_id = if let Some(explicit_id) = props.id.clone() {
+        explicit_id
+    } else {
+        let current_key = (resolved_toaster_id.clone(), props.position);
+        let reuse = registered_key
+            .borrow()
+            .as_ref()
+            .is_some_and(|k| k == &current_key)
+            && registered_vp_id.borrow().is_some();
+        if reuse {
+            registered_vp_id.borrow().clone().unwrap_or_default()
+        } else {
+            let base = match (resolved_toaster_id.as_deref(), props.position) {
+                (None, None) => "monoxus-toast-viewport".to_string(),
+                (None, Some(pos)) => format!("monoxus-toast-viewport-{}", pos.as_str()),
+                (Some(tid), None) => format!("monoxus-toast-viewport-{tid}"),
+                (Some(tid), Some(pos)) => format!("monoxus-toast-viewport-{tid}-{}", pos.as_str()),
+            };
+            let candidate = if is_viewport_id_mounted(&base)
+                && registered_vp_id.borrow().as_deref() != Some(base.as_str())
+            {
+                format!("{base}-{instance_seq}")
+            } else {
+                base
+            };
+            *registered_key.borrow_mut() = Some(current_key);
+            candidate
+        }
+    };
+
+    let mut toaster_id_sig = use_signal(|| resolved_toaster_id.clone());
+    if *toaster_id_sig.peek() != resolved_toaster_id {
+        toaster_id_sig.set(resolved_toaster_id.clone());
+    }
+    let mut viewport_id_sig = use_signal(|| viewport_id.clone());
+    if *viewport_id_sig.peek() != viewport_id {
+        viewport_id_sig.set(viewport_id.clone());
+    }
+    use_context_provider(|| ToastViewportContext {
+        toaster_id: toaster_id_sig,
+        viewport_id: viewport_id_sig,
+    });
 
     use_hook(|| {
-        let mut store = TOAST_STORE.write();
-        store.interaction_state.hovered = false;
-        store.interaction_state.swiping = false;
-        if !crate::toast::hotkey::is_focus_within_element(&viewport_id) {
-            store.interaction_state.focused = false;
+        if !has_mounted_viewport_for_toaster(resolved_toaster_id.as_deref()) {
+            let mut store_sig = toast_store_signal(resolved_toaster_id.as_deref());
+            let mut store = store_sig.write();
+            store.interaction_state.hovered = false;
+            store.interaction_state.swiping = false;
+            if !crate::toast::hotkey::is_focus_within_element(&viewport_id) {
+                store.interaction_state.focused = false;
+            }
+            store.sync_interaction_state();
         }
-        store.sync_interaction_state();
     });
 
     use_drop({
-        let vp_id = viewport_id.clone();
+        let registered_cell = registered_vp_id.clone();
+        let tid_cell = registered_tid.clone();
+        let initial_vp = viewport_id.clone();
         move || {
             let _ = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
-                crate::toast::runtime::reset_toast_watcher();
+                let vp_id = registered_cell.borrow_mut().take().unwrap_or(initial_vp);
+                release_toast_watcher(&vp_id);
                 if dioxus::core::Runtime::try_current().is_some() {
+                    let tid = tid_cell.borrow().clone();
+                    let has_peer_viewport = has_mounted_viewport_for_toaster(tid.as_deref());
                     let focus_was_inside = crate::toast::hotkey::is_focus_within_element(&vp_id);
-                    let prev_focus_id = {
-                        let mut store = TOAST_STORE.write();
+                    let mut store_sig = toast_store_signal(tid.as_deref());
+                    let prev_focus_id = if !has_peer_viewport {
+                        let mut store = store_sig.write();
                         store.interaction_state.hovered = false;
                         store.interaction_state.focused = false;
                         store.interaction_state.swiping = false;
@@ -85,6 +165,13 @@ pub fn ToastViewport(props: ToastViewportProps) -> Element {
                         } else {
                             None
                         }
+                    } else if focus_was_inside {
+                        let mut store = store_sig.write();
+                        store.interaction_state.focused = false;
+                        store.sync_interaction_state();
+                        store.last_focused_element_id.take()
+                    } else {
+                        None
                     };
                     if focus_was_inside && let Some(doc) = oxidase::dom::Document::current() {
                         let focus_opts =
@@ -105,10 +192,22 @@ pub fn ToastViewport(props: ToastViewportProps) -> Element {
         }
     });
 
-    crate::toast::runtime::ensure_toast_watcher(&viewport_id);
+    ensure_toast_watcher_for(&viewport_id, resolved_toaster_id.as_deref(), props.position);
+    let previous_vp_id = {
+        let mut cell = registered_vp_id.borrow_mut();
+        if cell.as_deref() != Some(viewport_id.as_str()) {
+            cell.replace(viewport_id.clone())
+        } else {
+            None
+        }
+    };
+    if let Some(old_id) = previous_vp_id {
+        release_toast_watcher(&old_id);
+    }
 
     let context_dir = crate::foundation::shared::use_direction_context(props.dir);
-    let store = TOAST_STORE.read();
+    let store_sig = toast_store_signal(resolved_toaster_id.as_deref());
+    let store = store_sig.read();
     let is_expanded = store.expanded;
     let dir = if props.dir.is_some() {
         context_dir.as_str()
@@ -121,7 +220,10 @@ pub fn ToastViewport(props: ToastViewportProps) -> Element {
     };
     let effective_position = props.position.unwrap_or(store.config.position);
 
-    let visible_items = store.visible_items();
+    let visible_items = match props.position {
+        Some(pos) => store.visible_items_for_position(pos),
+        None => store.visible_items(),
+    };
     let heights: Vec<f64> = visible_items
         .iter()
         .map(|(item, _)| store.toast_height(item.id).unwrap_or(0.0))
@@ -146,6 +248,7 @@ pub fn ToastViewport(props: ToastViewportProps) -> Element {
                 ManagedToastRoot {
                     key: "{item.id.0}",
                     id: item.id,
+                    toaster_id: resolved_toaster_id.clone(),
                     toast_type: item.toast_type,
                     phase: item.phase,
                     index: idx,
@@ -172,6 +275,7 @@ pub fn ToastViewport(props: ToastViewportProps) -> Element {
                             ToastAction {
                                 alt_text: action.alt_text.clone(),
                                 toast_id: Some(item.id),
+                                toaster_id: resolved_toaster_id.clone(),
                                 on_click: action.on_click.map(|cb| {
                                     EventHandler::new(move |evt: MouseEvent| {
                                         let action_evt = ToastActionEvent::new();
@@ -188,6 +292,7 @@ pub fn ToastViewport(props: ToastViewportProps) -> Element {
                             ToastAction {
                                 alt_text: cancel.alt_text.clone(),
                                 toast_id: Some(item.id),
+                                toaster_id: resolved_toaster_id.clone(),
                                 on_click: cancel.on_click.map(|cb| {
                                     EventHandler::new(move |evt: MouseEvent| {
                                         let action_evt = ToastActionEvent::new();
@@ -209,6 +314,7 @@ pub fn ToastViewport(props: ToastViewportProps) -> Element {
                         {
                             ToastClose {
                                 toast_id: Some(item.id),
+                                toaster_id: resolved_toaster_id.clone(),
                                 aria_label: Some(store.config.close_button_aria_label.clone()),
                             }
                         }
@@ -219,15 +325,23 @@ pub fn ToastViewport(props: ToastViewportProps) -> Element {
     };
 
     let vp_id_for_focusout = viewport_id.clone();
+    let tid_for_enter = resolved_toaster_id.clone();
+    let tid_for_move = resolved_toaster_id.clone();
+    let tid_for_leave = resolved_toaster_id.clone();
+    let tid_for_up = resolved_toaster_id.clone();
+    let tid_for_cancel = resolved_toaster_id.clone();
+    let tid_for_focusin = resolved_toaster_id.clone();
+    let tid_for_focusout = resolved_toaster_id.clone();
     let base_style = (!attrs.style.is_empty()).then_some(attrs.style);
 
-    let mut base = Vec::with_capacity(19);
+    let mut base = Vec::with_capacity(20);
     base.push(Attribute::new("id", viewport_id, None, false));
     base.push(Attribute::new("role", attrs.role, None, false));
     base.push(Attribute::new("aria-label", attrs.aria_label, None, false));
     base.push(Attribute::new("tabindex", attrs.tabindex, None, false));
     base.push(Attribute::new("dir", attrs.dir, None, false));
     base.push(Attribute::new("data-sonner-toaster", "true", None, false));
+    push_attr_opt(&mut base, "data-toaster-id", resolved_toaster_id);
     base.push(Attribute::new(
         "data-expanded",
         attrs.data_expanded,
@@ -257,8 +371,9 @@ pub fn ToastViewport(props: ToastViewportProps) -> Element {
         "onmouseenter",
         AttributeValue::Listener(
             ListenerCallback::<PlatformEventData>::new(move |_: Event<PlatformEventData>| {
-                if TOAST_STORE.peek().has_active_toasts() {
-                    TOAST_STORE.write().set_hovered(true);
+                let mut sig = toast_store_signal(tid_for_enter.as_deref());
+                if sig.peek().has_active_toasts() {
+                    sig.write().set_hovered(true);
                 }
             })
             .erase(),
@@ -270,10 +385,9 @@ pub fn ToastViewport(props: ToastViewportProps) -> Element {
         "onmousemove",
         AttributeValue::Listener(
             ListenerCallback::<PlatformEventData>::new(move |_: Event<PlatformEventData>| {
-                if TOAST_STORE.peek().has_active_toasts()
-                    && !TOAST_STORE.peek().interaction_state.hovered
-                {
-                    TOAST_STORE.write().set_hovered(true);
+                let mut sig = toast_store_signal(tid_for_move.as_deref());
+                if sig.peek().has_active_toasts() && !sig.peek().interaction_state.hovered {
+                    sig.write().set_hovered(true);
                 }
             })
             .erase(),
@@ -285,9 +399,10 @@ pub fn ToastViewport(props: ToastViewportProps) -> Element {
         "onmouseleave",
         AttributeValue::Listener(
             ListenerCallback::<PlatformEventData>::new(move |_: Event<PlatformEventData>| {
-                TOAST_STORE.write().handle_viewport_mouse_leave();
-                if !TOAST_STORE.peek().interaction_state.swiping {
-                    schedule_viewport_pointer_press_release();
+                let mut sig = toast_store_signal(tid_for_leave.as_deref());
+                sig.write().handle_viewport_mouse_leave();
+                if !sig.peek().interaction_state.swiping {
+                    schedule_viewport_pointer_press_release(tid_for_leave.clone());
                 }
             })
             .erase(),
@@ -299,7 +414,7 @@ pub fn ToastViewport(props: ToastViewportProps) -> Element {
         "onpointerup",
         AttributeValue::Listener(
             ListenerCallback::<PlatformEventData>::new(move |_: Event<PlatformEventData>| {
-                schedule_viewport_pointer_press_release();
+                schedule_viewport_pointer_press_release(tid_for_up.clone());
             })
             .erase(),
         ),
@@ -310,7 +425,7 @@ pub fn ToastViewport(props: ToastViewportProps) -> Element {
         "onpointercancel",
         AttributeValue::Listener(
             ListenerCallback::<PlatformEventData>::new(move |_: Event<PlatformEventData>| {
-                schedule_viewport_pointer_press_release();
+                schedule_viewport_pointer_press_release(tid_for_cancel.clone());
             })
             .erase(),
         ),
@@ -321,10 +436,9 @@ pub fn ToastViewport(props: ToastViewportProps) -> Element {
         "onfocusin",
         AttributeValue::Listener(
             ListenerCallback::<PlatformEventData>::new(move |_: Event<PlatformEventData>| {
-                if TOAST_STORE.peek().has_active_toasts()
-                    && !TOAST_STORE.peek().pointer_down_in_viewport
-                {
-                    TOAST_STORE.write().set_focused(true);
+                let mut sig = toast_store_signal(tid_for_focusin.as_deref());
+                if sig.peek().has_active_toasts() && !sig.peek().pointer_down_in_viewport {
+                    sig.write().set_focused(true);
                 }
             })
             .erase(),
@@ -337,6 +451,7 @@ pub fn ToastViewport(props: ToastViewportProps) -> Element {
         AttributeValue::Listener(
             ListenerCallback::<PlatformEventData>::new(move |_: Event<PlatformEventData>| {
                 let vp_check = vp_id_for_focusout.clone();
+                let tid_check = tid_for_focusout.clone();
                 crate::foundation::browser::spawn_root_task(async move {
                     let _ = futures_util::future::select(
                         Box::pin(oxidase::frame::next_frame()),
@@ -345,8 +460,13 @@ pub fn ToastViewport(props: ToastViewportProps) -> Element {
                         ))),
                     )
                     .await;
-                    if !crate::toast::hotkey::is_focus_within_element(&vp_check) {
-                        TOAST_STORE.write().set_focused(false);
+                    if !crate::toast::hotkey::is_focus_within_any_viewport_for_toaster(
+                        tid_check.as_deref(),
+                        &vp_check,
+                    ) {
+                        toast_store_signal(tid_check.as_deref())
+                            .write()
+                            .set_focused(false);
                     }
                 });
             })

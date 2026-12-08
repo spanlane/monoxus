@@ -7,12 +7,14 @@ use std::time::Duration;
 fn part_inventory_export_test() {
     // Assert all compound components, hook, and imperative APIs are exported from monoxus::toast
     let _ = ToastProvider;
+    let _ = ToastPortal;
     let _ = ToastViewport;
     let _ = ToastRoot;
     let _ = ToastTitle;
     let _ = ToastDescription;
     let _ = ToastAction;
     let _ = ToastClose;
+    let _ = monoxus::Toast::Portal;
 
     // Verify default constants
     let config = ToastConfig::default();
@@ -2058,4 +2060,656 @@ fn fm_api_3_toast_root_merge_global_attributes() {
         "Merged ToastRoot style must not contain duplicate semicolons: {style}"
     );
     assert_eq!(node.attr("data-toast-custom".into()), Some("yes"));
+}
+
+#[test]
+fn toast_update_loading_to_success_arms_timer_and_increments_content_generation_test() {
+    let mut dom = VirtualDom::new(AutoMountViewportComponent);
+    dom.rebuild_in_place();
+
+    let id = dom.in_runtime(|| {
+        TOAST_STORE.write().toasts.clear();
+        TOAST_STORE.write().toast_heights.clear();
+        toast::loading(
+            "Uploading file...",
+            Some(ToastOptions {
+                duration: Some(Duration::from_millis(70)),
+                ..Default::default()
+            }),
+        )
+    });
+
+    // Loading toast must NOT auto-dismiss even after waiting longer than its 70ms duration
+    let wait_loading = std::time::Instant::now();
+    while wait_loading.elapsed() < Duration::from_millis(120) {
+        if block_on_with_timeout(dom.wait_for_work(), Duration::from_millis(20)) {
+            dom.render_immediate(&mut dioxus::core::NoOpMutations);
+        }
+    }
+    dom.in_runtime(|| {
+        let store = TOAST_STORE.read();
+        assert_eq!(store.toasts.len(), 1);
+        assert_eq!(store.toasts[0].id, id);
+        assert_eq!(store.toasts[0].toast_type, ToastType::Loading);
+        assert_eq!(store.toasts[0].phase, ToastPhase::Active);
+        assert_eq!(store.toasts[0].content_generation, 0);
+    });
+
+    // Imperative toast::update transitioning Loading -> Success updates content and arms countdown
+    dom.in_runtime(|| {
+        let updated = toast::update(
+            id,
+            ToastUpdate::new()
+                .with_type(ToastType::Success)
+                .with_title("Upload complete")
+                .with_description("report.pdf saved"),
+        );
+        assert!(updated);
+        let store = TOAST_STORE.read();
+        let item = store.toasts.iter().find(|t| t.id == id).unwrap();
+        assert_eq!(item.toast_type, ToastType::Success);
+        assert_eq!(item.title, "Upload complete");
+        assert_eq!(item.description.as_deref(), Some("report.pdf saved"));
+        assert_eq!(item.phase, ToastPhase::Active);
+        assert_eq!(item.content_generation, 1);
+        assert_eq!(item.generation, 1);
+        assert_eq!(item.remaining_duration, Duration::from_millis(70));
+    });
+
+    // Wait for newly armed 70ms timer to transition toast to Dismissing
+    let mut saw_dismissing = false;
+    let start_expire = std::time::Instant::now();
+    while start_expire.elapsed() < Duration::from_millis(1200) {
+        let is_dismissing = dom.in_runtime(|| {
+            TOAST_STORE
+                .read()
+                .toasts
+                .iter()
+                .find(|t| t.id == id)
+                .is_some_and(|t| t.phase == ToastPhase::Dismissing)
+        });
+        if is_dismissing {
+            saw_dismissing = true;
+            break;
+        }
+        if block_on_with_timeout(dom.wait_for_work(), Duration::from_millis(20)) {
+            dom.render_immediate(&mut dioxus::core::NoOpMutations);
+        }
+    }
+    assert!(
+        saw_dismissing,
+        "toast::update() Loading -> Success must arm auto-dismiss timer"
+    );
+
+    // Wait past TIME_BEFORE_UNMOUNT (200ms) for eviction
+    let mut evicted = false;
+    let start_evict = std::time::Instant::now();
+    while start_evict.elapsed() < Duration::from_millis(1200) {
+        if dom.in_runtime(|| TOAST_STORE.read().toasts.is_empty()) {
+            evicted = true;
+            break;
+        }
+        if block_on_with_timeout(dom.wait_for_work(), Duration::from_millis(20)) {
+            dom.render_immediate(&mut dioxus::core::NoOpMutations);
+        }
+    }
+    assert!(
+        evicted,
+        "Updated toast must be evicted after TIME_BEFORE_UNMOUNT"
+    );
+
+    // Scoped toaster update also works in isolation without touching default store
+    dom.in_runtime(|| {
+        let scoped = toast::for_toaster("update-isolated");
+        let scoped_id = scoped.loading("Syncing...", None);
+        assert!(TOAST_STORE.read().toasts.is_empty());
+        assert!(scoped.update(
+            scoped_id,
+            ToastUpdate::new()
+                .with_type(ToastType::Error)
+                .with_title("Sync failed"),
+        ));
+        let scoped_toasts = scoped.toasts();
+        assert_eq!(scoped_toasts.len(), 1);
+        assert_eq!(scoped_toasts[0].toast_type, ToastType::Error);
+        assert_eq!(scoped_toasts[0].title, "Sync failed");
+        assert_eq!(scoped_toasts[0].content_generation, 1);
+        assert!(TOAST_STORE.read().toasts.is_empty());
+    });
+}
+
+#[cfg(feature = "native")]
+#[test]
+fn multi_viewport_watcher_ref_counting_preserves_hotkey_until_last_unmount_test() {
+    use keyboard_types::{Code, Key, NamedKey};
+
+    let _lock = crate::common::native_fixture::NATIVE_TEST_LOCK
+        .lock()
+        .unwrap_or_else(|e| e.into_inner());
+
+    struct WatcherCleanupGuard;
+    impl Drop for WatcherCleanupGuard {
+        fn drop(&mut self) {
+            reset_toast_watcher();
+            oxidase::dom::Document::set_current(None);
+        }
+    }
+    let _cleanup = WatcherCleanupGuard;
+    reset_toast_watcher();
+
+    #[component]
+    fn MultiViewportLifecycleScenario() -> Element {
+        let mut mount_tl = use_signal(|| true);
+        let mut mount_br = use_signal(|| true);
+
+        rsx! {
+            button { id: "outside-btn", "Outside" }
+            button {
+                id: "unmount-tl",
+                onclick: move |_| mount_tl.set(false),
+                "Unmount TL"
+            }
+            button {
+                id: "unmount-br",
+                onclick: move |_| mount_br.set(false),
+                "Unmount BR"
+            }
+            if mount_tl() {
+                ToastViewport { position: Some(ToastPosition::TopLeft) }
+            }
+            if mount_br() {
+                ToastViewport { position: Some(ToastPosition::BottomRight) }
+            }
+        }
+    }
+
+    let mut harness =
+        crate::common::native_fixture::mount_native_scenario(MultiViewportLifecycleScenario);
+    crate::common::native_fixture::advance_frame_and_pump(&mut harness, 0.02);
+
+    let br_id = {
+        let _guard = dioxus::core::RuntimeGuard::new(harness.doc.vdom.runtime());
+        TOAST_STORE.write().toasts.clear();
+        TOAST_STORE.write().config = ToastConfig::default();
+        toast::message(
+            "BottomRight notification",
+            Some(ToastOptions {
+                duration: Some(Duration::from_secs(30)),
+                ..Default::default()
+            }),
+        )
+    };
+    crate::common::native_fixture::advance_frame_and_pump(&mut harness, 0.02);
+
+    // 1. Both viewports registered with unique IDs and single shared watcher active
+    let mounted_both = mounted_toast_viewport_ids();
+    assert!(mounted_both.contains("monoxus-toast-viewport-top-left"));
+    assert!(mounted_both.contains("monoxus-toast-viewport-bottom-right"));
+    assert_eq!(mounted_both.len(), 2);
+    assert!(is_toast_watcher_active());
+
+    // 2. Unmount TopLeft viewport -> BottomRight remains registered and watcher stays alive
+    crate::common::native_fixture::click_and_pump(&mut harness, "#unmount-tl");
+    crate::common::native_fixture::advance_frame_and_pump(&mut harness, 0.02);
+
+    let mounted_after_one = mounted_toast_viewport_ids();
+    assert!(!mounted_after_one.contains("monoxus-toast-viewport-top-left"));
+    assert!(mounted_after_one.contains("monoxus-toast-viewport-bottom-right"));
+    assert_eq!(mounted_after_one.len(), 1);
+    assert!(
+        is_toast_watcher_active(),
+        "Unmounting 1 viewport must keep global watcher alive for remaining viewport"
+    );
+
+    // Live hotkey (F8) must still focus the remaining BottomRight viewport, and Escape must dismiss its toast
+    crate::common::native_fixture::focus_node(&mut harness, "#outside-btn");
+    crate::common::native_fixture::send_key_and_pump(
+        &mut harness,
+        Key::Named(NamedKey::F8),
+        Code::F8,
+    );
+    crate::common::native_fixture::advance_frame_and_pump(&mut harness, 0.02);
+    assert_eq!(
+        harness
+            .attr("#monoxus-toast-viewport-bottom-right", "data-expanded")
+            .as_deref(),
+        Some("true"),
+        "F8 hotkey must still focus and expand remaining BottomRight viewport after TopLeft unmounted"
+    );
+
+    crate::common::native_fixture::send_key_and_pump(
+        &mut harness,
+        Key::Named(NamedKey::Escape),
+        Code::Escape,
+    );
+    crate::common::native_fixture::advance_frame_and_pump(&mut harness, 0.02);
+    assert_eq!(
+        harness
+            .attr(&format!("#monoxus-toast-{}", br_id.0), "data-state")
+            .as_deref(),
+        Some("closed"),
+        "Escape inside remaining viewport must still dismiss active toast"
+    );
+
+    // 3. Unmount the last remaining viewport -> watcher set becomes empty and watcher tears down cleanly
+    crate::common::native_fixture::click_and_pump(&mut harness, "#unmount-br");
+    crate::common::native_fixture::advance_frame_and_pump(&mut harness, 0.02);
+
+    assert!(mounted_toast_viewport_ids().is_empty());
+    assert!(
+        !is_toast_watcher_active(),
+        "Unmounting last viewport must tear down global toast watcher"
+    );
+}
+
+#[cfg(feature = "native")]
+#[test]
+fn position_filtered_viewports_isolate_cards_and_stack_layout_heights_test() {
+    let _lock = crate::common::native_fixture::NATIVE_TEST_LOCK
+        .lock()
+        .unwrap_or_else(|e| e.into_inner());
+
+    struct CleanupGuard;
+    impl Drop for CleanupGuard {
+        fn drop(&mut self) {
+            reset_toast_watcher();
+            oxidase::dom::Document::set_current(None);
+        }
+    }
+    let _cleanup = CleanupGuard;
+    reset_toast_watcher();
+
+    #[component]
+    fn DualPositionViewportsScenario() -> Element {
+        rsx! {
+            ToastViewport { position: Some(ToastPosition::TopLeft) }
+            ToastViewport { position: Some(ToastPosition::BottomRight) }
+        }
+    }
+
+    let mut harness =
+        crate::common::native_fixture::mount_native_scenario(DualPositionViewportsScenario);
+    harness.pump();
+
+    let (br_back, br_front, tl_only) = {
+        let _guard = dioxus::core::RuntimeGuard::new(harness.doc.vdom.runtime());
+        {
+            let mut store = TOAST_STORE.write();
+            store.toasts.clear();
+            store.toast_heights.clear();
+            store.config = ToastConfig::default();
+            store.config.position = ToastPosition::BottomRight;
+            store.set_hovered(false);
+        }
+
+        let br_back = toast::message(
+            "Default BR back",
+            Some(ToastOptions {
+                duration: Some(Duration::from_secs(30)),
+                ..Default::default()
+            }),
+        );
+        let tl_only = toast::info(
+            "TopLeft override",
+            Some(ToastOptions {
+                duration: Some(Duration::from_secs(30)),
+                position: Some(ToastPosition::TopLeft),
+                ..Default::default()
+            }),
+        );
+        let br_front = toast::success(
+            "Default BR front",
+            Some(ToastOptions {
+                duration: Some(Duration::from_secs(30)),
+                ..Default::default()
+            }),
+        );
+
+        let mut store = TOAST_STORE.write();
+        store.set_toast_height(br_back, 60.0);
+        store.set_toast_height(br_front, 80.0);
+        store.set_toast_height(tl_only, 110.0);
+        store.set_hovered(true);
+        (br_back, br_front, tl_only)
+    };
+    harness.pump();
+
+    // TopLeft viewport renders ONLY tl_only, with front height 110px and index 0
+    assert!(
+        harness
+            .query(&format!(
+                "#monoxus-toast-viewport-top-left #monoxus-toast-{}",
+                tl_only.0
+            ))
+            .is_some()
+    );
+    assert!(
+        harness
+            .query(&format!(
+                "#monoxus-toast-viewport-top-left #monoxus-toast-{}",
+                br_front.0
+            ))
+            .is_none()
+    );
+    assert!(
+        harness
+            .query(&format!(
+                "#monoxus-toast-viewport-top-left #monoxus-toast-{}",
+                br_back.0
+            ))
+            .is_none()
+    );
+    let tl_vp_style = harness
+        .attr("#monoxus-toast-viewport-top-left", "style")
+        .unwrap_or_default();
+    assert!(
+        tl_vp_style.contains("--front-toast-height: 110px;"),
+        "TopLeft viewport must compute --front-toast-height strictly from TopLeft slice, got: {tl_vp_style}"
+    );
+    assert_eq!(
+        harness
+            .attr(&format!("#monoxus-toast-{}", tl_only.0), "data-index")
+            .as_deref(),
+        Some("0")
+    );
+
+    // BottomRight viewport renders ONLY br_front (index 0) and br_back (index 1), unaffected by tl_only
+    assert!(
+        harness
+            .query(&format!(
+                "#monoxus-toast-viewport-bottom-right #monoxus-toast-{}",
+                tl_only.0
+            ))
+            .is_none()
+    );
+    assert!(
+        harness
+            .query(&format!(
+                "#monoxus-toast-viewport-bottom-right #monoxus-toast-{}",
+                br_front.0
+            ))
+            .is_some()
+    );
+    assert!(
+        harness
+            .query(&format!(
+                "#monoxus-toast-viewport-bottom-right #monoxus-toast-{}",
+                br_back.0
+            ))
+            .is_some()
+    );
+
+    let br_vp_style = harness
+        .attr("#monoxus-toast-viewport-bottom-right", "style")
+        .unwrap_or_default();
+    assert!(
+        br_vp_style.contains("--front-toast-height: 80px;"),
+        "BottomRight viewport must compute --front-toast-height strictly from BottomRight slice (80px), got: {br_vp_style}"
+    );
+
+    let br_front_style = harness
+        .attr(&format!("#monoxus-toast-{}", br_front.0), "style")
+        .unwrap_or_default();
+    let br_back_style = harness
+        .attr(&format!("#monoxus-toast-{}", br_back.0), "style")
+        .unwrap_or_default();
+    assert!(
+        br_front_style.contains("--offset: 0px;") && br_front_style.contains("--index: 0;"),
+        "BottomRight front card style mismatch: {br_front_style}"
+    );
+    // Expanded offset for br_back = 80px (br_front) + 14px (gap) = 94px (NOT including tl_only's 110px!)
+    assert!(
+        br_back_style.contains("--offset: 94px;") && br_back_style.contains("--index: 1;"),
+        "BottomRight back card offset must ignore TopLeft toast height, got: {br_back_style}"
+    );
+}
+
+#[cfg(feature = "native")]
+#[test]
+fn isolated_toaster_id_stores_do_not_cross_fire_between_concurrent_providers_test() {
+    let _lock = crate::common::native_fixture::NATIVE_TEST_LOCK
+        .lock()
+        .unwrap_or_else(|e| e.into_inner());
+
+    struct CleanupGuard;
+    impl Drop for CleanupGuard {
+        fn drop(&mut self) {
+            reset_toast_watcher();
+            oxidase::dom::Document::set_current(None);
+        }
+    }
+    let _cleanup = CleanupGuard;
+    reset_toast_watcher();
+
+    #[component]
+    fn DualIsolatedProvidersScenario() -> Element {
+        rsx! {
+            ToastProvider {
+                ToastViewport {}
+            }
+            ToastProvider {
+                toaster_id: "custom-toast",
+                ToastViewport {}
+            }
+        }
+    }
+
+    let mut harness =
+        crate::common::native_fixture::mount_native_scenario(DualIsolatedProvidersScenario);
+    harness.pump();
+
+    let (default_id, custom_id_1, custom_id_2) = {
+        let _guard = dioxus::core::RuntimeGuard::new(harness.doc.vdom.runtime());
+        TOAST_STORE.write().toasts.clear();
+        toast_store_signal(Some("custom-toast"))
+            .write()
+            .toasts
+            .clear();
+
+        let default_id = toast::message(
+            "Sonner Default Toast",
+            Some(ToastOptions {
+                duration: Some(Duration::from_secs(30)),
+                ..Default::default()
+            }),
+        );
+        let custom_id_1 = toast::for_toaster("custom-toast").success(
+            "Custom Toaster Via Handle",
+            Some(ToastOptions {
+                duration: Some(Duration::from_secs(30)),
+                ..Default::default()
+            }),
+        );
+        let custom_id_2 = toast::show(
+            "Custom Toaster Via Options",
+            Some(ToastOptions {
+                toaster_id: Some("custom-toast".to_string()),
+                duration: Some(Duration::from_secs(30)),
+                ..Default::default()
+            }),
+        );
+        (default_id, custom_id_1, custom_id_2)
+    };
+    harness.pump();
+
+    // Default viewport has ONLY default_id
+    assert!(
+        harness
+            .query(&format!("#monoxus-toast-viewport #monoxus-toast-{}", default_id.0))
+            .is_some()
+    );
+    assert!(
+        harness
+            .query(&format!(
+                "#monoxus-toast-viewport #monoxus-toast-custom-toast-{}",
+                custom_id_1.0
+            ))
+            .is_none()
+    );
+
+    // Isolated custom-toast viewport has ONLY custom_id_1 and custom_id_2
+    assert_eq!(
+        harness
+            .attr("#monoxus-toast-viewport-custom-toast", "data-toaster-id")
+            .as_deref(),
+        Some("custom-toast")
+    );
+    assert!(
+        harness
+            .query(&format!(
+                "#monoxus-toast-viewport-custom-toast #monoxus-toast-custom-toast-{}",
+                custom_id_1.0
+            ))
+            .is_some()
+    );
+    assert!(
+        harness
+            .query(&format!(
+                "#monoxus-toast-viewport-custom-toast #monoxus-toast-custom-toast-{}",
+                custom_id_2.0
+            ))
+            .is_some()
+    );
+    assert!(
+        harness
+            .query(&format!(
+                "#monoxus-toast-viewport-custom-toast #monoxus-toast-{}",
+                default_id.0
+            ))
+            .is_none()
+    );
+
+    // Clicking Close button inside custom-toast dismisses ONLY custom_id_2, leaving default store Active
+    let custom_close_sel = format!(
+        "#monoxus-toast-custom-toast-{} [data-close-button]",
+        custom_id_2.0
+    );
+    harness.click(&custom_close_sel);
+    harness.pump();
+
+    assert_eq!(
+        harness
+            .attr(
+                &format!("#monoxus-toast-custom-toast-{}", custom_id_2.0),
+                "data-state"
+            )
+            .as_deref(),
+        Some("closed")
+    );
+    assert_eq!(
+        harness
+            .attr(&format!("#monoxus-toast-{}", default_id.0), "data-state")
+            .as_deref(),
+        Some("open"),
+        "Closing toast in isolated toaster must not affect default store"
+    );
+
+    // Dismissing all in default store must leave custom_id_1 Active
+    {
+        let _guard = dioxus::core::RuntimeGuard::new(harness.doc.vdom.runtime());
+        toast::dismiss(None);
+    }
+    harness.pump();
+    assert_eq!(
+        harness
+            .attr(&format!("#monoxus-toast-{}", default_id.0), "data-state")
+            .as_deref(),
+        Some("closed")
+    );
+    assert_eq!(
+        harness
+            .attr(
+                &format!("#monoxus-toast-custom-toast-{}", custom_id_1.0),
+                "data-state"
+            )
+            .as_deref(),
+        Some("open"),
+        "toast::dismiss(None) must not dismiss toasts in isolated custom-toast store"
+    );
+}
+
+#[cfg(feature = "native")]
+#[test]
+fn toast_portal_renders_viewport_through_overlay_portal_test() {
+    let _lock = crate::common::native_fixture::NATIVE_TEST_LOCK
+        .lock()
+        .unwrap_or_else(|e| e.into_inner());
+
+    struct CleanupGuard;
+    impl Drop for CleanupGuard {
+        fn drop(&mut self) {
+            reset_toast_watcher();
+            oxidase::dom::Document::set_current(None);
+        }
+    }
+    let _cleanup = CleanupGuard;
+    reset_toast_watcher();
+
+    #[component]
+    fn ToastPortalScenario() -> Element {
+        rsx! {
+            div {
+                id: "local-overflow-container",
+                ToastProvider {
+                    toaster_id: "portal-demo",
+                    ToastPortal {
+                        id: "toast-portal-body",
+                        ToastViewport {
+                            position: Some(ToastPosition::TopRight),
+                        }
+                    }
+                    ToastPortal {
+                        id: "toast-portal-inline",
+                        disabled: true,
+                        div { id: "inline-portal-child", "Inline Child" }
+                    }
+                }
+            }
+        }
+    }
+
+    let mut harness = crate::common::native_fixture::mount_native_scenario(ToastPortalScenario);
+    crate::common::native_fixture::advance_frame_and_pump(&mut harness, 0.02);
+
+    let tid = {
+        let _guard = dioxus::core::RuntimeGuard::new(harness.doc.vdom.runtime());
+        toast::for_toaster("portal-demo").success(
+            "Portaled Notification",
+            Some(ToastOptions {
+                duration: Some(Duration::from_secs(30)),
+                position: Some(ToastPosition::TopRight),
+                ..Default::default()
+            }),
+        )
+    };
+    crate::common::native_fixture::advance_frame_and_pump(&mut harness, 0.02);
+
+    assert!(harness.query("[data-portal-anchor]").is_some());
+    assert_eq!(
+        harness
+            .attr("#toast-portal-body", "data-portal-host")
+            .as_deref(),
+        Some("default")
+    );
+    assert_eq!(
+        harness
+            .attr("#toast-portal-inline", "data-portal-host")
+            .as_deref(),
+        Some("inline")
+    );
+    assert!(
+        harness
+            .query("#toast-portal-body #monoxus-toast-viewport-portal-demo-top-right")
+            .is_some(),
+        "ToastViewport must mount inside ToastPortal container"
+    );
+    assert!(
+        harness
+            .query(&format!(
+                "#toast-portal-body #monoxus-toast-portal-demo-{}",
+                tid.0
+            ))
+            .is_some(),
+        "Dispatched toast must render cleanly inside portaled ToastViewport"
+    );
 }
