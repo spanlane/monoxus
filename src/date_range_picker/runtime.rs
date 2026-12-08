@@ -22,6 +22,7 @@ pub struct DateRangePickerCalendarConfig {
     pub max_days: Option<usize>,
     pub exclude_disabled: bool,
     pub initial_focus: bool,
+    pub today: Option<CalendarDate>,
 }
 
 impl Deref for DateRangePickerCalendarConfig {

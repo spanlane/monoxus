@@ -1674,4 +1674,383 @@ mod native_tests {
             Some("")
         );
     }
+
+    #[test]
+    fn native_calendar_unpinned_today_hydrates_post_mount_and_sets_data_today() {
+        let _lock = NATIVE_TEST_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+        let expected_today = monoxus::calendar::local_today();
+        let pinned_day = d(2026, 5, 12);
+
+        #[component]
+        fn HydrateTodayApp() -> Element {
+            #[component]
+            fn FieldPhProbe(id: String) -> Element {
+                let rt = monoxus::date_field::use_date_field_context();
+                let ph = rt.state.read().placeholder().to_string();
+                rsx! { div { id: "{id}", "data-ph": "{ph}" } }
+            }
+
+            #[component]
+            fn RangeFieldPhProbe(id: String) -> Element {
+                let rt = monoxus::date_range_field::use_date_range_field_context();
+                let ph = rt.state.read().placeholder().to_string();
+                rsx! { div { id: "{id}", "data-ph": "{ph}" } }
+            }
+
+            #[component]
+            fn PickerPhProbe(id: String) -> Element {
+                let rt = monoxus::date_picker::use_date_picker_context();
+                let ph = (rt.placeholder)().to_string();
+                let state_ph = rt.state.read().placeholder().to_string();
+                rsx! { div { id: "{id}", "data-ph": "{ph}", "data-state-ph": "{state_ph}" } }
+            }
+
+            #[component]
+            fn RangePickerPhProbe(id: String) -> Element {
+                let rt = monoxus::date_range_picker::use_date_range_picker_context();
+                let ph = (rt.placeholder)().to_string();
+                let state_ph = rt.state.read().placeholder().to_string();
+                rsx! { div { id: "{id}", "data-ph": "{ph}", "data-state-ph": "{state_ph}" } }
+            }
+
+            rsx! {
+                div {
+                    // 1. Unpinned CalendarRoot hydrates placeholder & data-today to host local_today()
+                    CalendarRoot {
+                        id: "cal-hydrate",
+                        render_children: move |snap: CalendarSnapshot| rsx! {
+                            div {
+                                id: "cal-hydrate-meta",
+                                "data-placeholder": "{snap.placeholder}",
+                                "data-locale": "{snap.locale:?}",
+                            }
+                            CalendarGrid {
+                                CalendarGridBody {
+                                    for (r_idx, week) in snap.months[0].weeks.iter().enumerate() {
+                                        CalendarGridRow {
+                                            key: "{r_idx}",
+                                            for date in week.iter().copied() {
+                                                CalendarCell {
+                                                    key: "{date}",
+                                                    id: format!("cal-hydrate-cell-{date}"),
+                                                    date,
+                                                    month: snap.months[0].value,
+                                                    CalendarDay {
+                                                        id: format!("cal-hydrate-day-{date}"),
+                                                    }
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+
+                    // 2. Pinned CalendarRoot uses explicit today deterministically
+                    CalendarRoot {
+                        id: "cal-pinned",
+                        today: Some(d(2026, 5, 12)),
+                        locale: CalendarLocale::KoKr,
+                        render_children: move |snap: CalendarSnapshot| rsx! {
+                            div {
+                                id: "cal-pinned-meta",
+                                "data-placeholder": "{snap.placeholder}",
+                                "data-locale": "{snap.locale:?}",
+                            }
+                            CalendarGrid {
+                                CalendarGridBody {
+                                    for (r_idx, week) in snap.months[0].weeks.iter().enumerate() {
+                                        CalendarGridRow {
+                                            key: "{r_idx}",
+                                            for date in week.iter().copied() {
+                                                CalendarCell {
+                                                    key: "{date}",
+                                                    id: format!("cal-pinned-cell-{date}"),
+                                                    date,
+                                                    month: snap.months[0].value,
+                                                    CalendarDay {
+                                                        id: format!("cal-pinned-day-{date}"),
+                                                    }
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+
+                    // 3. Unpinned DateField / DateRangeField / DatePicker / DateRangePicker hydrate post-mount
+                    monoxus::date_field::DateFieldRoot {
+                        id: "df-hydrate",
+                        FieldPhProbe { id: "df-hydrate-probe".to_string() }
+                    }
+                    monoxus::date_range_field::DateRangeFieldRoot {
+                        id: "drf-hydrate",
+                        RangeFieldPhProbe { id: "drf-hydrate-probe".to_string() }
+                    }
+                    monoxus::date_picker::DatePickerRoot {
+                        id: "dp-hydrate",
+                        PickerPhProbe { id: "dp-hydrate-probe".to_string() }
+                    }
+                    monoxus::date_range_picker::DateRangePickerRoot {
+                        id: "drp-hydrate",
+                        RangePickerPhProbe { id: "drp-hydrate-probe".to_string() }
+                    }
+                }
+            }
+        }
+
+        let mut harness = mount_native_scenario(HydrateTodayApp);
+        // Drain remaining mount-effect cycles for all 6 independent roots in this scene.
+        drain_polls_and_resolve(&mut harness);
+
+        // Unpinned calendar hydrated to real local_today()
+        assert_eq!(
+            harness
+                .attr("#cal-hydrate-meta", "data-placeholder")
+                .as_deref(),
+            Some(expected_today.to_string().as_str())
+        );
+        assert_eq!(
+            harness
+                .attr(&format!("#cal-hydrate-day-{expected_today}"), "data-today")
+                .as_deref(),
+            Some("")
+        );
+
+        // Pinned calendar stays pinned to 2026-05-12 and exposes resolved KoKr locale on snapshot
+        assert_eq!(
+            harness
+                .attr("#cal-pinned-meta", "data-placeholder")
+                .as_deref(),
+            Some(pinned_day.to_string().as_str())
+        );
+        assert_eq!(
+            harness.attr("#cal-pinned-meta", "data-locale").as_deref(),
+            Some("KoKr")
+        );
+        assert_eq!(
+            harness
+                .attr("#cal-pinned-day-2026-05-12", "data-today")
+                .as_deref(),
+            Some("")
+        );
+        assert_eq!(
+            harness.attr("#cal-pinned-day-2026-05-13", "data-today"),
+            None
+        );
+
+        // Unpinned date-time roots hydrated their placeholders to local_today() post-mount
+        let expected_str = expected_today.to_string();
+        assert_eq!(
+            harness.attr("#df-hydrate-probe", "data-ph").as_deref(),
+            Some(expected_str.as_str())
+        );
+        assert_eq!(
+            harness.attr("#drf-hydrate-probe", "data-ph").as_deref(),
+            Some(expected_str.as_str())
+        );
+        assert_eq!(
+            harness.attr("#dp-hydrate-probe", "data-ph").as_deref(),
+            Some(expected_str.as_str())
+        );
+        assert_eq!(
+            harness.attr("#drp-hydrate-probe", "data-ph").as_deref(),
+            Some(expected_str.as_str())
+        );
+    }
+}
+
+#[test]
+fn calendar_ssr_frame0_unpinned_today_is_deterministic_and_snapshot_exposes_locale() {
+    use std::{cell::RefCell, rc::Rc};
+
+    #[derive(Clone, Default, PartialEq, Debug)]
+    struct Frame0SsrReport {
+        unpinned_placeholder: Option<CalendarDate>,
+        unpinned_today_date: Option<Option<CalendarDate>>,
+        unpinned_real_today_has_attr: bool,
+        pinned_placeholder: Option<CalendarDate>,
+        pinned_today_has_attr: bool,
+        provider_today_has_attr: bool,
+        explicit_locale: Option<CalendarLocale>,
+        inherited_locale: Option<CalendarLocale>,
+        df_unpinned_placeholder: Option<CalendarDate>,
+        drf_unpinned_placeholder: Option<CalendarDate>,
+        dp_unpinned_placeholder: Option<CalendarDate>,
+        drp_unpinned_placeholder: Option<CalendarDate>,
+        df_pinned_placeholder: Option<CalendarDate>,
+    }
+
+    #[component]
+    fn UnpinnedCalProbe(out: Rc<RefCell<Frame0SsrReport>>) -> Element {
+        let ctx = use_calendar_context();
+        let snap = ctx.snapshot();
+        let real_today = monoxus::calendar::local_today();
+        let cell = ctx
+            .runtime
+            .cell_attrs(real_today, real_today.start_of_month(), None);
+        let mut r = out.borrow_mut();
+        r.unpinned_placeholder = Some(snap.placeholder);
+        r.unpinned_today_date = Some(*ctx.runtime.today_date.read());
+        r.unpinned_real_today_has_attr = cell.data_today.is_some();
+        rsx! {}
+    }
+
+    #[component]
+    fn PinnedCalProbe(out: Rc<RefCell<Frame0SsrReport>>) -> Element {
+        let ctx = use_calendar_context();
+        let snap = ctx.snapshot();
+        let pinned = d(2026, 5, 12);
+        let cell = ctx.runtime.cell_attrs(pinned, d(2026, 5, 1), None);
+        let mut r = out.borrow_mut();
+        r.pinned_placeholder = Some(snap.placeholder);
+        r.pinned_today_has_attr = cell.data_today.is_some();
+        r.explicit_locale = Some(snap.locale);
+        rsx! {}
+    }
+
+    #[component]
+    fn ProviderCalProbe(out: Rc<RefCell<Frame0SsrReport>>) -> Element {
+        let ctx = use_calendar_context();
+        let snap = ctx.snapshot();
+        let pinned = d(2026, 6, 18);
+        let cell = ctx.runtime.cell_attrs(pinned, d(2026, 6, 1), None);
+        let mut r = out.borrow_mut();
+        r.provider_today_has_attr = cell.data_today.is_some();
+        r.inherited_locale = Some(snap.locale);
+        rsx! {}
+    }
+
+    #[component]
+    fn DateFieldFrame0Probe(out: Rc<RefCell<Frame0SsrReport>>, pinned: bool) -> Element {
+        let rt = monoxus::date_field::use_date_field_context();
+        let ph = rt.state.read().placeholder().date();
+        let mut r = out.borrow_mut();
+        if pinned {
+            r.df_pinned_placeholder = Some(ph);
+        } else {
+            r.df_unpinned_placeholder = Some(ph);
+        }
+        rsx! {}
+    }
+
+    #[component]
+    fn DateRangeFieldFrame0Probe(out: Rc<RefCell<Frame0SsrReport>>) -> Element {
+        let rt = monoxus::date_range_field::use_date_range_field_context();
+        out.borrow_mut().drf_unpinned_placeholder = Some(rt.state.read().placeholder().date());
+        rsx! {}
+    }
+
+    #[component]
+    fn DatePickerFrame0Probe(out: Rc<RefCell<Frame0SsrReport>>) -> Element {
+        let rt = monoxus::date_picker::use_date_picker_context();
+        out.borrow_mut().dp_unpinned_placeholder = Some((rt.placeholder)().date());
+        rsx! {}
+    }
+
+    #[component]
+    fn DateRangePickerFrame0Probe(out: Rc<RefCell<Frame0SsrReport>>) -> Element {
+        let rt = monoxus::date_range_picker::use_date_range_picker_context();
+        out.borrow_mut().drp_unpinned_placeholder = Some((rt.placeholder)().date());
+        rsx! {}
+    }
+
+    #[component]
+    fn SsrFrame0App(out: Rc<RefCell<Frame0SsrReport>>) -> Element {
+        rsx! {
+            CalendarRoot {
+                id: "ssr-unpinned",
+                UnpinnedCalProbe { out: Rc::clone(&out) }
+            }
+            CalendarRoot {
+                id: "ssr-pinned",
+                today: Some(d(2026, 5, 12)),
+                locale: CalendarLocale::KoKr,
+                PinnedCalProbe { out: Rc::clone(&out) }
+            }
+            monoxus::MonoxusConfig {
+                default_locale: CalendarLocale::EnGb,
+                monoxus::calendar::CalendarTodayProvider {
+                    today: Some(d(2026, 6, 18)),
+                    CalendarRoot {
+                        id: "ssr-provider",
+                        ProviderCalProbe { out: Rc::clone(&out) }
+                    }
+                    monoxus::date_field::DateFieldRoot {
+                        id: "ssr-df-pinned",
+                        DateFieldFrame0Probe { out: Rc::clone(&out), pinned: true }
+                    }
+                }
+            }
+            monoxus::date_field::DateFieldRoot {
+                id: "ssr-df-unpinned",
+                DateFieldFrame0Probe { out: Rc::clone(&out), pinned: false }
+            }
+            monoxus::date_range_field::DateRangeFieldRoot {
+                id: "ssr-drf-unpinned",
+                DateRangeFieldFrame0Probe { out: Rc::clone(&out) }
+            }
+            monoxus::date_picker::DatePickerRoot {
+                id: "ssr-dp-unpinned",
+                DatePickerFrame0Probe { out: Rc::clone(&out) }
+            }
+            monoxus::date_range_picker::DateRangePickerRoot {
+                id: "ssr-drp-unpinned",
+                DateRangePickerFrame0Probe { out: Rc::clone(&out) }
+            }
+        }
+    }
+
+    let report = Rc::new(RefCell::new(Frame0SsrReport::default()));
+    let mut dom = VirtualDom::new_with_props(
+        SsrFrame0App,
+        SsrFrame0AppProps {
+            out: Rc::clone(&report),
+        },
+    );
+    // Single-pass SSR frame 0 (zero `use_effect` execution)
+    dom.rebuild_in_place();
+
+    let r = report.borrow();
+    assert_eq!(
+        r.unpinned_placeholder,
+        Some(monoxus::calendar::DETERMINISTIC_FALLBACK_TODAY),
+        "unpinned SSR CalendarRoot must not read wall clock on frame 0"
+    );
+    assert_eq!(
+        r.unpinned_today_date,
+        Some(None),
+        "unpinned SSR CalendarRoot today_date must be None on frame 0"
+    );
+    assert!(
+        !r.unpinned_real_today_has_attr,
+        "unpinned SSR CalendarRoot must not emit data-today on frame 0"
+    );
+
+    assert_eq!(r.pinned_placeholder, Some(d(2026, 5, 12)));
+    assert!(r.pinned_today_has_attr);
+    assert!(r.provider_today_has_attr);
+    assert_eq!(r.explicit_locale, Some(CalendarLocale::KoKr));
+    assert_eq!(r.inherited_locale, Some(CalendarLocale::EnGb));
+
+    assert_eq!(
+        r.df_unpinned_placeholder,
+        Some(monoxus::calendar::DETERMINISTIC_FALLBACK_TODAY)
+    );
+    assert_eq!(
+        r.drf_unpinned_placeholder,
+        Some(monoxus::calendar::DETERMINISTIC_FALLBACK_TODAY)
+    );
+    assert_eq!(
+        r.dp_unpinned_placeholder,
+        Some(monoxus::calendar::DETERMINISTIC_FALLBACK_TODAY)
+    );
+    assert_eq!(
+        r.drp_unpinned_placeholder,
+        Some(monoxus::calendar::DETERMINISTIC_FALLBACK_TODAY)
+    );
+    assert_eq!(r.df_pinned_placeholder, Some(d(2026, 6, 18)));
 }

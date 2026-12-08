@@ -498,4 +498,59 @@ mod native_tests {
             "expected hydrated panel A size ~{after_a}, got {hydrated_a}"
         );
     }
+
+    #[test]
+    fn test_native_resizable_group_no_inline_100_percent_allows_class_height() {
+        let _lock = NATIVE_TEST_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+
+        #[component]
+        fn ResizableClassHeightApp() -> Element {
+            rsx! {
+                style { ".h-200-utility {{ height: 200px; width: 400px; }}" }
+                div { style: "width: 600px; height: 500px;",
+                    ResizablePanelGroup {
+                        id: "u3-rg-group",
+                        class: "h-200-utility",
+                        orientation: ResizableOrientation::Horizontal,
+                        default_layout: Some(vec![50.0, 50.0]),
+                        ResizablePanel {
+                            id: "u3-panel-a",
+                            order: Some(0),
+                            default_size: Some(50.0),
+                            "A"
+                        }
+                        ResizableHandle { id: "u3-handle" }
+                        ResizablePanel {
+                            id: "u3-panel-b",
+                            order: Some(1),
+                            default_size: Some(50.0),
+                            "B"
+                        }
+                    }
+                }
+            }
+        }
+
+        let harness = mount_native_scenario(ResizableClassHeightApp);
+        let style = harness.attr("#u3-rg-group", "style").unwrap_or_default();
+        assert!(
+            !style.contains("height: 100%"),
+            "ResizablePanelGroup must not emit inline height: 100%, got: {style}"
+        );
+        assert!(
+            !style.contains("width: 100%"),
+            "ResizablePanelGroup must not emit inline width: 100%, got: {style}"
+        );
+        let rect = harness.layout_rect("#u3-rg-group");
+        assert!(
+            (rect.height - 200.0).abs() < 1.0,
+            "expected class-driven height 200px (not clobbered to 500px), got: {}",
+            rect.height
+        );
+        assert!(
+            (rect.width - 400.0).abs() < 1.0,
+            "expected class-driven width 400px (not clobbered to 600px), got: {}",
+            rect.width
+        );
+    }
 }

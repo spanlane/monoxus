@@ -13,7 +13,7 @@ use crate::{
         components::root::render_calendar_internal_children,
         runtime::{
             CalendarSharedContext, calendar_locale_tag, parse_agent_range_arg,
-            range_snapshot_value, use_calendar_base_runtime,
+            range_snapshot_value, use_calendar_base_runtime, use_today_context,
         },
         types::CalendarKind,
     },
@@ -78,6 +78,8 @@ pub struct RangeCalendarRootProps {
     pub placeholder: Option<CalendarDate>,
     #[props(default)]
     pub default_placeholder: Option<CalendarDate>,
+    #[props(default)]
+    pub today: Option<CalendarDate>,
     #[props(default)]
     pub on_placeholder_change: Option<EventHandler<CalendarDate>>,
     #[props(default)]
@@ -159,6 +161,7 @@ pub(crate) fn render_range_calendar_root(props: RangeCalendarRootProps) -> Eleme
         exclude_disabled,
         placeholder,
         default_placeholder,
+        today,
         on_placeholder_change,
         on_placeholder_change_details,
         min_value,
@@ -191,6 +194,7 @@ pub(crate) fn render_range_calendar_root(props: RangeCalendarRootProps) -> Eleme
 
     let resolved_dir = use_direction_context(dir);
     let resolved_locale = use_locale_context(locale);
+    let pinned_today = use_today_context(today);
     let stable_id = use_stable_id(id.clone().map(Cow::Owned)).into_owned();
     let scope = use_hook(|| ScopeHandle::root("range-calendar").child(stable_id.clone()));
     let rels = use_hook(|| RangeCalendarRelationships::new(scope.clone()));
@@ -278,6 +282,7 @@ pub(crate) fn render_range_calendar_root(props: RangeCalendarRootProps) -> Eleme
         placeholder,
         default_placeholder,
         initial_start,
+        pinned_today,
         initial_focus,
         is_date_disabled,
         is_date_unavailable,

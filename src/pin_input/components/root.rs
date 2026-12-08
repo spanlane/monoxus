@@ -149,6 +149,8 @@ pub struct PinInputRootProps {
     #[props(default, into)]
     pub class: Option<String>,
     #[props(default, into)]
+    pub input_class: Option<String>,
+    #[props(default, into)]
     pub style: Option<String>,
     #[props(extends = GlobalAttributes)]
     pub attributes: Vec<Attribute>,
@@ -424,11 +426,18 @@ pub fn PinInputRoot(props: PinInputRootProps) -> Element {
         props.children
     };
 
+    let input_class = props
+        .input_class
+        .as_deref()
+        .map(str::trim)
+        .filter(|s| !s.is_empty());
+
     let overlay_input = rsx! {
         for epoch in [reset_epoch] {
             input {
                 key: "{epoch}",
                 id: "{input_attrs.id}",
+                class: input_class,
                 r#type: "{input_attrs.r#type}",
                 autocomplete: "{input_attrs.autocomplete}",
                 inputmode: "{input_attrs.inputmode}",

@@ -31,6 +31,8 @@ pub struct TooltipRootProps {
     pub open: Option<bool>,
     #[props(default = false)]
     pub default_open: bool,
+    #[props(default = false)]
+    pub disabled: bool,
     #[props(default)]
     pub on_open_change: Option<EventHandler<bool>>,
     #[props(default)]
@@ -56,8 +58,13 @@ pub struct TooltipRootProps {
 
 #[component]
 pub fn TooltipRoot(props: TooltipRootProps) -> Element {
+    let initial_default_open = if props.disabled {
+        false
+    } else {
+        props.default_open
+    };
     let open_ctl = use_controllable_signal_config(
-        ControllableConfig::new(props.open, props.default_open)
+        ControllableConfig::new(props.open, initial_default_open)
             .with_explicit_default(props.default_open)
             .with_on_change(props.on_open_change)
             .with_on_change_details(props.on_open_change_details)
@@ -65,6 +72,8 @@ pub fn TooltipRoot(props: TooltipRootProps) -> Element {
             .with_prop("open"),
     );
     let open_signal = open_ctl.signal();
+    let mut disabled_slot = use_hook(|| CopyValue::new(props.disabled));
+    disabled_slot.set(props.disabled);
 
     let scope_id = use_stable_id(props.id.clone().map(Cow::Owned));
     let scope = ScopeHandle::root("tooltip").child(scope_id);
@@ -124,10 +133,20 @@ pub fn TooltipRoot(props: TooltipRootProps) -> Element {
             if let Some(next) = props.handle.as_any() {
                 let reader_ctl = open_ctl;
                 let setter_ctl = open_ctl;
+                let disabled_for_handle = disabled_slot;
                 next.attach_root(
                     root_id.clone(),
-                    Rc::new(move || reader_ctl.try_peek_cloned().unwrap_or(false)),
+                    Rc::new(move || {
+                        if disabled_for_handle.try_read().is_ok_and(|d| *d) {
+                            false
+                        } else {
+                            reader_ctl.try_peek_cloned().unwrap_or(false)
+                        }
+                    }),
                     Rc::new(move |next_open| {
+                        if next_open && disabled_for_handle.try_read().is_ok_and(|d| *d) {
+                            return;
+                        }
                         setter_ctl.set_with_context(
                             next_open,
                             ChangeContext::new(
@@ -148,7 +167,11 @@ pub fn TooltipRoot(props: TooltipRootProps) -> Element {
         }
     });
 
-    let is_open = open_signal();
+    let is_open = if props.disabled {
+        false
+    } else {
+        open_signal()
+    };
     if let Some(any_handle) = props.handle.as_any() {
         any_handle.sync_open_state_for_root(&root_id, is_open);
     }
@@ -190,12 +213,31 @@ pub fn TooltipRoot(props: TooltipRootProps) -> Element {
         Some(effective_provider_runtime),
         open_ctl,
         props.on_open_change_complete,
+        props.disabled,
         handle_active_trigger_id,
         handle_active_trigger_mounted,
         handle_trigger_ids,
     );
     let mut runtime_sig = use_signal(|| runtime.clone());
     runtime_sig.set(runtime.clone());
+
+    {
+        let rt_for_disabled = runtime.clone();
+        use_effect(use_reactive((&props.disabled,), move |(is_disabled,)| {
+            if is_disabled {
+                rt_for_disabled.suppress_for_disabled();
+                if open_ctl.try_peek_cloned().unwrap_or(false) {
+                    open_ctl.set_with_context(
+                        false,
+                        ChangeContext::new(
+                            ChangeReason::Programmatic,
+                            ChangeSource::Programmatic,
+                        ),
+                    );
+                }
+            }
+        }));
+    }
 
     let agent_label = props.id.clone().unwrap_or_else(|| "Tooltip".to_owned());
     let rid_for_agent = root_id;
@@ -220,6 +262,10 @@ pub fn TooltipRoot(props: TooltipRootProps) -> Element {
                             .with_host_error(format!("unknown tooltip action: {other}"));
                     }
                 };
+                if next && disabled_slot.try_read().is_ok_and(|d| *d) {
+                    cancel_current_agent_action();
+                    return DispatchExecResult::ok().with_canceled(true);
+                }
                 let outcome = open_ctl.set_with_context(next, dispatch.ctx);
                 if outcome.is_canceled() {
                     cancel_current_agent_action();

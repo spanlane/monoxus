@@ -24,7 +24,7 @@ use super::super::{
     relationships::CalendarRelationships,
     runtime::{
         CalendarContext, CalendarRuntime, CalendarSharedContext, calendar_locale_tag,
-        use_calendar_base_runtime,
+        use_calendar_base_runtime, use_today_context,
     },
     state::CalendarDefinition,
     types::{CalendarKind, CalendarMode, CalendarSnapshot},
@@ -64,6 +64,8 @@ pub struct CalendarRootProps {
     pub placeholder: Option<CalendarDate>,
     #[props(default)]
     pub default_placeholder: Option<CalendarDate>,
+    #[props(default)]
+    pub today: Option<CalendarDate>,
     #[props(default)]
     pub on_placeholder_change: Option<EventHandler<CalendarDate>>,
     #[props(default)]
@@ -168,6 +170,7 @@ pub(crate) fn render_calendar_root(props: CalendarRootProps) -> Element {
         max_days,
         placeholder,
         default_placeholder,
+        today,
         on_placeholder_change,
         on_placeholder_change_details,
         min_value,
@@ -200,6 +203,7 @@ pub(crate) fn render_calendar_root(props: CalendarRootProps) -> Element {
 
     let resolved_dir = use_direction_context(dir);
     let resolved_locale = use_locale_context(locale);
+    let pinned_today = use_today_context(today);
     let stable_id = use_stable_id(id.clone().map(Cow::Owned)).into_owned();
     let scope = use_hook(|| ScopeHandle::root("calendar").child(stable_id.clone()));
     let rels = use_hook(|| CalendarRelationships::new(scope.clone()));
@@ -261,6 +265,7 @@ pub(crate) fn render_calendar_root(props: CalendarRootProps) -> Element {
         placeholder,
         default_placeholder,
         initial_default_from_value,
+        pinned_today,
         initial_focus,
         is_date_disabled,
         is_date_unavailable,

@@ -9,7 +9,10 @@ use crate::{
         ActionDescriptor, AgentHints, AgentSurface, ComponentSnapshot, DispatchExecResult,
         SnapshotValue, SurfaceMetaDefaults, use_agent_surface,
     },
-    calendar::runtime::{parse_agent_range_arg, range_snapshot_value},
+    calendar::runtime::{
+        initial_deterministic_today, parse_agent_range_arg, range_snapshot_value,
+        use_today_context,
+    },
     date_field::default_date_field_placeholder,
     date_picker::{
         components::{
@@ -89,6 +92,8 @@ pub struct DateRangePickerRootProps {
     pub placeholder: Option<DateValue>,
     #[props(default)]
     pub default_placeholder: Option<DateValue>,
+    #[props(default)]
+    pub today: Option<CalendarDate>,
     #[props(default)]
     pub on_placeholder_change: Option<EventHandler<DateValue>>,
     #[props(default)]
@@ -195,7 +200,8 @@ pub fn DateRangePickerRoot(props: DateRangePickerRootProps) -> Element {
     let stable_id = use_stable_id(props.id.clone().map(Cow::Owned)).into_owned();
     let scope = use_hook(|| ScopeHandle::root("date-range-picker").child(stable_id.clone()));
     let rels = use_hook(|| DateRangePickerRelationships::new(scope.clone()));
-    let today = use_hook(local_today);
+    let pinned_today = use_today_context(props.today);
+    let seed_today = initial_deterministic_today(pinned_today);
 
     let default_range = props.default_value.unwrap_or_default();
     let initial_start = props
@@ -233,6 +239,12 @@ pub fn DateRangePickerRoot(props: DateRangePickerRootProps) -> Element {
     );
 
     let has_explicit_default_placeholder = props.default_placeholder.is_some();
+    let placeholder_was_unpinned = use_hook(|| {
+        props.placeholder.is_none()
+            && props.default_placeholder.is_none()
+            && initial_value.start.is_none()
+            && initial_value.end.is_none()
+    });
     let initial_placeholder = props
         .placeholder
         .or(props.default_placeholder)
@@ -242,7 +254,7 @@ pub fn DateRangePickerRoot(props: DateRangePickerRootProps) -> Element {
                 props.granularity,
                 props.min_value,
                 props.max_value,
-                today,
+                seed_today,
             )
         });
     let placeholder_ctl = use_controllable_signal_config(
@@ -317,6 +329,7 @@ pub fn DateRangePickerRoot(props: DateRangePickerRootProps) -> Element {
         max_days: props.max_days,
         exclude_disabled: props.exclude_disabled,
         initial_focus: props.initial_focus,
+        today: pinned_today,
     };
     let calendar_config = use_signal(|| next_cal_cfg.clone());
 
@@ -400,6 +413,40 @@ pub fn DateRangePickerRoot(props: DateRangePickerRootProps) -> Element {
         props.placeholder,
         props.open,
     );
+
+    let mut hydrated_unpinned_placeholder = use_hook(|| CopyValue::new(false));
+    {
+        let mut rt = runtime.clone();
+        let granularity = props.granularity;
+        let min_value = props.min_value;
+        let max_value = props.max_value;
+        use_effect(use_reactive((&pinned_today,), move |(pinned,)| {
+            if pinned.is_none()
+                && placeholder_was_unpinned
+                && !hydrated_unpinned_placeholder.try_read().is_ok_and(|d| *d)
+            {
+                hydrated_unpinned_placeholder.set(true);
+                if !rt.placeholder_ctl.is_controlled()
+                    && rt.state.peek().value().start.is_none()
+                    && rt.state.peek().value().end.is_none()
+                    && rt.state.peek().placeholder() == initial_placeholder
+                {
+                    let next_ph = default_date_field_placeholder(
+                        None,
+                        granularity,
+                        min_value,
+                        max_value,
+                        local_today(),
+                    );
+                    let mut ph_sig = rt.placeholder_ctl.signal();
+                    sync_signal(&mut ph_sig, next_ph);
+                    sync_signal(&mut rt.placeholder, next_ph);
+                    sync_signal(&mut rt.calendar_placeholder, next_ph.date());
+                    rt.state.write().set_placeholder(next_ph);
+                }
+            }
+        }));
+    }
 
     use_effect(use_reactive(
         (
@@ -1082,6 +1129,7 @@ pub fn DateRangePickerCalendar(props: DateRangePickerCalendarProps) -> Element {
         max_days,
         exclude_disabled,
         initial_focus,
+        today: cal_today,
     } = cfg;
 
     render_range_calendar_root(RangeCalendarRootProps {
@@ -1108,6 +1156,7 @@ pub fn DateRangePickerCalendar(props: DateRangePickerCalendarProps) -> Element {
         exclude_disabled,
         placeholder: Some((picker_rt.calendar_placeholder)()),
         default_placeholder: None,
+        today: cal_today,
         on_placeholder_change: Some(EventHandler::new(move |ph| {
             rt_for_ph.handle_calendar_placeholder_change(ph);
         })),

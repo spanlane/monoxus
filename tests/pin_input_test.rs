@@ -453,4 +453,44 @@ mod native_cell_context_tests {
             Some("false")
         );
     }
+
+    #[test]
+    fn test_native_pin_input_input_class_and_no_conflicting_inline_cursor() {
+        let _lock = NATIVE_TEST_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+
+        #[component]
+        fn PinInputClassScenario() -> Element {
+            rsx! {
+                PinInputRoot {
+                    id: "u3-pin-root",
+                    input_id: "u3-pin-input",
+                    class: "cn-input-otp-root",
+                    input_class: "cn-input-otp-input disabled:cursor-not-allowed",
+                    max_length: 4,
+                    disabled: true,
+                    for i in 0..4 {
+                        PinInputCell {
+                            key: "{i}",
+                            id: format!("u3-cell-{i}"),
+                            index: i,
+                        }
+                    }
+                }
+            }
+        }
+
+        let harness = mount_native_scenario(PinInputClassScenario);
+        let root_class = harness.attr("#u3-pin-root", "class").unwrap_or_default();
+        let input_class = harness.attr("#u3-pin-input", "class").unwrap_or_default();
+        let input_style = harness.attr("#u3-pin-input", "style").unwrap_or_default();
+
+        assert_eq!(input_class, "cn-input-otp-input disabled:cursor-not-allowed");
+        assert_eq!(root_class, "cn-input-otp-root");
+        assert!(!root_class.contains("cn-input-otp-input"));
+        assert!(!root_class.contains("disabled:cursor-not-allowed"));
+        assert!(
+            !input_style.contains("cursor:"),
+            "inner <input> style must not emit conflicting inline cursor, got: {input_style}"
+        );
+    }
 }

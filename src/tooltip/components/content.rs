@@ -32,6 +32,8 @@ pub struct TooltipContentProps {
     pub force_mount: bool,
     #[props(default = false)]
     pub keep_mounted: bool,
+    #[props(default = false)]
+    pub hidden: bool,
     #[props(default = PlacementSide::Top)]
     pub side: PlacementSide,
     #[props(default = 8.0)]
@@ -81,6 +83,7 @@ pub fn TooltipContent(props: TooltipContentProps) -> Element {
     let runtime = ctx.runtime.read().clone();
 
     runtime.set_keep_mounted(props.keep_mounted);
+    runtime.set_content_hidden(props.hidden);
     floating_ctx.set_custom_anchor(props.custom_anchor.clone());
     runtime.set_floating_overrides(TooltipFloatingOverrides {
         side: Some(props.side),
@@ -103,7 +106,8 @@ pub fn TooltipContent(props: TooltipContentProps) -> Element {
         on_interact_outside: props.on_interact_outside,
     });
 
-    let should_render = props.force_mount || props.keep_mounted || runtime.should_render_content();
+    let should_render = !props.hidden
+        && (props.force_mount || props.keep_mounted || runtime.should_render_content());
     let is_open = runtime.is_open();
 
     let content = runtime.content();
@@ -120,7 +124,7 @@ pub fn TooltipContent(props: TooltipContentProps) -> Element {
     if let Some(ref surface_id) = visible_surface_id {
         branch_ids.push(surface_id.clone());
     }
-    use_register_parent_overlay_branches(branch_context, is_open, branch_ids);
+    use_register_parent_overlay_branches(branch_context, is_open && !props.hidden, branch_ids);
 
     let latest_cid = use_hook(|| Rc::new(RefCell::new(content_id.clone())));
     {
@@ -145,6 +149,7 @@ pub fn TooltipContent(props: TooltipContentProps) -> Element {
         cleanup_runtime.set_floating_overrides(TooltipFloatingOverrides::default());
         cleanup_runtime.set_dismiss_config(TooltipDismissConfig::default());
         cleanup_runtime.set_keep_mounted(false);
+        cleanup_runtime.set_content_hidden(false);
         floating_ctx.set_custom_anchor(None);
     });
 

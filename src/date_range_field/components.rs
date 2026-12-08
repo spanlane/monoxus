@@ -12,7 +12,10 @@ use crate::{
         ActionDescriptor, AgentHints, AgentSurface, ComponentSnapshot, DispatchExecResult,
         SnapshotValue, SurfaceMetaDefaults, use_agent_surface,
     },
-    calendar::runtime::{parse_agent_range_arg, range_snapshot_value},
+    calendar::runtime::{
+        initial_deterministic_today, parse_agent_range_arg, range_snapshot_value,
+        use_today_context,
+    },
     date_field::{
         DateFieldSegmentItem,
         components::{
@@ -349,91 +352,6 @@ pub(crate) fn render_range_field_root_with_runtime<P>(
 where
     P: RangeFieldPolicy + SegmentFieldUiPolicy,
 {
-    let field_ctx = try_use_field_context();
-    let extracted = extract_aria_invalid_and_describedby(spec.attributes);
-    let raw_attrs = runtime.root_attrs(spec.id);
-    runtime.set_root_dom_id(raw_attrs.id.clone());
-
-    let field_describedby = field_ctx.and_then(|f| f.aria_describedby(None));
-    let (effective_invalid, effective_describedby) = resolve_invalid_and_describedby(
-        None,
-        extracted.aria_invalid,
-        Some(raw_attrs.data_invalid.is_some()),
-        false,
-        None,
-        extracted.aria_describedby.as_deref(),
-        field_describedby.as_deref(),
-    );
-    let attrs = raw_attrs
-        .with_invalid(effective_invalid)
-        .with_aria_describedby(effective_describedby);
-
-    let (handle_focus_in, handle_focus_out) =
-        use_composite_focus_out(vec![attrs.id.clone()], spec.on_focus_out);
-
-    let parent_fi_rt = runtime.clone();
-    let parent_fo_rt = runtime;
-
-    let mut base = Vec::with_capacity(12);
-    base.push(Attribute::new("id", attrs.id, None, false));
-    base.push(Attribute::new("role", attrs.role, None, false));
-    base.push(Attribute::new(
-        "aria-labelledby",
-        attrs.aria_labelledby,
-        None,
-        false,
-    ));
-    push_attr_opt(&mut base, "aria-describedby", attrs.aria_describedby);
-    push_attr_opt(&mut base, "aria-invalid", attrs.aria_invalid);
-    base.push(Attribute::new("dir", attrs.dir, None, false));
-    push_attr_opt(&mut base, "data-invalid", attrs.data_invalid);
-    push_attr_opt(&mut base, "data-disabled", attrs.data_disabled);
-    base.push(Attribute::new(P::RANGE_ROOT_DATA_ATTR, "", None, false));
-    push_event_handler(
-        &mut base,
-        "onfocusin",
-        Some(EventHandler::new(move |evt: FocusEvent| {
-            handle_focus_in.call(evt.clone());
-            parent_fi_rt.notify_parent_focus_in(evt);
-        })),
-    );
-    push_event_handler(
-        &mut base,
-        "onfocusout",
-        Some(EventHandler::new(move |evt: FocusEvent| {
-            handle_focus_out.call(evt.clone());
-            parent_fo_rt.notify_parent_focus_out(evt);
-        })),
-    );
-
-    let mut user = collect_user_attrs(spec.class, spec.style, extracted.rest);
-    push_event_handler(&mut user, "onmounted", spec.on_mounted);
-
-    let merged = merge_props(base, user);
-
-    if let Some(child) = spec.child {
-        return child.call(merged);
-    }
-
-    rsx! {
-        div {
-            ..merged,
-            {spec.children}
-        }
-    }
-}
-
-/// Monomorphized plain-fn root renderer shared by `DateRangeFieldRoot` and `TimeRangeFieldRoot`
-/// (fixes `B5` by including `&spec.validate` in `use_reactive` for both policies).
-pub(crate) fn render_range_field_root<P>(
-    spec: RangeFieldRootSpec<P>,
-    initial_placeholder: P::Value,
-) -> Element
-where
-    P: RangeFieldPolicy + SegmentFieldUiPolicy,
-{
-    let runtime = use_range_field_runtime::<P>(&spec, initial_placeholder);
-
     {
         fn build_snap<P: RangeFieldPolicy + SegmentFieldUiPolicy>(
             rt: &RangeFieldRuntime<P>,
@@ -532,6 +450,90 @@ where
         );
     }
 
+    let field_ctx = try_use_field_context();
+    let extracted = extract_aria_invalid_and_describedby(spec.attributes);
+    let raw_attrs = runtime.root_attrs(spec.id);
+    runtime.set_root_dom_id(raw_attrs.id.clone());
+
+    let field_describedby = field_ctx.and_then(|f| f.aria_describedby(None));
+    let (effective_invalid, effective_describedby) = resolve_invalid_and_describedby(
+        None,
+        extracted.aria_invalid,
+        Some(raw_attrs.data_invalid.is_some()),
+        false,
+        None,
+        extracted.aria_describedby.as_deref(),
+        field_describedby.as_deref(),
+    );
+    let attrs = raw_attrs
+        .with_invalid(effective_invalid)
+        .with_aria_describedby(effective_describedby);
+
+    let (handle_focus_in, handle_focus_out) =
+        use_composite_focus_out(vec![attrs.id.clone()], spec.on_focus_out);
+
+    let parent_fi_rt = runtime.clone();
+    let parent_fo_rt = runtime;
+
+    let mut base = Vec::with_capacity(12);
+    base.push(Attribute::new("id", attrs.id, None, false));
+    base.push(Attribute::new("role", attrs.role, None, false));
+    base.push(Attribute::new(
+        "aria-labelledby",
+        attrs.aria_labelledby,
+        None,
+        false,
+    ));
+    push_attr_opt(&mut base, "aria-describedby", attrs.aria_describedby);
+    push_attr_opt(&mut base, "aria-invalid", attrs.aria_invalid);
+    base.push(Attribute::new("dir", attrs.dir, None, false));
+    push_attr_opt(&mut base, "data-invalid", attrs.data_invalid);
+    push_attr_opt(&mut base, "data-disabled", attrs.data_disabled);
+    base.push(Attribute::new(P::RANGE_ROOT_DATA_ATTR, "", None, false));
+    push_event_handler(
+        &mut base,
+        "onfocusin",
+        Some(EventHandler::new(move |evt: FocusEvent| {
+            handle_focus_in.call(evt.clone());
+            parent_fi_rt.notify_parent_focus_in(evt);
+        })),
+    );
+    push_event_handler(
+        &mut base,
+        "onfocusout",
+        Some(EventHandler::new(move |evt: FocusEvent| {
+            handle_focus_out.call(evt.clone());
+            parent_fo_rt.notify_parent_focus_out(evt);
+        })),
+    );
+
+    let mut user = collect_user_attrs(spec.class, spec.style, extracted.rest);
+    push_event_handler(&mut user, "onmounted", spec.on_mounted);
+
+    let merged = merge_props(base, user);
+
+    if let Some(child) = spec.child {
+        return child.call(merged);
+    }
+
+    rsx! {
+        div {
+            ..merged,
+            {spec.children}
+        }
+    }
+}
+
+/// Monomorphized plain-fn root renderer shared by `DateRangeFieldRoot` and `TimeRangeFieldRoot`
+/// (fixes `B5` by including `&spec.validate` in `use_reactive` for both policies).
+pub(crate) fn render_range_field_root<P>(
+    spec: RangeFieldRootSpec<P>,
+    initial_placeholder: P::Value,
+) -> Element
+where
+    P: RangeFieldPolicy + SegmentFieldUiPolicy,
+{
+    let runtime = use_range_field_runtime::<P>(&spec, initial_placeholder);
     render_range_field_root_with_runtime(runtime, spec)
 }
 
@@ -809,6 +811,8 @@ pub struct DateRangeFieldRootProps {
     #[props(default)]
     pub default_placeholder: Option<DateValue>,
     #[props(default)]
+    pub today: Option<CalendarDate>,
+    #[props(default)]
     pub on_placeholder_change: Option<EventHandler<DateValue>>,
     #[props(default)]
     pub on_placeholder_change_details: Option<EventHandler<ChangeEvent<DateValue>>>,
@@ -860,7 +864,7 @@ pub struct DateRangeFieldRootProps {
 #[component]
 pub fn DateRangeFieldRoot(props: DateRangeFieldRootProps) -> Element {
     let resolved_locale = use_locale_context(props.locale);
-    let today = use_hook(local_today);
+    let pinned_today = use_today_context(props.today);
     let default_range = props.default_value.unwrap_or_default();
     let initial_start = props
         .start_value
@@ -869,6 +873,13 @@ pub fn DateRangeFieldRoot(props: DateRangeFieldRootProps) -> Element {
         .end_value
         .unwrap_or_else(|| props.value.map_or(default_range.end, |v| v.end));
     let has_explicit_default_placeholder = props.default_placeholder.is_some();
+    let placeholder_was_unpinned = use_hook(|| {
+        props.placeholder.is_none()
+            && props.default_placeholder.is_none()
+            && initial_start.is_none()
+            && initial_end.is_none()
+    });
+    let seed_today = initial_deterministic_today(pinned_today);
     let initial_placeholder = props
         .placeholder
         .or(props.default_placeholder)
@@ -878,54 +889,88 @@ pub fn DateRangeFieldRoot(props: DateRangeFieldRootProps) -> Element {
                 props.granularity,
                 props.min_value,
                 props.max_value,
-                today,
+                seed_today,
             )
         });
 
-    render_range_field_root::<DateFieldPolicy>(
-        RangeFieldRootSpec {
-            id: props.id,
-            class: props.class,
-            style: props.style,
-            value: props.value,
-            default_value: props.default_value,
-            on_value_change: props.on_value_change,
-            on_value_change_details: props.on_value_change_details,
-            start_value: props.start_value,
-            on_start_value_change: props.on_start_value_change,
-            on_start_value_change_details: props.on_start_value_change_details,
-            end_value: props.end_value,
-            on_end_value_change: props.on_end_value_change,
-            on_end_value_change_details: props.on_end_value_change_details,
-            placeholder: props.placeholder,
-            has_explicit_default_placeholder,
-            on_placeholder_change: props.on_placeholder_change,
-            on_placeholder_change_details: props.on_placeholder_change_details,
-            on_focus_out: props.on_focus_out,
-            granularity: props.granularity,
-            hour_cycle: props.hour_cycle,
-            locale: resolved_locale,
-            hide_time_zone: props.hide_time_zone,
-            min_value: props.min_value,
-            max_value: props.max_value,
-            disabled: props.disabled,
-            read_only: props.read_only,
-            required: props.required,
-            read_only_segments: props.read_only_segments,
-            is_date_unavailable: props.is_date_unavailable,
-            validate: props.validate,
-            on_invalid: props.on_invalid,
-            error_message_id: props.error_message_id,
-            dir: props.dir,
-            is_invalid_override: None,
-            child: props.child,
-            on_mounted: props.on_mounted,
-            agent: props.agent,
-            attributes: props.attributes,
-            children: props.children,
-        },
-        initial_placeholder,
-    )
+    let granularity = props.granularity;
+    let min_value = props.min_value;
+    let max_value = props.max_value;
+    let spec = RangeFieldRootSpec {
+        id: props.id,
+        class: props.class,
+        style: props.style,
+        value: props.value,
+        default_value: props.default_value,
+        on_value_change: props.on_value_change,
+        on_value_change_details: props.on_value_change_details,
+        start_value: props.start_value,
+        on_start_value_change: props.on_start_value_change,
+        on_start_value_change_details: props.on_start_value_change_details,
+        end_value: props.end_value,
+        on_end_value_change: props.on_end_value_change,
+        on_end_value_change_details: props.on_end_value_change_details,
+        placeholder: props.placeholder,
+        has_explicit_default_placeholder,
+        on_placeholder_change: props.on_placeholder_change,
+        on_placeholder_change_details: props.on_placeholder_change_details,
+        on_focus_out: props.on_focus_out,
+        granularity,
+        hour_cycle: props.hour_cycle,
+        locale: resolved_locale,
+        hide_time_zone: props.hide_time_zone,
+        min_value,
+        max_value,
+        disabled: props.disabled,
+        read_only: props.read_only,
+        required: props.required,
+        read_only_segments: props.read_only_segments,
+        is_date_unavailable: props.is_date_unavailable,
+        validate: props.validate,
+        on_invalid: props.on_invalid,
+        error_message_id: props.error_message_id,
+        dir: props.dir,
+        is_invalid_override: None,
+        child: props.child,
+        on_mounted: props.on_mounted,
+        agent: props.agent,
+        attributes: props.attributes,
+        children: props.children,
+    };
+
+    let runtime = use_range_field_runtime::<DateFieldPolicy>(&spec, initial_placeholder);
+
+    let mut hydrated_unpinned_placeholder = use_hook(|| CopyValue::new(false));
+    {
+        let mut rt = runtime.clone();
+        use_effect(use_reactive((&pinned_today,), move |(pinned,)| {
+            if pinned.is_none()
+                && placeholder_was_unpinned
+                && !hydrated_unpinned_placeholder.try_read().is_ok_and(|d| *d)
+            {
+                hydrated_unpinned_placeholder.set(true);
+                if !rt.placeholder_ctl.is_controlled()
+                    && rt.state.peek().value().start.is_none()
+                    && rt.state.peek().value().end.is_none()
+                    && rt.state.peek().placeholder() == initial_placeholder
+                {
+                    let next_ph = default_date_field_placeholder(
+                        None,
+                        granularity,
+                        min_value,
+                        max_value,
+                        local_today(),
+                    );
+                    let mut ph_sig = rt.placeholder_ctl.signal();
+                    sync_signal(&mut ph_sig, next_ph);
+                    sync_signal(&mut rt.placeholder, next_ph);
+                    rt.state.write().set_placeholder(next_ph);
+                }
+            }
+        }));
+    }
+
+    render_range_field_root_with_runtime::<DateFieldPolicy>(runtime, spec)
 }
 
 pub use DateRangeFieldRoot as DateRangeField;

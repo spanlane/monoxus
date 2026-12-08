@@ -393,6 +393,8 @@ struct TooltipRuntimeState {
     floating_overrides: Signal<TooltipFloatingOverrides>,
     dismiss_config: CopyValue<TooltipDismissConfig>,
     keep_mounted: Signal<bool>,
+    disabled: CopyValue<bool>,
+    content_hidden: Signal<bool>,
     alive: CopyValue<bool>,
 }
 
@@ -446,17 +448,20 @@ where
         None,
         Rc::new(on_open_change),
         on_open_change_complete,
+        false,
         None,
         None,
         Vec::new(),
     )
 }
 
+#[allow(clippy::too_many_arguments)]
 pub(crate) fn use_tooltip_runtime_with_ctl(
     tooltip: Tooltip,
     provider_runtime: Option<TooltipProviderRuntime>,
     open_ctl: ControllableSignal<bool>,
     on_open_change_complete: Option<EventHandler<bool>>,
+    disabled: bool,
     handle_active_trigger_id: Option<String>,
     handle_active_trigger_mounted: Option<Rc<MountedData>>,
     handle_trigger_ids: Vec<String>,
@@ -470,6 +475,7 @@ pub(crate) fn use_tooltip_runtime_with_ctl(
         Some(open_ctl),
         fallback,
         on_open_change_complete,
+        disabled,
         handle_active_trigger_id,
         handle_active_trigger_mounted,
         handle_trigger_ids,
@@ -483,6 +489,7 @@ fn use_tooltip_runtime_inner(
     open_ctl: Option<ControllableSignal<bool>>,
     synced_open_change: TooltipOpenChangeHandler,
     on_open_change_complete: Option<EventHandler<bool>>,
+    disabled: bool,
     handle_active_trigger_id: Option<String>,
     handle_active_trigger_mounted: Option<Rc<MountedData>>,
     handle_trigger_ids: Vec<String>,
@@ -512,6 +519,9 @@ fn use_tooltip_runtime_inner(
     let floating_overrides = use_signal(TooltipFloatingOverrides::default);
     let dismiss_config_slot = use_hook(|| CopyValue::new(TooltipDismissConfig::default()));
     let keep_mounted = use_signal(|| false);
+    let mut disabled_slot = use_hook(|| CopyValue::new(disabled));
+    disabled_slot.set(disabled);
+    let content_hidden = use_signal(|| false);
     let mut alive = use_hook(|| CopyValue::new(true));
 
     let effective_trigger_id = handle_active_trigger_id
@@ -742,6 +752,8 @@ fn use_tooltip_runtime_inner(
         floating_overrides,
         dismiss_config: dismiss_config_slot,
         keep_mounted,
+        disabled: disabled_slot,
+        content_hidden,
         alive,
     };
 
@@ -766,7 +778,11 @@ fn use_tooltip_runtime_inner(
         move |(open_now, render_now, active_id, disable_hover)| {
             if has_provider {
                 let next_open = active_id.as_deref() == Some(root_id_for_close.as_str());
-                if next_open != open_now {
+                if next_open && state.disabled.try_read().is_ok_and(|d| *d) {
+                    if let Ok(Some(prov)) = provider_slot.try_read().map(|g| g.clone()) {
+                        prov.request_close(&root_id_for_close);
+                    }
+                } else if next_open != open_now {
                     let mut pctx = state.pending_change_ctx;
                     let ctx = pctx
                         .try_write()
@@ -873,7 +889,7 @@ impl TooltipRuntime {
 
     pub fn trigger(&self) -> TooltipTriggerAttributes {
         let mut trigger = self.tooltip.trigger();
-        trigger.aria_describedby = if self.is_open() {
+        trigger.aria_describedby = if self.is_open() && !self.is_content_hidden() {
             let content_id = self
                 .state
                 .content_id
@@ -885,6 +901,32 @@ impl TooltipRuntime {
             None
         };
         trigger
+    }
+
+    pub fn is_disabled(&self) -> bool {
+        self.state.disabled.try_read().is_ok_and(|d| *d)
+    }
+
+    pub fn is_content_hidden(&self) -> bool {
+        *self.state.content_hidden.read()
+    }
+
+    pub fn set_content_hidden(&self, hidden: bool) {
+        let mut sig = self.state.content_hidden;
+        sync_signal(&mut sig, hidden);
+    }
+
+    pub(crate) fn suppress_for_disabled(&self) {
+        let mut ovf = self.state.opened_via_focus;
+        let _ = ovf.try_write().map(|mut w| *w = false);
+        self.cancel_hover_transfer();
+        self.stop_grace_monitor();
+        let mut pending = self.state.pending_standalone_open;
+        let _ = pending.try_write().map(|mut w| *w = false);
+        self.state.standalone_open_delay.cancel();
+        if let Some(provider_runtime) = &self.provider_runtime {
+            provider_runtime.request_close(self.relationships().root_id());
+        }
     }
 
     pub fn portal(&self) -> TooltipPortalAttributes {
@@ -1350,6 +1392,9 @@ impl TooltipRuntime {
         move |_| {
             let mut th = runtime.state.trigger_hovered;
             let _ = th.try_write().map(|mut w| *w = true);
+            if runtime.is_disabled() {
+                return;
+            }
             let mut lpt = runtime.state.last_pointer_type;
             if lpt.try_read().ok().and_then(|p| p.clone()).as_deref() != Some("touch") {
                 let _ = lpt.try_write().map(|mut w| *w = None);
@@ -1393,6 +1438,9 @@ impl TooltipRuntime {
     pub fn trigger_focus(&self) -> impl FnMut(Event<FocusData>) + 'static {
         let runtime = self.clone();
         move |_| {
+            if runtime.is_disabled() {
+                return;
+            }
             if runtime
                 .state
                 .pointer_down_inside
@@ -1482,7 +1530,7 @@ impl TooltipRuntime {
     pub fn content_pointer_enter(&self) -> impl FnMut(Event<MouseData>) + 'static {
         let runtime = self.clone();
         move |_| {
-            if runtime.disable_hoverable_content() {
+            if runtime.is_disabled() || runtime.disable_hoverable_content() {
                 return;
             }
             let mut ch = runtime.state.content_hovered;
@@ -1526,6 +1574,9 @@ impl TooltipRuntime {
     }
 
     fn request_open_with_context(&self, immediate: bool, ctx: ChangeContext) {
+        if self.is_disabled() {
+            return;
+        }
         if let Some(provider_runtime) = &self.provider_runtime {
             let mut pctx = self.state.pending_change_ctx;
             let _ = pctx.try_write().map(|mut w| *w = Some(ctx));
@@ -1553,7 +1604,7 @@ impl TooltipRuntime {
         self.state
             .standalone_open_delay
             .schedule(delay_ms, move || {
-                if runtime.is_alive() {
+                if runtime.is_alive() && !runtime.is_disabled() {
                     let change_event = ChangeEvent::new(true, ctx);
                     propose_tooltip_open(
                         runtime.state.open_ctl,

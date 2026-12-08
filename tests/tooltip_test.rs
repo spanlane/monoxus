@@ -566,3 +566,186 @@ fn test_tooltip_custom_trigger_id_registration_and_cleanup() {
     dom.render_immediate(&mut dioxus::core::NoOpMutations);
     assert_eq!(runtime.effective_trigger_id(), default_trigger_id);
 }
+
+#[cfg(feature = "native")]
+mod native_tooltip_suppression_tests {
+    use super::*;
+    use crate::common::native_fixture::*;
+    use keyboard_types::{Code, Key};
+    use monoxus::foundation::diagnostics::{DiagnosticKind, capture_diagnostics};
+
+    #[component]
+    fn NativeTooltipDisabledHiddenScenario() -> Element {
+        let mut disabled = use_signal(|| true);
+        let mut content_hidden = use_signal(|| false);
+        let mut trigger_mounts = use_signal(|| 0usize);
+        let mut trigger_clicks = use_signal(|| 0usize);
+
+        rsx! {
+            div { style: "padding: 40px; width: 400px; height: 300px;",
+                div {
+                    id: "u3-tip-probe",
+                    "data-disabled": "{disabled}",
+                    "data-hidden": "{content_hidden}",
+                    "data-trigger-mounts": "{trigger_mounts}",
+                    "data-trigger-clicks": "{trigger_clicks}",
+                }
+                button {
+                    id: "u3-toggle-disabled",
+                    r#type: "button",
+                    onclick: move |_| disabled.toggle(),
+                    "Toggle Disabled"
+                }
+                TooltipProvider {
+                    delay_duration: 0,
+                    skip_delay_duration: 0,
+                    TooltipRoot {
+                        id: "u3-tip-root",
+                        disabled: disabled(),
+                        ignore_non_keyboard_focus: Some(false),
+                        TooltipTrigger {
+                            id: "u3-tip-trigger",
+                            style: "width: 120px; height: 32px;",
+                            onclick: move |_| trigger_clicks += 1,
+                            onkeydown: move |evt: KeyboardEvent| {
+                                if matches!(evt.key(), Key::Character(ref c) if c == "d") {
+                                    disabled.toggle();
+                                } else if matches!(evt.key(), Key::Character(ref c) if c == "h") {
+                                    content_hidden.toggle();
+                                }
+                            },
+                            child: Callback::new(move |attrs: Vec<Attribute>| rsx! {
+                                button {
+                                    ..attrs,
+                                    span {
+                                        onmounted: move |_| trigger_mounts += 1,
+                                        "Action Button"
+                                    }
+                                }
+                            }),
+                        }
+                        TooltipPortal {
+                            TooltipContent {
+                                id: "u3-tip-content",
+                                hidden: content_hidden(),
+                                "Tooltip Text"
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn test_native_tooltip_disabled_toggle_and_content_hidden_preserve_trigger_and_diagnostics() {
+        let _lock = NATIVE_TEST_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+        let diag_guard = capture_diagnostics();
+        let mut harness = mount_native_scenario(NativeTooltipDisabledHiddenScenario);
+
+        // Initial state: disabled=true -> trigger mounted once, NOT HTML-disabled, remains clickable
+        assert_eq!(
+            harness
+                .attr("#u3-tip-probe", "data-trigger-mounts")
+                .as_deref(),
+            Some("1")
+        );
+        assert_eq!(harness.attr("#u3-tip-trigger", "disabled"), None);
+        assert_eq!(harness.attr("#u3-tip-trigger", "data-disabled"), None);
+
+        // Hover & focus while disabled=true must NOT open tooltip
+        let tr = harness.layout_rect("#u3-tip-trigger");
+        harness.move_mouse_to(tr.x + tr.width * 0.5, tr.y + tr.height * 0.5);
+        drain_polls_and_resolve(&mut harness);
+        assert!(harness.query("#u3-tip-content").is_none());
+
+        focus_node(&mut harness, "#u3-tip-trigger");
+        assert!(harness.query("#u3-tip-content").is_none());
+
+        // Trigger remains clickable even while tooltip is disabled
+        click_and_pump(&mut harness, "#u3-tip-trigger");
+        assert_eq!(
+            harness
+                .attr("#u3-tip-probe", "data-trigger-clicks")
+                .as_deref(),
+            Some("1")
+        );
+
+        // Toggle disabled: true -> false (trigger DOM node stays mounted, count stays 1)
+        click_and_pump(&mut harness, "#u3-toggle-disabled");
+        assert_eq!(
+            harness
+                .attr("#u3-tip-probe", "data-trigger-mounts")
+                .as_deref(),
+            Some("1")
+        );
+
+        // Focus trigger now opens tooltip cleanly
+        focus_node(&mut harness, "#u3-tip-trigger");
+        drain_polls_and_resolve(&mut harness);
+        assert_native_focus_id(&harness, "u3-tip-trigger");
+        assert!(
+            harness.query("#u3-tip-content").is_some(),
+            "tooltip must open on focus once disabled=false"
+        );
+        assert_eq!(
+            harness
+                .attr("#u3-tip-trigger", "aria-describedby")
+                .as_deref(),
+            Some("u3-tip-content")
+        );
+
+        // Toggle TooltipContent { hidden: true } while trigger stays focused and open
+        send_key_and_pump(&mut harness, Key::Character("h".into()), Code::KeyH);
+        assert!(harness.query("#u3-tip-content").is_none());
+        assert_eq!(harness.attr("#u3-tip-trigger", "aria-describedby"), None);
+        assert_native_focus_id(&harness, "u3-tip-trigger");
+        assert_eq!(
+            harness
+                .attr("#u3-tip-probe", "data-trigger-mounts")
+                .as_deref(),
+            Some("1")
+        );
+
+        // Unhide content -> content renders again while still focused & open
+        send_key_and_pump(&mut harness, Key::Character("h".into()), Code::KeyH);
+        assert!(harness.query("#u3-tip-content").is_some());
+        assert_native_focus_id(&harness, "u3-tip-trigger");
+
+        // Toggle disabled: false -> true directly while focused and open -> closes tooltip,
+        // preserves trigger focus & DOM identity (mount count == 1), emits no HTML disabled
+        send_key_and_pump(&mut harness, Key::Character("d".into()), Code::KeyD);
+        assert!(harness.query("#u3-tip-content").is_none());
+        assert_native_focus_id(&harness, "u3-tip-trigger");
+        assert_eq!(
+            harness
+                .attr("#u3-tip-probe", "data-trigger-mounts")
+                .as_deref(),
+            Some("1")
+        );
+        assert_eq!(harness.attr("#u3-tip-trigger", "disabled"), None);
+
+        // Toggle disabled: true -> false again while still focused -> stays closed until next interaction
+        send_key_and_pump(&mut harness, Key::Character("d".into()), Code::KeyD);
+        assert!(harness.query("#u3-tip-content").is_none());
+        assert_native_focus_id(&harness, "u3-tip-trigger");
+
+        // Hover opens cleanly again once disabled=false
+        harness.move_mouse_to(1.0, 1.0);
+        drain_polls_and_resolve(&mut harness);
+        harness.move_mouse_to(tr.x + tr.width * 0.5, tr.y + tr.height * 0.5);
+        drain_polls_and_resolve(&mut harness);
+        assert!(harness.query("#u3-tip-content").is_some());
+
+        // Zero ControlledModeSwitch diagnostics emitted across all disabled toggles
+        let mode_switches: Vec<_> = diag_guard
+            .diagnostics()
+            .into_iter()
+            .filter(|rec| rec.kind == DiagnosticKind::ControlledModeSwitch)
+            .collect();
+        assert!(
+            mode_switches.is_empty(),
+            "toggling TooltipRoot.disabled must emit zero ControlledModeSwitch diagnostics, got: {mode_switches:?}"
+        );
+    }
+}

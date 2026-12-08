@@ -131,6 +131,7 @@ impl RangeCalendarRuntime {
 
     pub fn snapshot(&self) -> RangeCalendarSnapshot {
         RangeCalendarSnapshot {
+            locale: self.locale(),
             value: *self.value.read(),
             start_value: *self.start_value.read(),
             end_value: *self.end_value.read(),
@@ -446,7 +447,7 @@ impl RangeCalendarRuntime {
             is_selected,
             self.is_date_disabled(date),
             self.is_date_unavailable(date),
-            date == *self.today_date.read(),
+            self.visible_today.read().is_some_and(|t| date == t),
             is_outside_month,
             self.is_outside_visible_months(date),
             date == self.current_placeholder(),

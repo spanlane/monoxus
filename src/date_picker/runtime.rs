@@ -20,6 +20,7 @@ use super::state::DatePickerPolicy;
 pub struct DatePickerCalendarConfig {
     pub config: CalendarConfig,
     pub initial_focus: bool,
+    pub today: Option<CalendarDate>,
 }
 
 impl Deref for DatePickerCalendarConfig {

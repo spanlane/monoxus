@@ -12,6 +12,7 @@ use crate::{
         ActionDescriptor, AgentHints, AgentSurface, ComponentSnapshot, DispatchExecResult,
         SnapshotValue, SurfaceMetaDefaults, use_agent_surface,
     },
+    calendar::runtime::{initial_deterministic_today, use_today_context},
     field::try_use_field_context,
     foundation::{
         browser::{focus::use_composite_focus_out, local_today},
@@ -305,6 +306,13 @@ pub(crate) fn render_segment_field_root<P: SegmentFieldUiPolicy>(
     initial_placeholder: P::Value,
 ) -> Element {
     let runtime = use_segment_field_runtime::<P>(&spec, initial_placeholder);
+    render_segment_field_root_with_runtime(runtime, spec)
+}
+
+pub(crate) fn render_segment_field_root_with_runtime<P: SegmentFieldUiPolicy>(
+    runtime: SegmentFieldRuntime<P>,
+    spec: SegmentFieldRootSpec<P>,
+) -> Element {
 
     {
         fn build_snap<P: SegmentFieldUiPolicy>(rt: &SegmentFieldRuntime<P>) -> ComponentSnapshot {
@@ -809,6 +817,8 @@ pub struct DateFieldRootProps {
     #[props(default)]
     pub default_placeholder: Option<DateValue>,
     #[props(default)]
+    pub today: Option<CalendarDate>,
+    #[props(default)]
     pub on_placeholder_change: Option<EventHandler<DateValue>>,
     #[props(default)]
     pub on_placeholder_change_details: Option<EventHandler<ChangeEvent<DateValue>>>,
@@ -854,9 +864,15 @@ pub struct DateFieldRootProps {
 #[component]
 pub fn DateFieldRoot(props: DateFieldRootProps) -> Element {
     let resolved_locale = use_locale_context(props.locale);
-    let today = use_hook(local_today);
+    let pinned_today = use_today_context(props.today);
     let initial_value = props.value.unwrap_or(props.default_value);
     let has_explicit_default_placeholder = props.default_placeholder.is_some();
+    let placeholder_was_unpinned = use_hook(|| {
+        props.placeholder.is_none()
+            && props.default_placeholder.is_none()
+            && initial_value.is_none()
+    });
+    let seed_today = initial_deterministic_today(pinned_today);
     let initial_placeholder = props
         .placeholder
         .or(props.default_placeholder)
@@ -866,47 +882,79 @@ pub fn DateFieldRoot(props: DateFieldRootProps) -> Element {
                 props.granularity,
                 props.min_value,
                 props.max_value,
-                today,
+                seed_today,
             )
         });
 
-    render_segment_field_root::<DateFieldPolicy>(
-        SegmentFieldRootSpec {
-            id: props.id,
-            value: props.value,
-            default_value: props.default_value,
-            on_value_change: props.on_value_change,
-            on_value_change_details: props.on_value_change_details,
-            placeholder: props.placeholder,
-            has_explicit_default_placeholder,
-            on_placeholder_change: props.on_placeholder_change,
-            on_placeholder_change_details: props.on_placeholder_change_details,
-            on_focus_out: props.on_focus_out,
-            granularity: props.granularity,
-            hour_cycle: props.hour_cycle,
-            locale: resolved_locale,
-            hide_time_zone: props.hide_time_zone,
-            min_value: props.min_value,
-            max_value: props.max_value,
-            disabled: props.disabled,
-            read_only: props.read_only,
-            required: props.required,
-            read_only_segments: props.read_only_segments,
-            is_date_unavailable: props.is_date_unavailable,
-            validate: props.validate,
-            on_invalid: props.on_invalid,
-            error_message_id: props.error_message_id,
-            dir: props.dir,
-            is_invalid_override: None,
-            range_role: FieldRangeRole::Standalone,
-            label_id_override: None,
-            on_prev_boundary: None,
-            on_next_boundary: None,
-            agent: props.agent,
-            children: props.children,
-        },
-        initial_placeholder,
-    )
+    let granularity = props.granularity;
+    let min_value = props.min_value;
+    let max_value = props.max_value;
+    let spec = SegmentFieldRootSpec {
+        id: props.id,
+        value: props.value,
+        default_value: props.default_value,
+        on_value_change: props.on_value_change,
+        on_value_change_details: props.on_value_change_details,
+        placeholder: props.placeholder,
+        has_explicit_default_placeholder,
+        on_placeholder_change: props.on_placeholder_change,
+        on_placeholder_change_details: props.on_placeholder_change_details,
+        on_focus_out: props.on_focus_out,
+        granularity,
+        hour_cycle: props.hour_cycle,
+        locale: resolved_locale,
+        hide_time_zone: props.hide_time_zone,
+        min_value,
+        max_value,
+        disabled: props.disabled,
+        read_only: props.read_only,
+        required: props.required,
+        read_only_segments: props.read_only_segments,
+        is_date_unavailable: props.is_date_unavailable,
+        validate: props.validate,
+        on_invalid: props.on_invalid,
+        error_message_id: props.error_message_id,
+        dir: props.dir,
+        is_invalid_override: None,
+        range_role: FieldRangeRole::Standalone,
+        label_id_override: None,
+        on_prev_boundary: None,
+        on_next_boundary: None,
+        agent: props.agent,
+        children: props.children,
+    };
+
+    let runtime = use_segment_field_runtime::<DateFieldPolicy>(&spec, initial_placeholder);
+
+    let mut hydrated_unpinned_placeholder = use_hook(|| CopyValue::new(false));
+    {
+        let mut rt = runtime.clone();
+        use_effect(use_reactive((&pinned_today,), move |(pinned,)| {
+            if pinned.is_none()
+                && placeholder_was_unpinned
+                && !hydrated_unpinned_placeholder.try_read().is_ok_and(|d| *d)
+            {
+                hydrated_unpinned_placeholder.set(true);
+                if !rt.placeholder_ctl.is_controlled()
+                    && rt.state.peek().value().is_none()
+                    && rt.state.peek().placeholder() == initial_placeholder
+                {
+                    let next_ph = default_date_field_placeholder(
+                        None,
+                        granularity,
+                        min_value,
+                        max_value,
+                        local_today(),
+                    );
+                    let mut ph_sig = rt.placeholder_ctl.signal();
+                    sync_signal(&mut ph_sig, next_ph);
+                    rt.state.write().set_placeholder(next_ph);
+                }
+            }
+        }));
+    }
+
+    render_segment_field_root_with_runtime::<DateFieldPolicy>(runtime, spec)
 }
 
 pub use DateFieldRoot as DateField;

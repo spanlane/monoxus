@@ -9,10 +9,12 @@ use dioxus::prelude::keyboard_types::{Key, NamedKey};
 use dioxus::prelude::*;
 use ui_sdk::kernel::{ChangeContext, ChangeEvent, ChangeReason, ChangeSource};
 
+pub use crate::foundation::browser::local_today;
+
 use crate::{
     agent::{cancel_current_agent_action, current_change_context},
     foundation::{
-        browser::{FocusOptions, focus_element_by_id, focus_element_sync_or_defer, local_today},
+        browser::{FocusOptions, focus_element_by_id, focus_element_sync_or_defer},
         date_time::{
             CalendarConfig, CalendarDate, CalendarLocale, CalendarMonth, CalendarNavKey,
             MonthFormat, YearFormat, build_visible_months, default_placeholder_date,
@@ -169,6 +171,72 @@ pub(crate) struct CalendarViewConfig {
     pub number_of_months: usize,
 }
 
+/// Deterministic fallback date used on frame 0 (SSR / initial hydration) when neither
+/// an explicit `today` prop/context nor an explicit `placeholder`/`value` is provided.
+///
+/// Post-hydration `use_effect` resolves host [`local_today`] so SSR and client hydration
+/// match identically on frame 0 and update `data-today` / unpinned placeholders cleanly
+/// after mount (`ah:01M8KSFY`).
+pub const DETERMINISTIC_FALLBACK_TODAY: CalendarDate = CalendarDate {
+    year: 1970,
+    month: 1,
+    day: 1,
+};
+
+/// Reactive context pinning "today" for descendant calendar and date-time primitives.
+#[derive(Clone, Copy)]
+pub struct CalendarTodayContext(pub Signal<Option<CalendarDate>>);
+
+/// Props for [`CalendarTodayProvider`].
+#[derive(Clone, PartialEq, Props)]
+pub struct CalendarTodayProviderProps {
+    #[props(default)]
+    pub today: Option<CalendarDate>,
+    pub children: Element,
+}
+
+/// Zero-wrapper-DOM provider pinning the resolved "today" date for descendant calendar
+/// and date-time primitives (`calendar`, `range_calendar`, `date_field`,
+/// `date_range_field`, `date_picker`, `date_range_picker`).
+///
+/// Nested providers inherit any ancestor pinned date when `today` is `None`.
+#[component]
+pub fn CalendarTodayProvider(props: CalendarTodayProviderProps) -> Element {
+    let parent = use_hook(|| try_consume_context::<CalendarTodayContext>());
+    let resolved = props
+        .today
+        .or_else(|| parent.and_then(|ctx| (ctx.0)()));
+    let mut sig = use_signal(|| resolved);
+    sync_signal(&mut sig, resolved);
+    use_context_provider(|| CalendarTodayContext(sig));
+    props.children
+}
+
+/// Resolves the explicitly pinned "today" date from `override_today` or the nearest
+/// [`CalendarTodayContext`]. Returns `None` when unpinned so frame-0 SSR and client
+/// hydration remain deterministic and wall-clock independent.
+pub fn use_today_context(override_today: Option<CalendarDate>) -> Option<CalendarDate> {
+    let inherited = try_consume_context::<CalendarTodayContext>().and_then(|ctx| (ctx.0)());
+    override_today.or(inherited)
+}
+
+/// Returns the deterministic frame-0 seed date for unpinned placeholders (never reads wall clock).
+#[inline]
+pub(crate) fn initial_deterministic_today(pinned_today: Option<CalendarDate>) -> CalendarDate {
+    pinned_today.unwrap_or(DETERMINISTIC_FALLBACK_TODAY)
+}
+
+fn visible_today_in_months(
+    today: Option<CalendarDate>,
+    months: &[CalendarMonth],
+) -> Option<CalendarDate> {
+    let target = today?;
+    months
+        .iter()
+        .any(|m| m.weeks.iter().flatten().any(|d| *d == target))
+        .then_some(target)
+}
+
 /// Shared base runtime embedded in both [`CalendarRuntime`] and
 /// [`crate::range_calendar::RangeCalendarRuntime`], eliminating the 2-arm dispatch enum.
 #[derive(Clone)]
@@ -181,8 +249,9 @@ pub struct CalendarBaseRuntime {
     pub(crate) placeholder_ctl: ControllableSignal<CalendarDate>,
     pub months: Signal<Vec<CalendarMonth>>,
     pub announcement: Signal<String>,
-    pub today_date: Signal<CalendarDate>,
-    pub initial_placeholder_year: i32,
+    pub today_date: Signal<Option<CalendarDate>>,
+    pub(crate) visible_today: Signal<Option<CalendarDate>>,
+    pub initial_placeholder_year: Signal<i32>,
     pub is_date_disabled_cb: CopyValue<Option<Callback<CalendarDate, bool>>>,
     pub is_date_unavailable_cb: CopyValue<Option<Callback<CalendarDate, bool>>>,
     pub predicate_rev: Signal<u64>,
@@ -204,14 +273,24 @@ pub(crate) fn use_calendar_base_runtime(
     placeholder_prop: Option<CalendarDate>,
     default_placeholder: Option<CalendarDate>,
     initial_default_from_value: Option<CalendarDate>,
+    pinned_today: Option<CalendarDate>,
     initial_focus: bool,
     is_date_disabled: Option<Callback<CalendarDate, bool>>,
     is_date_unavailable: Option<Callback<CalendarDate, bool>>,
     on_placeholder_change: Option<EventHandler<CalendarDate>>,
     on_placeholder_change_details: Option<EventHandler<ChangeEvent<CalendarDate>>>,
 ) -> CalendarBaseRuntime {
-    let today = use_hook(local_today);
-    let today_sig = use_signal(|| today);
+    // Frame 0 is 100% wall-clock independent: when `pinned_today` is `None`, `today_date`
+    // starts as `None` (no `data-today` divergence between SSR and client hydration) and
+    // unpinned placeholders seed deterministically from `DETERMINISTIC_FALLBACK_TODAY`,
+    // then synchronize to host `local_today()` inside `use_effect` post-hydration.
+    let today_sig = use_signal(|| pinned_today);
+    let placeholder_was_unpinned = use_hook(|| {
+        placeholder_prop.is_none()
+            && default_placeholder.is_none()
+            && initial_default_from_value.is_none()
+    });
+    let seed_today = initial_deterministic_today(pinned_today);
 
     let effective_week_start = config.effective_week_starts_on();
     let view_config = CalendarViewConfig {
@@ -233,7 +312,7 @@ pub(crate) fn use_calendar_base_runtime(
                 initial_default_from_value,
                 config.min_value,
                 config.max_value,
-                today,
+                seed_today,
             )
         };
         let months = build_visible_months(
@@ -266,7 +345,9 @@ pub(crate) fn use_calendar_base_runtime(
             .with_prop("placeholder"),
     );
     let placeholder_sig = placeholder_ctl.signal();
-    let initial_placeholder_year = initial_placeholder.year;
+    let initial_placeholder_year = use_signal(|| initial_placeholder.year);
+    let visible_today_sig =
+        use_signal(|| visible_today_in_months(pinned_today, &months_sig.peek()));
 
     let config_sig = use_signal(|| config.clone());
     let root_dom_id_sig = use_signal(|| dom_root_id.clone());
@@ -314,6 +395,7 @@ pub(crate) fn use_calendar_base_runtime(
         months: months_sig,
         announcement: announcement_sig,
         today_date: today_sig,
+        visible_today: visible_today_sig,
         initial_placeholder_year,
         is_date_disabled_cb,
         is_date_unavailable_cb,
@@ -348,6 +430,58 @@ pub(crate) fn use_calendar_base_runtime(
                 }
             },
         ));
+    }
+
+    // Post-hydration / reactive `today` synchronization (`ah:01M8KSFY`).
+    // Runs before `initial_focus` so an unpinned calendar hydrates to host `local_today()`
+    // before focusing its tabbable day cell.
+    let hydrated_unpinned_placeholder = use_hook(|| CopyValue::new(false));
+    {
+        let mut rt = base.clone();
+        let mut hydrated_flag = hydrated_unpinned_placeholder;
+        use_effect(use_reactive((&pinned_today,), move |(pinned,)| {
+            let resolved_today = pinned.unwrap_or_else(local_today);
+            sync_signal(&mut rt.today_date, Some(resolved_today));
+
+            if pinned.is_none()
+                && placeholder_was_unpinned
+                && !hydrated_flag.try_read().is_ok_and(|done| *done)
+            {
+                hydrated_flag.set(true);
+                if !rt.placeholder_ctl.is_controlled()
+                    && *rt.placeholder.peek() == initial_placeholder
+                {
+                    let cfg = rt.config.peek().clone();
+                    let raw_ph = default_placeholder_date(
+                        None,
+                        cfg.min_value,
+                        cfg.max_value,
+                        resolved_today,
+                    );
+                    let months = build_visible_months(
+                        raw_ph,
+                        cfg.number_of_months,
+                        cfg.effective_week_starts_on(),
+                        cfg.fixed_weeks,
+                    );
+                    let resolved_ph = ensure_non_disabled_placeholder(raw_ph, &months, |d| {
+                        let custom = rt
+                            .is_date_disabled_cb
+                            .try_read()
+                            .ok()
+                            .and_then(|slot| *slot)
+                            .is_some_and(|cb| cb.call(d));
+                        cfg.is_date_disabled_with(d, custom)
+                    });
+                    sync_signal(&mut rt.placeholder, resolved_ph);
+                    sync_signal(&mut rt.months, months);
+                    sync_signal(&mut rt.initial_placeholder_year, resolved_ph.year);
+                }
+            }
+
+            let next_visible = visible_today_in_months(Some(resolved_today), &rt.months.peek());
+            sync_signal(&mut rt.visible_today, next_visible);
+        }));
     }
 
     // Focus tabbable day cell on initial mount when `initial_focus = true`.
@@ -534,13 +668,9 @@ impl CalendarBaseRuntime {
 
     pub fn default_years(&self) -> Vec<i32> {
         let cfg = self.config.read();
-        let today = *self.today_date.read();
-        default_year_range(
-            self.initial_placeholder_year,
-            today.year,
-            cfg.min_value,
-            cfg.max_value,
-        )
+        let initial_year = *self.initial_placeholder_year.read();
+        let current_year = self.today_date.read().map_or(initial_year, |t| t.year);
+        default_year_range(initial_year, current_year, cfg.min_value, cfg.max_value)
     }
 
     pub fn is_prev_disabled(&self) -> bool {
@@ -563,7 +693,9 @@ impl CalendarBaseRuntime {
             cfg.effective_week_starts_on(),
             cfg.fixed_weeks,
         );
+        let next_visible = visible_today_in_months(*self.today_date.peek(), &next);
         self.months.set(next);
+        sync_signal(&mut self.visible_today, next_visible);
     }
 
     pub fn set_placeholder(&mut self, next: CalendarDate) {
@@ -832,6 +964,7 @@ impl CalendarRuntime {
 
     pub fn snapshot(&self) -> CalendarSnapshot {
         CalendarSnapshot {
+            locale: self.locale(),
             placeholder: self.current_placeholder(),
             months: self.current_months(),
             weekdays: self.weekdays(),
@@ -940,7 +1073,7 @@ impl CalendarRuntime {
             self.is_date_selected(date),
             self.is_date_disabled(date),
             self.is_date_unavailable(date),
-            date == *self.today_date.read(),
+            self.visible_today.read().is_some_and(|t| date == t),
             is_outside_month,
             self.is_outside_visible_months(date),
             date == self.current_placeholder(),

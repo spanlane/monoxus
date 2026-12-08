@@ -279,9 +279,7 @@ pub fn ResizablePanelGroup(props: ResizablePanelGroupProps) -> Element {
         ResizableOrientation::Horizontal => "row",
         ResizableOrientation::Vertical => "column",
     };
-    let base_style = format!(
-        "display: flex; flex-direction: {flex_dir}; width: 100%; height: 100%; overflow: hidden;"
-    );
+    let base_style = format!("display: flex; flex-direction: {flex_dir}; overflow: hidden;");
 
     let mut base = Vec::with_capacity(14);
     base.push(Attribute::new("id", group_id, None, false));

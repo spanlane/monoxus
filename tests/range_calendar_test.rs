@@ -1615,4 +1615,183 @@ mod native_tests {
             Some("")
         );
     }
+
+    #[test]
+    fn native_range_calendar_unpinned_today_hydrates_post_mount() {
+        let _lock = NATIVE_TEST_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+        let expected_today = monoxus::calendar::local_today();
+
+        #[component]
+        fn HydrateRangeCalApp() -> Element {
+            rsx! {
+                div {
+                    RangeCalendarRoot {
+                        id: "rc-hydrate",
+                        locale: CalendarLocale::KoKr,
+                        render_children: move |snap: RangeCalendarSnapshot| rsx! {
+                            div {
+                                id: "rc-hydrate-meta",
+                                "data-placeholder": "{snap.placeholder}",
+                                "data-locale": "{snap.locale:?}",
+                            }
+                            RangeCalendarGrid {
+                                RangeCalendarGridBody {
+                                    for (r_idx, week) in snap.months[0].weeks.iter().enumerate() {
+                                        RangeCalendarGridRow {
+                                            key: "{r_idx}",
+                                            for date in week.iter().copied() {
+                                                RangeCalendarCell {
+                                                    key: "{date}",
+                                                    id: format!("rc-hydrate-cell-{date}"),
+                                                    date,
+                                                    month: snap.months[0].value,
+                                                    RangeCalendarDay {
+                                                        id: format!("rc-hydrate-day-{date}"),
+                                                    }
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                    RangeCalendarRoot {
+                        id: "rc-pinned",
+                        today: Some(d(2026, 5, 12)),
+                        render_children: move |snap: RangeCalendarSnapshot| rsx! {
+                            div {
+                                id: "rc-pinned-meta",
+                                "data-placeholder": "{snap.placeholder}",
+                            }
+                            RangeCalendarGrid {
+                                RangeCalendarGridBody {
+                                    for (r_idx, week) in snap.months[0].weeks.iter().enumerate() {
+                                        RangeCalendarGridRow {
+                                            key: "{r_idx}",
+                                            for date in week.iter().copied() {
+                                                RangeCalendarCell {
+                                                    key: "{date}",
+                                                    id: format!("rc-pinned-cell-{date}"),
+                                                    date,
+                                                    month: snap.months[0].value,
+                                                    RangeCalendarDay {
+                                                        id: format!("rc-pinned-day-{date}"),
+                                                    }
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+
+        let harness = mount_native_scenario(HydrateRangeCalApp);
+        assert_eq!(
+            harness
+                .attr("#rc-hydrate-meta", "data-placeholder")
+                .as_deref(),
+            Some(expected_today.to_string().as_str())
+        );
+        assert_eq!(
+            harness.attr("#rc-hydrate-meta", "data-locale").as_deref(),
+            Some("KoKr")
+        );
+        assert_eq!(
+            harness
+                .attr(&format!("#rc-hydrate-day-{expected_today}"), "data-today")
+                .as_deref(),
+            Some("")
+        );
+        assert_eq!(
+            harness
+                .attr("#rc-pinned-meta", "data-placeholder")
+                .as_deref(),
+            Some("2026-05-12")
+        );
+        assert_eq!(
+            harness
+                .attr("#rc-pinned-day-2026-05-12", "data-today")
+                .as_deref(),
+            Some("")
+        );
+    }
+}
+
+#[test]
+fn range_calendar_ssr_frame0_deterministic_today_and_snapshot_locale() {
+    use std::{cell::RefCell, rc::Rc};
+
+    #[derive(Clone, Default, PartialEq, Debug)]
+    struct RcSsrReport {
+        unpinned_placeholder: Option<CalendarDate>,
+        unpinned_today_date: Option<Option<CalendarDate>>,
+        pinned_today_has_attr: bool,
+        explicit_locale: Option<CalendarLocale>,
+        inherited_locale: Option<CalendarLocale>,
+    }
+
+    #[component]
+    fn RcUnpinnedProbe(out: Rc<RefCell<RcSsrReport>>) -> Element {
+        let ctx = use_range_calendar_context();
+        let snap = ctx.snapshot();
+        let mut r = out.borrow_mut();
+        r.unpinned_placeholder = Some(snap.placeholder);
+        r.unpinned_today_date = Some(*ctx.runtime.today_date.read());
+        r.explicit_locale = Some(snap.locale);
+        rsx! {}
+    }
+
+    #[component]
+    fn RcPinnedProbe(out: Rc<RefCell<RcSsrReport>>) -> Element {
+        let ctx = use_range_calendar_context();
+        let snap = ctx.snapshot();
+        let cell = ctx.runtime.cell_attrs(d(2026, 5, 12), d(2026, 5, 1), None);
+        let mut r = out.borrow_mut();
+        r.pinned_today_has_attr = cell.data_today.is_some();
+        r.inherited_locale = Some(snap.locale);
+        rsx! {}
+    }
+
+    #[component]
+    fn RcSsrApp(out: Rc<RefCell<RcSsrReport>>) -> Element {
+        rsx! {
+            RangeCalendarRoot {
+                id: "rc-ssr-unpinned",
+                locale: CalendarLocale::KoKr,
+                RcUnpinnedProbe { out: Rc::clone(&out) }
+            }
+            monoxus::MonoxusConfig {
+                default_locale: CalendarLocale::EnGb,
+                RangeCalendarRoot {
+                    id: "rc-ssr-pinned",
+                    today: Some(d(2026, 5, 12)),
+                    RcPinnedProbe { out: Rc::clone(&out) }
+                }
+            }
+        }
+    }
+
+    let report = Rc::new(RefCell::new(RcSsrReport::default()));
+    let mut dom = VirtualDom::new_with_props(
+        RcSsrApp,
+        RcSsrAppProps {
+            out: Rc::clone(&report),
+        },
+    );
+    dom.rebuild_in_place();
+
+    let r = report.borrow();
+    assert_eq!(
+        r.unpinned_placeholder,
+        Some(monoxus::calendar::DETERMINISTIC_FALLBACK_TODAY)
+    );
+    assert_eq!(r.unpinned_today_date, Some(None));
+    assert!(r.pinned_today_has_attr);
+    assert_eq!(r.explicit_locale, Some(CalendarLocale::KoKr));
+    assert_eq!(r.inherited_locale, Some(CalendarLocale::EnGb));
 }
