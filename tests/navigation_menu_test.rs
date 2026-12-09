@@ -1185,4 +1185,208 @@ mod native_tests {
             "reopened NavigationMenuViewport must emit pointer-events: auto, got: {vp_open}"
         );
     }
+
+    #[test]
+    fn p2_navigation_menu_viewport_frame0_suppression_data_instant_and_resize_observer() {
+        use blitz_traits::events::{UiEvent, UiEventData};
+
+        let _lock = NATIVE_TEST_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+
+        #[component]
+        fn NavViewportFrame0Scenario() -> Element {
+            let mut expanded_two = use_signal(|| false);
+            let item_two_height = if expanded_two() { 260 } else { 180 };
+            let content_two_style =
+                format!("box-sizing: border-box; width: 340px; height: {item_two_height}px;");
+            rsx! {
+                div { style: "padding: 20px;",
+                    NavigationMenuRoot {
+                        id: "p2-nm-root",
+                        activation_mode: NavigationMenuActivationMode::Manual,
+                        NavigationMenuList {
+                            id: "p2-nm-list",
+                            style: "display: flex; flex-direction: row; gap: 12px; list-style: none; padding: 0; margin: 0;",
+                            NavigationMenuItem {
+                                value: Some("one".to_string()),
+                                NavigationMenuTrigger {
+                                    id: "p2-nm-trig-one",
+                                    style: "box-sizing: border-box; width: 90px; height: 28px;",
+                                    "One"
+                                }
+                                NavigationMenuContent {
+                                    id: "p2-nm-content-one",
+                                    style: "box-sizing: border-box; width: 220px; height: 110px;",
+                                    NavigationMenuLink {
+                                        id: "p2-nm-link-one",
+                                        href: "#one",
+                                        "One Link"
+                                    }
+                                }
+                            }
+                            NavigationMenuItem {
+                                value: Some("two".to_string()),
+                                NavigationMenuTrigger {
+                                    id: "p2-nm-trig-two",
+                                    style: "box-sizing: border-box; width: 90px; height: 28px;",
+                                    "Two"
+                                }
+                                NavigationMenuContent {
+                                    id: "p2-nm-content-two",
+                                    style: content_two_style,
+                                    button {
+                                        id: "p2-nm-expand-two",
+                                        r#type: "button",
+                                        style: "width: 100px; height: 28px;",
+                                        onclick: move |_| expanded_two.set(true),
+                                        "Expand Two"
+                                    }
+                                    NavigationMenuLink {
+                                        id: "p2-nm-link-two",
+                                        href: "#two",
+                                        "Two Link"
+                                    }
+                                }
+                            }
+                        }
+                        NavigationMenuViewport {
+                            id: "p2-nm-viewport",
+                            style: "background: white;",
+                        }
+                    }
+                }
+            }
+        }
+
+        let mut harness = mount_native_scenario(NavViewportFrame0Scenario);
+        assert!(harness.query("#p2-nm-viewport").is_none());
+
+        // (a) Frame 0 (open triggered, polls & initial layout resolved, NO frame tick yet):
+        // viewport is unmeasured (size == None) -> visibility: hidden + pointer-events: none + data-starting-style.
+        let (t1x, t1y) = harness.center_of("#p2-nm-trig-one");
+        let ptr_one = blitz_test_harness::mouse_pointer_event(t1x, t1y);
+        harness.dispatch(UiEvent::untimed(UiEventData::PointerDown(ptr_one.clone())));
+        harness.dispatch(UiEvent::untimed(UiEventData::PointerUp(ptr_one)));
+        drain_polls_and_resolve(&mut harness);
+
+        assert!(harness.query("#p2-nm-viewport").is_some());
+        let frame0_style = harness
+            .attr("#p2-nm-viewport", "style")
+            .unwrap_or_default();
+        assert!(
+            frame0_style.contains("visibility: hidden;")
+                && !frame0_style.contains("visibility: visible;"),
+            "Frame-0 unmeasured viewport must emit visibility: hidden, got: {frame0_style}"
+        );
+        assert!(
+            frame0_style.contains("pointer-events: none;")
+                && !frame0_style.contains("pointer-events: auto;"),
+            "Frame-0 unmeasured viewport must emit pointer-events: none, got: {frame0_style}"
+        );
+        assert!(
+            !frame0_style.contains("--radix-navigation-menu-viewport-width:"),
+            "Frame-0 unmeasured viewport must omit width var before measurement, got: {frame0_style}"
+        );
+        assert_eq!(
+            harness
+                .attr("#p2-nm-viewport", "data-starting-style")
+                .as_deref(),
+            Some(""),
+            "Frame-0 unmeasured viewport must hold data-starting-style"
+        );
+        assert_eq!(
+            harness.attr("#p2-nm-viewport", "data-instant"),
+            None,
+            "Frame-0 unmeasured viewport must not emit data-instant before size commits"
+        );
+
+        // (b-1) Frame 1 (None -> Some(220, 110)): emits data-instant="" + visibility: visible + pointer-events: auto + measured vars.
+        oxidase::frame::tick(std::time::Duration::from_millis(16));
+        drain_polls_and_resolve(&mut harness);
+
+        let frame1_style = harness
+            .attr("#p2-nm-viewport", "style")
+            .unwrap_or_default();
+        assert!(
+            frame1_style.contains("visibility: visible;")
+                && !frame1_style.contains("visibility: hidden;"),
+            "Measured viewport must flip visibility to visible, got: {frame1_style}"
+        );
+        assert!(
+            frame1_style.contains("pointer-events: auto;")
+                && !frame1_style.contains("pointer-events: none;"),
+            "Measured open viewport must flip pointer-events to auto, got: {frame1_style}"
+        );
+        assert!(
+            frame1_style.contains("--radix-navigation-menu-viewport-width: 220px;")
+                && frame1_style.contains("--radix-navigation-menu-viewport-height: 110px;"),
+            "Measured viewport must expose 220x110 vars, got: {frame1_style}"
+        );
+        assert_eq!(
+            harness.attr("#p2-nm-viewport", "data-instant").as_deref(),
+            Some(""),
+            "Initial None -> Some(W, H) must emit data-instant for 1 frame"
+        );
+
+        // (b-2) Frame 2: next frame clears data-instant and data-starting-style while staying visible & interactive.
+        advance_frame_and_pump(&mut harness, 0.02);
+
+        assert_eq!(
+            harness.attr("#p2-nm-viewport", "data-instant"),
+            None,
+            "data-instant must clear on the next frame"
+        );
+        assert_eq!(
+            harness.attr("#p2-nm-viewport", "data-starting-style"),
+            None,
+            "data-starting-style must clear after measurement frame"
+        );
+        let frame2_style = harness
+            .attr("#p2-nm-viewport", "style")
+            .unwrap_or_default();
+        assert!(
+            frame2_style.contains("visibility: visible;")
+                && frame2_style.contains("pointer-events: auto;"),
+            "Settled open viewport must retain visibility: visible and pointer-events: auto, got: {frame2_style}"
+        );
+
+        // (c) Switching from item one (220x110) to item two (340x180) updates vars WITHOUT data-instant.
+        click_and_pump(&mut harness, "#p2-nm-trig-two");
+
+        let switch_style = harness
+            .attr("#p2-nm-viewport", "style")
+            .unwrap_or_default();
+        assert!(
+            switch_style.contains("--radix-navigation-menu-viewport-width: 340px;")
+                && switch_style.contains("--radix-navigation-menu-viewport-height: 180px;"),
+            "Switching to item two must update viewport vars to 340x180, got: {switch_style}"
+        );
+        assert!(
+            switch_style.contains("visibility: visible;")
+                && switch_style.contains("pointer-events: auto;"),
+            "Switching items must preserve visibility: visible and pointer-events: auto, got: {switch_style}"
+        );
+        assert_eq!(
+            harness.attr("#p2-nm-viewport", "data-instant"),
+            None,
+            "Switching between items (Some -> Some) must NOT emit data-instant"
+        );
+
+        // (d) Live ResizeObserver updates viewport dimensions when active content resizes (180 -> 260px) WITHOUT data-instant.
+        click_and_pump(&mut harness, "#p2-nm-expand-two");
+        advance_frame_and_pump(&mut harness, 0.02);
+
+        let resized_style = harness
+            .attr("#p2-nm-viewport", "style")
+            .unwrap_or_default();
+        assert!(
+            resized_style.contains("--radix-navigation-menu-viewport-width: 340px;")
+                && resized_style.contains("--radix-navigation-menu-viewport-height: 260px;"),
+            "ResizeObserver must update viewport height to 260px on active content resize, got: {resized_style}"
+        );
+        assert_eq!(
+            harness.attr("#p2-nm-viewport", "data-instant"),
+            None,
+            "Active content resize (Some -> Some) must NOT emit data-instant"
+        );
+    }
 }

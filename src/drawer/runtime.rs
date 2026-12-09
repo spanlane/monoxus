@@ -179,16 +179,16 @@ pub fn use_drawer_runtime(mut drawer: DrawerState) -> DrawerRuntime {
     });
 
     let overlay_presence = use_presence_with_keep_mounted(
-        is_open,
+        is_open && is_modal,
         &effective_overlay_id,
-        false,
+        true,
         *overlay_keep_mounted.read(),
         None,
     );
     let content_presence = use_presence_with_keep_mounted(
         is_open,
         &effective_content_id,
-        false,
+        true,
         *content_keep_mounted.read(),
         Some(on_presence_complete),
     );
@@ -494,7 +494,7 @@ impl DrawerRuntime {
     }
 
     pub fn should_render_overlay(&self) -> bool {
-        self.state.overlay_presence.should_render()
+        self.drawer.mode().is_modal() && self.state.overlay_presence.should_render()
     }
 
     pub fn should_render_content(&self) -> bool {
@@ -758,6 +758,39 @@ impl DrawerRuntime {
             progress,
             expand,
             dim,
+        }
+    }
+
+    /// Returns the signed `(x_px, y_px)` swipe movement delta along the active drawer axis.
+    ///
+    /// Returns `(0.0, 0.0)` when idle (not dragging) or when the drag offset is non-finite.
+    /// Positive values move right/down; negative values move left/up.
+    pub fn swipe_movement_px(&self) -> (f64, f64) {
+        if !self.is_dragging_reactive() {
+            return (0.0, 0.0);
+        }
+        let offset = self.drag_offset_px_reactive();
+        if !offset.is_finite() || offset == 0.0 {
+            return (0.0, 0.0);
+        }
+        let signed = offset * self.drawer.direction().dismiss_sign();
+        let signed = if signed == 0.0 { 0.0 } else { signed };
+        if self.drawer.direction().is_vertical() {
+            (0.0, signed)
+        } else {
+            (signed, 0.0)
+        }
+    }
+
+    /// Returns the signed snap-point pixel offset along the active drawer axis.
+    ///
+    /// Positive for `Bottom`/`Right`, negative for `Top`/`Left`, and `0.0` when settled at max extent.
+    pub fn signed_snap_point_offset_px(&self) -> f64 {
+        let offset = self.visual_metrics().snap_offset_px;
+        if !offset.is_finite() || offset == 0.0 {
+            0.0
+        } else {
+            offset * self.drawer.direction().dismiss_sign()
         }
     }
 

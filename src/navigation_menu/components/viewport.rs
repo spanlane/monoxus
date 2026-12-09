@@ -36,6 +36,43 @@ pub struct NavigationMenuViewportProps {
     pub children: Element,
 }
 
+fn cancel_instant_frame(
+    mut gen_slot: CopyValue<u64>,
+    mut guard_slot: CopyValue<Option<oxidase::frame::FrameRequestGuard>>,
+) {
+    let _ = gen_slot.try_write().map(|mut g| *g = g.wrapping_add(1));
+    let _ = guard_slot.try_write().map(|mut g| g.take());
+}
+
+fn commit_measured_size(
+    cid: &str,
+    mut size: Signal<Option<NavigationMenuViewportSize>>,
+    mut instant_open: Signal<bool>,
+) {
+    let Some(measured) = measure_viewport_offset_size(cid) else {
+        return;
+    };
+    if measured.width <= 0.0 && measured.height <= 0.0 {
+        return;
+    }
+    let Ok(prev) = size.try_peek().map(|cur| *cur) else {
+        return;
+    };
+    if prev == Some(measured) {
+        return;
+    }
+    let was_unmeasured = prev.is_none();
+    if let Ok(mut w) = size.try_write() {
+        *w = Some(measured);
+    }
+    if was_unmeasured
+        && instant_open.try_peek().is_ok_and(|v| !*v)
+        && let Ok(mut w) = instant_open.try_write()
+    {
+        *w = true;
+    }
+}
+
 #[component]
 pub fn NavigationMenuViewport(props: NavigationMenuViewportProps) -> Element {
     let ctx = use_context::<NavigationMenuContext>();
@@ -45,11 +82,6 @@ pub fn NavigationMenuViewport(props: NavigationMenuViewportProps) -> Element {
         .unwrap_or_else(|| ctx.relationships.viewport_id().to_owned());
 
     ctx.register_viewport(viewport_id.clone());
-    let drop_ctx = ctx.clone();
-    let drop_vp_id = viewport_id.clone();
-    use_drop(move || {
-        drop_ctx.unregister_viewport(&drop_vp_id);
-    });
 
     let current_val = ctx.current_value();
     let previous_val = ctx.previous_value_str();
@@ -57,13 +89,35 @@ pub fn NavigationMenuViewport(props: NavigationMenuViewportProps) -> Element {
     let desired_present = props.force_mount || is_open;
 
     let mut size = use_signal(|| None::<NavigationMenuViewportSize>);
+    let mut instant_open = use_signal(|| false);
+    let content_mount_rev = use_signal(|| 0_u64);
+    let instant_frame_gen = use_hook(|| CopyValue::new(0_u64));
+    let instant_frame_guard =
+        use_hook(|| CopyValue::new(Option::<oxidase::frame::FrameRequestGuard>::None));
+    let measure_gen = use_hook(|| CopyValue::new(0_u64));
+    let mut active_cid_slot = use_hook(|| CopyValue::new(Option::<String>::None));
+
+    let drop_ctx = ctx.clone();
+    let drop_vp_id = viewport_id.clone();
+    use_drop(move || {
+        cancel_instant_frame(instant_frame_gen, instant_frame_guard);
+        drop_ctx.unregister_viewport(&drop_vp_id);
+    });
+
     let on_presence_complete = use_hook(move || {
         EventHandler::new(move |open: bool| {
-            if !open
-                && size.try_peek().is_ok_and(|s| s.is_some())
-                && let Ok(mut w) = size.try_write()
-            {
-                *w = None;
+            if !open {
+                cancel_instant_frame(instant_frame_gen, instant_frame_guard);
+                if instant_open.try_peek().is_ok_and(|v| *v)
+                    && let Ok(mut w) = instant_open.try_write()
+                {
+                    *w = false;
+                }
+                if size.try_peek().is_ok_and(|s| s.is_some())
+                    && let Ok(mut w) = size.try_write()
+                {
+                    *w = None;
+                }
             }
         })
     });
@@ -88,12 +142,51 @@ pub fn NavigationMenuViewport(props: NavigationMenuViewportProps) -> Element {
         None
     };
 
+    if active_cid_slot
+        .try_read()
+        .is_ok_and(|cur| *cur != active_content_id)
+        && let Ok(mut w) = active_cid_slot.try_write()
+    {
+        *w = active_content_id.clone();
+    }
+
+    let on_content_mounted = use_hook(move || {
+        let mut rev_sig = content_mount_rev;
+        Callback::new(move |mounted_cid: String| {
+            let is_active_cid = active_cid_slot
+                .try_read()
+                .is_ok_and(|cur| cur.as_deref() == Some(mounted_cid.as_str()));
+            if !is_active_cid {
+                return;
+            }
+            commit_measured_size(&mounted_cid, size, instant_open);
+            if let Ok(mut w) = rev_sig.try_write() {
+                *w = w.wrapping_add(1);
+            }
+        })
+    });
+
+    let mount_rev = *content_mount_rev.read();
     let ctx_alive = ctx.clone();
     use_effect(use_reactive(
-        (&should_render, &active_content_id),
-        move |(render, cid_opt)| {
+        (&should_render, &active_content_id, &mount_rev),
+        move |(render, cid_opt, _rev)| {
             resize_guard.clear();
+            let mut gen_slot = measure_gen;
+            let expected_gen = gen_slot
+                .try_write()
+                .map(|mut g| {
+                    *g = g.wrapping_add(1);
+                    *g
+                })
+                .unwrap_or(0);
             if !render {
+                cancel_instant_frame(instant_frame_gen, instant_frame_guard);
+                if instant_open.try_peek().is_ok_and(|v| *v)
+                    && let Ok(mut w) = instant_open.try_write()
+                {
+                    *w = false;
+                }
                 if size.try_peek().is_ok_and(|s| s.is_some())
                     && let Ok(mut w) = size.try_write()
                 {
@@ -104,25 +197,22 @@ pub fn NavigationMenuViewport(props: NavigationMenuViewportProps) -> Element {
             let Some(cid) = cid_opt else {
                 return;
             };
-            let mut measure_now = {
+            let measure_now = {
                 let cid = cid.clone();
                 move || {
-                    if let Some(measured) = measure_viewport_offset_size(&cid)
-                        && (measured.width > 0.0 || measured.height > 0.0)
-                        && size.try_peek().is_ok_and(|cur| *cur != Some(measured))
-                        && let Ok(mut w) = size.try_write()
-                    {
-                        *w = Some(measured);
-                    }
+                    commit_measured_size(&cid, size, instant_open);
                 }
             };
             measure_now();
 
-            let mut measure_next = measure_now.clone();
+            let measure_next = measure_now.clone();
             let alive_ref = ctx_alive.clone();
+            let gen_check = measure_gen;
             spawn_root_task(async move {
                 let _ = oxidase::frame::next_frame().await;
-                if alive_ref.is_alive() {
+                if alive_ref.is_alive()
+                    && gen_check.try_read().is_ok_and(|g| *g == expected_gen)
+                {
                     measure_next();
                 }
             });
@@ -131,11 +221,59 @@ pub fn NavigationMenuViewport(props: NavigationMenuViewportProps) -> Element {
         },
     ));
 
+    let is_instant = *instant_open.read();
+    let ctx_for_instant = ctx.clone();
+    use_effect(use_reactive((&is_instant,), move |(instant,)| {
+        cancel_instant_frame(instant_frame_gen, instant_frame_guard);
+        if !instant {
+            return;
+        }
+        let expected_gen = instant_frame_gen.try_read().map(|g| *g).unwrap_or(0);
+        let alive_ref = ctx_for_instant.clone();
+        let runtime = dioxus::core::Runtime::try_current();
+        let mut instant_sig = instant_open;
+        let gen_slot = instant_frame_gen;
+        let mut guard_slot = instant_frame_guard;
+        match oxidase::frame::request_next_frame(move |_| {
+            let _rt_guard = runtime
+                .as_ref()
+                .map(|rt| dioxus::core::RuntimeGuard::new(rt.clone()));
+            if !alive_ref.is_alive() {
+                return;
+            }
+            if gen_slot.try_read().is_ok_and(|g| *g != expected_gen) {
+                return;
+            }
+            let _ = guard_slot.try_write().map(|mut g| g.take());
+            if instant_sig.try_peek().is_ok_and(|v| *v)
+                && let Ok(mut w) = instant_sig.try_write()
+            {
+                *w = false;
+            }
+        }) {
+            Ok(guard) => {
+                let mut slot = instant_frame_guard;
+                if let Ok(mut w) = slot.try_write() {
+                    *w = Some(guard);
+                }
+            }
+            Err(_) => {
+                if instant_sig.try_peek().is_ok_and(|v| *v)
+                    && let Ok(mut w) = instant_sig.try_write()
+                {
+                    *w = false;
+                }
+            }
+        }
+    }));
+
     if !should_render {
         return rsx! {};
     }
 
-    let vp_attrs = ctx.viewport_attributes(is_open, *size.read(), Some(viewport_id), None);
+    let current_size = *size.read();
+    let has_size = current_size.is_some();
+    let vp_attrs = ctx.viewport_attributes(is_open, current_size, Some(viewport_id), None);
 
     let on_pointer_enter = {
         let ctx = ctx.clone();
@@ -162,19 +300,33 @@ pub fn NavigationMenuViewport(props: NavigationMenuViewportProps) -> Element {
             .strip_prefix("pointer-events: none;")
             .map(str::trim)
             .unwrap_or(raw);
-        let pe = if !is_open && ctx.is_root_menu {
+        let vis = if has_size {
+            "visibility: visible;"
+        } else {
+            "visibility: hidden;"
+        };
+        let pe = if !has_size || (!is_open && ctx.is_root_menu) {
             "pointer-events: none;"
         } else {
             "pointer-events: auto;"
         };
         if vars_only.is_empty() {
-            pe.to_owned()
+            format!("{vis} {pe}")
         } else {
-            format!("{pe} {vars_only}")
+            format!("{vis} {pe} {vars_only}")
         }
     };
 
-    let mut base = Vec::with_capacity(10);
+    let data_starting_style = if presence.data_starting_style().is_some()
+        || (is_open && (!has_size || is_instant))
+    {
+        Some("")
+    } else {
+        None
+    };
+    let data_instant = is_instant.then_some("");
+
+    let mut base = Vec::with_capacity(11);
     base.push(Attribute::new("id", vp_attrs.id().to_owned(), None, false));
     base.push(Attribute::new("style", base_style, None, false));
     base.push(Attribute::new(
@@ -189,12 +341,9 @@ pub fn NavigationMenuViewport(props: NavigationMenuViewportProps) -> Element {
         None,
         false,
     ));
-    push_attr_opt(
-        &mut base,
-        "data-starting-style",
-        presence.data_starting_style(),
-    );
+    push_attr_opt(&mut base, "data-starting-style", data_starting_style);
     push_attr_opt(&mut base, "data-ending-style", presence.data_ending_style());
+    push_attr_opt(&mut base, "data-instant", data_instant);
     base.push(Attribute::new(
         "data-monoxus-navigation-menu-viewport",
         vp_attrs.data_monoxus_navigation_menu_viewport(),
@@ -220,6 +369,7 @@ pub fn NavigationMenuViewport(props: NavigationMenuViewportProps) -> Element {
                 value: val.clone(),
                 is_item_open: is_open && active_content_value == val,
                 is_active: active_content_value == val,
+                on_content_mounted: on_content_mounted,
             }
         }
     };
@@ -237,6 +387,7 @@ struct NavigationMenuViewportItemProps {
     value: String,
     is_active: bool,
     is_item_open: bool,
+    on_content_mounted: Callback<String>,
 }
 
 #[component]
@@ -263,6 +414,12 @@ fn NavigationMenuViewportItem(props: NavigationMenuViewportItemProps) -> Element
     };
     let active = desired_present || presence.should_render();
 
+    let mounted_cb = props.on_content_mounted;
+    let mounted_cid = entry.content_id.clone();
+    let internal_on_mounted = EventHandler::new(move |_: MountedEvent| {
+        mounted_cb.call(mounted_cid.clone());
+    });
+
     render_navigation_menu_content_impl(
         &ctx,
         NavigationMenuContentImplSpec {
@@ -286,6 +443,7 @@ fn NavigationMenuViewportItem(props: NavigationMenuViewportItemProps) -> Element
             interact_outside_behavior: entry.interact_outside_behavior,
             child: entry.child,
             on_mounted: entry.on_mounted,
+            internal_on_mounted: Some(internal_on_mounted),
             attributes: entry.attributes,
             children: entry.children,
         },

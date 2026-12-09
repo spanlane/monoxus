@@ -624,3 +624,112 @@ fn p1_select_viewport_popper_height_rtl_dir_and_force_mount_style() {
         vp_rect.height
     );
 }
+
+#[cfg(feature = "native")]
+#[test]
+fn p2_select_content_omits_inline_min_width_for_narrow_trigger_and_respects_same_width() {
+    use crate::common::native_fixture::*;
+    use dioxus::prelude::*;
+    use keyboard_types::{Code, Key, NamedKey};
+    use monoxus::select::{
+        SelectContent, SelectItem, SelectPortal, SelectRoot, SelectTrigger, SelectViewport,
+    };
+
+    let _guard = NATIVE_TEST_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+
+    #[component]
+    fn SelectMinWidthScenario() -> Element {
+        rsx! {
+            style { ".p2-sel-css-min {{ min-width: 144px; background: white; }}" }
+            div { style: "padding: 40px; display: flex; gap: 24px;",
+                SelectRoot {
+                    id: "p2-sel-narrow".to_string(),
+                    SelectTrigger {
+                        id: Some("p2-sel-narrow-trigger".to_string()),
+                        style: "box-sizing: border-box; width: 64px; height: 32px;".to_string(),
+                        "Go"
+                    }
+                    SelectPortal {
+                        SelectContent {
+                            id: Some("p2-sel-narrow-content".to_string()),
+                            class: "p2-sel-css-min".to_string(),
+                            SelectViewport {
+                                SelectItem {
+                                    value: "a".to_string(),
+                                    text: "Alpha".to_string(),
+                                    "Alpha"
+                                }
+                            }
+                        }
+                    }
+                }
+                SelectRoot {
+                    id: "p2-sel-same".to_string(),
+                    SelectTrigger {
+                        id: Some("p2-sel-same-trigger".to_string()),
+                        style: "box-sizing: border-box; width: 64px; height: 32px;".to_string(),
+                        "Go"
+                    }
+                    SelectPortal {
+                        SelectContent {
+                            id: Some("p2-sel-same-content".to_string()),
+                            same_width: true,
+                            class: "p2-sel-css-min".to_string(),
+                            SelectViewport {
+                                SelectItem {
+                                    value: "b".to_string(),
+                                    text: "Beta".to_string(),
+                                    "Beta"
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    let mut harness = mount_native_scenario(SelectMinWidthScenario);
+
+    // Default SelectContent (same_width=false) with narrow 64px trigger must NOT inject inline min-width
+    click_and_pump(&mut harness, "#p2-sel-narrow-trigger");
+    advance_frame_and_pump(&mut harness, 0.02);
+
+    assert!(harness.query("#p2-sel-narrow-content").is_some());
+    let narrow_style = harness
+        .attr("#p2-sel-narrow-content", "style")
+        .unwrap_or_default();
+    assert!(
+        !narrow_style.contains("min-width:"),
+        "default SelectContent (same_width=false) must not emit inline min-width, got: {narrow_style}"
+    );
+    assert!(
+        narrow_style.contains("--radix-select-trigger-width: 64px;")
+            && narrow_style.contains("--bits-select-anchor-width: 64px;"),
+        "SelectContent must still expose measured 64px trigger width CSS vars, got: {narrow_style}"
+    );
+    let narrow_rect = harness.layout_rect("#p2-sel-narrow-content");
+    assert!(
+        narrow_rect.width >= 143.5,
+        "CSS min-width: 144px must govern SelectContent width without inline min-width override, got width={}",
+        narrow_rect.width
+    );
+
+    // Dismiss first Select before testing explicit same_width=true opt-in
+    send_key_and_pump(&mut harness, Key::Named(NamedKey::Escape), Code::Escape);
+    advance_frame_and_pump(&mut harness, 0.02);
+    assert!(harness.query("#p2-sel-narrow-content").is_none());
+
+    // Explicit same_width=true still locks width & min-width to measured anchor width (64px)
+    click_and_pump(&mut harness, "#p2-sel-same-trigger");
+    advance_frame_and_pump(&mut harness, 0.02);
+
+    assert!(harness.query("#p2-sel-same-content").is_some());
+    let same_style = harness
+        .attr("#p2-sel-same-content", "style")
+        .unwrap_or_default();
+    assert!(
+        same_style.contains("width: 64px; min-width: 64px;"),
+        "same_width=true SelectContent must emit width & min-width matching 64px trigger, got: {same_style}"
+    );
+}

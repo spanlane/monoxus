@@ -346,7 +346,7 @@ pub(crate) fn render_select_surface(spec: SelectSurfaceSpec) -> Element {
         let w_style = if spec.same_width {
             format!("width: {anchor_w}px; min-width: {anchor_w}px;")
         } else {
-            format!("min-width: {anchor_w}px;")
+            String::new()
         };
         let w_pos_style = placement.wrapper_style(readiness, content_z_index.as_deref());
         let ref_hidden = if placement.reference_hidden() {
@@ -360,7 +360,7 @@ pub(crate) fn render_select_surface(spec: SelectSurfaceSpec) -> Element {
         let w_style = if spec.same_width {
             "width: 100%; min-width: 100%;".to_string()
         } else {
-            "min-width: 100%;".to_string()
+            String::new()
         };
         (w_pos_style, w_style, "false")
     };

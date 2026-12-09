@@ -138,6 +138,7 @@ pub fn NavigationMenuContent(props: NavigationMenuContentProps) -> Element {
             interact_outside_behavior: props.interact_outside_behavior,
             child: props.child,
             on_mounted: props.on_mounted,
+            internal_on_mounted: None,
             attributes: props.attributes,
             children: props.children,
         },
@@ -165,6 +166,7 @@ pub(crate) struct NavigationMenuContentImplSpec {
     pub interact_outside_behavior: NavigationMenuOutsideBehavior,
     pub child: Option<Callback<Vec<Attribute>, Element>>,
     pub on_mounted: Option<EventHandler<MountedEvent>>,
+    pub internal_on_mounted: Option<EventHandler<MountedEvent>>,
     pub attributes: Vec<Attribute>,
     pub children: Element,
 }
@@ -403,7 +405,7 @@ pub(crate) fn render_navigation_menu_content_impl(
         "pointer-events: auto;"
     };
 
-    let mut base = Vec::with_capacity(17);
+    let mut base = Vec::with_capacity(18);
     base.push(Attribute::new(
         "id",
         content_attrs.id().to_owned(),
@@ -461,6 +463,7 @@ pub(crate) fn render_navigation_menu_content_impl(
     push_event_handler::<PointerData>(&mut base, "onpointerenter", Some(on_pointer_enter));
     push_event_handler::<PointerData>(&mut base, "onpointerleave", Some(on_pointer_leave));
     push_event_handler::<KeyboardData>(&mut base, "onkeydown", Some(on_key_down));
+    push_event_handler::<MountedData>(&mut base, "onmounted", spec.internal_on_mounted);
 
     let mut user = collect_user_attrs(spec.class, spec.style, spec.attributes);
     push_event_handler::<MountedData>(&mut user, "onmounted", spec.on_mounted);

@@ -52,6 +52,14 @@ use super::runtime::{DrawerDragMoveOutcome, DrawerRuntime, use_drawer_runtime};
 
 static NEXT_DRAWER_NESTING_ID: AtomicU64 = AtomicU64::new(1);
 
+fn format_px_css(px: f64) -> String {
+    if !px.is_finite() || px.abs() < 0.005 {
+        String::from("0px")
+    } else {
+        format!("{px:.2}px")
+    }
+}
+
 const DRAWER_NO_DRAG_SELECTOR: &str =
     "input, textarea, select, [contenteditable]:not([contenteditable=\"false\"]), [data-drawer-no-drag]";
 const DRAWER_INTERACTIVE_SELECTOR: &str =
@@ -939,11 +947,12 @@ pub fn DrawerOverlay(props: DrawerOverlayProps) -> Element {
     let runtime_for_click = runtime.clone();
 
     let metrics = runtime.visual_metrics();
+    let is_dragging = runtime.is_dragging_reactive();
     let has_pointer_events = style
         .as_deref()
         .is_some_and(|s| s.contains("pointer-events:"));
     let mut style_parts = Vec::with_capacity(3);
-    if !is_open || is_closed_state || runtime.is_interactive() {
+    if !is_open || is_closed_state || !runtime.is_modal() {
         style_parts.push(String::from("pointer-events: none;"));
     } else if !has_pointer_events {
         style_parts.push(String::from("pointer-events: auto;"));
@@ -952,7 +961,7 @@ pub fn DrawerOverlay(props: DrawerOverlayProps) -> Element {
     style_parts.push(format!("--drawer-dim: {:.4};", metrics.dim));
     let base_style = style_parts.join(" ");
 
-    let mut base = Vec::with_capacity(16);
+    let mut base = Vec::with_capacity(17);
     base.push(Attribute::new("id", overlay_id, None, false));
     base.push(Attribute::new("style", base_style, None, false));
     base.push(Attribute::new("role", overlay.role(), None, false));
@@ -965,6 +974,7 @@ pub fn DrawerOverlay(props: DrawerOverlayProps) -> Element {
     ));
     base.push(Attribute::new("data-side", overlay.data_side(), None, false));
     push_attr_opt(&mut base, "data-dragging", overlay.data_dragging());
+    push_attr_opt(&mut base, "data-swiping", is_dragging.then_some(""));
     push_attr_opt(&mut base, "data-nested", overlay.data_nested());
     push_attr_opt(&mut base, "data-nested-open", overlay.data_nested_open());
     push_attr_opt(&mut base, "data-interactive", overlay.data_interactive());
@@ -1243,10 +1253,13 @@ pub fn DrawerContent(props: DrawerContentProps) -> Element {
     let is_closed_state = *content.data_state() == DataState::Closed;
 
     let metrics = runtime.visual_metrics();
+    let is_dragging = runtime.is_dragging_reactive();
+    let (swipe_x, swipe_y) = runtime.swipe_movement_px();
+    let signed_snap_offset = runtime.signed_snap_point_offset_px();
     let has_pointer_events = style
         .as_deref()
         .is_some_and(|s| s.contains("pointer-events:"));
-    let mut style_parts: Vec<String> = Vec::with_capacity(8);
+    let mut style_parts: Vec<String> = Vec::with_capacity(9);
     if !is_open || is_closed_state {
         style_parts.push(String::from("pointer-events: none;"));
     } else if !has_pointer_events {
@@ -1255,15 +1268,20 @@ pub fn DrawerContent(props: DrawerContentProps) -> Element {
     let nested_open_count = runtime.nested_open_count_reactive();
     push_drawer_nested_var(&mut style_parts, nested_open_count);
     style_parts.push(format!(
-        "--drawer-snap-point-offset: {:.2}px;",
-        metrics.snap_offset_px
+        "--drawer-snap-point-offset: {};",
+        format_px_css(signed_snap_offset)
+    ));
+    style_parts.push(format!(
+        "--drawer-swipe-movement-x: {};",
+        format_px_css(swipe_x)
+    ));
+    style_parts.push(format!(
+        "--drawer-swipe-movement-y: {};",
+        format_px_css(swipe_y)
     ));
     style_parts.push(format!("--drawer-progress: {:.4};", metrics.progress));
     style_parts.push(format!("--drawer-expand: {:.4};", metrics.expand));
     style_parts.push(format!("--drawer-dim: {:.4};", metrics.dim));
-    if let Some(content_transform) = runtime.content_transform_style() {
-        style_parts.push(content_transform);
-    }
     let base_style = style_parts.join(" ");
 
     let runtime_for_mount = runtime.clone();
@@ -1303,6 +1321,7 @@ pub fn DrawerContent(props: DrawerContentProps) -> Element {
     push_vaul_drawer_direction_attr(&mut base, runtime.direction());
     base.push(Attribute::new("data-side", content.data_side(), None, false));
     push_attr_opt(&mut base, "data-dragging", content.data_dragging());
+    push_attr_opt(&mut base, "data-swiping", is_dragging.then_some(""));
     push_attr_opt(&mut base, "data-snap-point", content.data_snap_point());
     push_attr_opt(&mut base, "data-expanded", content.data_expanded());
     push_attr_opt(&mut base, "data-interactive", content.data_interactive());
@@ -1532,6 +1551,11 @@ pub struct DrawerHandleProps {
     pub class: Option<String>,
     #[props(default, into)]
     pub style: Option<String>,
+    /// When `true`, renders a keyboard-focusable `<button>` that steps snap points on click/arrow keys.
+    /// Defaults to `false`, rendering a decorative non-focusable `<div aria-hidden="true">` drag pill
+    /// so `FocusScope` does not steal initial focus onto the handle on open.
+    #[props(default = false)]
+    pub interactive: bool,
     #[props(default)]
     pub child: Option<Callback<Vec<Attribute>, Element>>,
     #[props(extends = GlobalAttributes)]
@@ -1546,6 +1570,7 @@ pub fn DrawerHandle(props: DrawerHandleProps) -> Element {
         id,
         class,
         style,
+        interactive,
         child,
         attributes,
         children,
@@ -1555,17 +1580,11 @@ pub fn DrawerHandle(props: DrawerHandleProps) -> Element {
     let runtime = ctx.runtime.read().clone();
     let handle = runtime.handle();
     let handle_id = id.unwrap_or_else(|| handle.id().to_string());
-
-    let runtime_for_click = runtime.clone();
-    let runtime_for_key = runtime.clone();
-    let snap_ctl_for_click = ctx.snap_ctl;
-    let snap_ctl_for_key = ctx.snap_ctl;
+    let is_dragging = runtime.is_dragging_reactive();
 
     let mut base = Vec::with_capacity(14);
     base.push(Attribute::new("id", handle_id, None, false));
-    base.push(Attribute::new("type", handle.button_type(), None, false));
     base.push(Attribute::new("data-drawer-handle", "", None, false));
-    push_attr_opt(&mut base, "aria-controls", handle.aria_controls());
     base.push(Attribute::new(
         "data-drawer-direction",
         runtime.direction().as_str(),
@@ -1575,61 +1594,73 @@ pub fn DrawerHandle(props: DrawerHandleProps) -> Element {
     push_attr_opt(&mut base, "data-snap-point", handle.data_snap_point());
     push_attr_opt(&mut base, "data-expanded", handle.data_expanded());
     push_attr_opt(&mut base, "data-dragging", handle.data_dragging());
+    push_attr_opt(&mut base, "data-swiping", is_dragging.then_some(""));
 
-    push_event_handler(
-        &mut base,
-        "onclick",
-        Some(EventHandler::new(move |evt: MouseEvent| {
-            if !evt.default_action_enabled() {
-                return;
-            }
-            if let Some(next_point) = runtime_for_click.step_handle_action(
-                DrawerHandleAction::Cycle,
-                DrawerSnapPointChangeReason::HandlePress,
-            ) {
-                let _ = snap_ctl_for_click.set_with_context(
-                    Some(next_point),
-                    ChangeContext::new(ChangeReason::ValueChange, ChangeSource::Mouse),
-                );
-            }
-        })),
-    );
-    push_event_handler(
-        &mut base,
-        "onkeydown",
-        Some(EventHandler::new(move |evt: KeyboardEvent| {
-            if is_ime_composing_key(&evt) {
-                return;
-            }
-            let nav_key = match evt.key() {
-                Key::Named(NamedKey::ArrowUp) => Some(NavKey::ArrowUp),
-                Key::Named(NamedKey::ArrowDown) => Some(NavKey::ArrowDown),
-                Key::Named(NamedKey::ArrowLeft) => Some(NavKey::ArrowLeft),
-                Key::Named(NamedKey::ArrowRight) => Some(NavKey::ArrowRight),
-                Key::Named(NamedKey::Home) => Some(NavKey::Home),
-                Key::Named(NamedKey::End) => Some(NavKey::End),
-                _ => None,
-            };
-            let mods = evt.modifiers();
-            let key_modifiers = KeyModifiers {
-                shift: mods.shift(),
-                ctrl: mods.ctrl(),
-                alt: mods.alt(),
-                meta: mods.meta(),
-            };
-            let intent = nav_key
-                .and_then(|key| DrawerHandleKeyIntent::from_nav_key(key, key_modifiers));
-            if let Some(intent) = intent
-                && let Some(next_point) = runtime_for_key.step_handle_key(intent)
-            {
-                evt.prevent_default();
-                let _ = snap_ctl_for_key.set_with_context(
-                    Some(next_point),
-                    ChangeContext::new(ChangeReason::ValueChange, ChangeSource::Keyboard),
-                );
-            }
-        })),
-    );
+    if interactive {
+        let runtime_for_click = runtime.clone();
+        let runtime_for_key = runtime;
+        let snap_ctl_for_click = ctx.snap_ctl;
+        let snap_ctl_for_key = ctx.snap_ctl;
+
+        base.push(Attribute::new("type", handle.button_type(), None, false));
+        push_attr_opt(&mut base, "aria-controls", handle.aria_controls());
+        push_event_handler(
+            &mut base,
+            "onclick",
+            Some(EventHandler::new(move |evt: MouseEvent| {
+                if !evt.default_action_enabled() {
+                    return;
+                }
+                if let Some(next_point) = runtime_for_click.step_handle_action(
+                    DrawerHandleAction::Cycle,
+                    DrawerSnapPointChangeReason::HandlePress,
+                ) {
+                    let _ = snap_ctl_for_click.set_with_context(
+                        Some(next_point),
+                        ChangeContext::new(ChangeReason::ValueChange, ChangeSource::Mouse),
+                    );
+                }
+            })),
+        );
+        push_event_handler(
+            &mut base,
+            "onkeydown",
+            Some(EventHandler::new(move |evt: KeyboardEvent| {
+                if is_ime_composing_key(&evt) {
+                    return;
+                }
+                let nav_key = match evt.key() {
+                    Key::Named(NamedKey::ArrowUp) => Some(NavKey::ArrowUp),
+                    Key::Named(NamedKey::ArrowDown) => Some(NavKey::ArrowDown),
+                    Key::Named(NamedKey::ArrowLeft) => Some(NavKey::ArrowLeft),
+                    Key::Named(NamedKey::ArrowRight) => Some(NavKey::ArrowRight),
+                    Key::Named(NamedKey::Home) => Some(NavKey::Home),
+                    Key::Named(NamedKey::End) => Some(NavKey::End),
+                    _ => None,
+                };
+                let mods = evt.modifiers();
+                let key_modifiers = KeyModifiers {
+                    shift: mods.shift(),
+                    ctrl: mods.ctrl(),
+                    alt: mods.alt(),
+                    meta: mods.meta(),
+                };
+                let intent = nav_key
+                    .and_then(|key| DrawerHandleKeyIntent::from_nav_key(key, key_modifiers));
+                if let Some(intent) = intent
+                    && let Some(next_point) = runtime_for_key.step_handle_key(intent)
+                {
+                    evt.prevent_default();
+                    let _ = snap_ctl_for_key.set_with_context(
+                        Some(next_point),
+                        ChangeContext::new(ChangeReason::ValueChange, ChangeSource::Keyboard),
+                    );
+                }
+            })),
+        );
+    } else {
+        base.push(Attribute::new("aria-hidden", "true", None, false));
+    }
 
     let user = collect_user_attrs(class, style, attributes);
     let merged = merge_props(base, user);
@@ -1638,10 +1669,19 @@ pub fn DrawerHandle(props: DrawerHandleProps) -> Element {
         return child.call(merged);
     }
 
-    rsx! {
-        button {
-            ..merged,
-            {children}
+    if interactive {
+        rsx! {
+            button {
+                ..merged,
+                {children}
+            }
+        }
+    } else {
+        rsx! {
+            div {
+                ..merged,
+                {children}
+            }
         }
     }
 }
