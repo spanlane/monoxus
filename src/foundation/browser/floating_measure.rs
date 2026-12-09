@@ -206,6 +206,52 @@ pub(crate) fn measure_element_without_animation(element_id: &str) -> Option<Elem
         .map(|(width, height)| ElementSize { width, height })
 }
 
+/// Measures the unscaled natural `height: auto` border-box height of an element, overriding
+/// constrained height rules such as `[data-starting-style] { height: 0 }` or CSS custom properties.
+#[allow(dead_code)]
+pub(crate) fn measure_element_auto_height(element_id: &str) -> Option<f64> {
+    let doc = oxidase::dom::Document::current()?;
+    doc.measure_auto_height(element_id)
+}
+
+/// Measures the natural `(width, height)` of a disclosure panel even while `[data-starting-style]`
+/// sets `height: 0` or while a CSS keyframe animation starts at `height: 0`.
+#[allow(dead_code)]
+pub(crate) fn measure_disclosure_natural_size(element_id: &str) -> Option<ElementSize> {
+    let auto_h = measure_element_auto_height(element_id).filter(|h| h.is_finite() && *h > 0.0);
+    let no_anim = measure_element_without_animation(element_id);
+
+    let width = no_anim
+        .map(|s| s.width)
+        .filter(|w| w.is_finite() && *w > 0.0)
+        .or_else(|| {
+            get_element_client_rect(element_id)
+                .map(|r| r.width)
+                .filter(|w| w.is_finite() && *w > 0.0)
+        })
+        .unwrap_or(0.0);
+
+    let height = auto_h
+        .or_else(|| {
+            no_anim
+                .map(|s| s.height)
+                .filter(|h| h.is_finite() && *h > 0.0)
+        })
+        .or_else(|| {
+            super::viewport::get_element_scroll_metrics(element_id)
+                .map(|m| m.scroll_height)
+                .filter(|h| h.is_finite() && *h > 0.0)
+        })
+        .or_else(|| {
+            get_element_client_rect(element_id)
+                .map(|r| r.height)
+                .filter(|h| h.is_finite() && *h > 0.0)
+        })
+        .unwrap_or(0.0);
+
+    (width > 0.0 || height > 0.0).then_some(ElementSize { width, height })
+}
+
 /// Returns `true` if the target element currently has a running or pending CSS animation or transition.
 #[allow(dead_code)]
 pub(crate) fn is_element_animating(element_id: &str) -> bool {

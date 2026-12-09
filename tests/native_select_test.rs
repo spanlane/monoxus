@@ -187,8 +187,9 @@ fn test_native_select_trigger_zero_double_fire() {
         "Select content must mount upon Space on trigger"
     );
 
-    // 2. Escape closes dropdown
+    // 2. Escape closes dropdown (wait past 200ms `monoxus-select-exit-bottom` exit animation)
     send_key_and_pump(&mut harness, Key::Named(NamedKey::Escape), Code::Escape);
+    advance_frame_and_pump(&mut harness, 0.25);
     assert_eq!(
         harness.attr("#select-trigger", "data-state").as_deref(),
         Some("closed")
@@ -237,6 +238,7 @@ fn test_native_select_multi_word_space_typeahead() {
 
     // Press Enter to commit highlighted item -> selection commits and dropdown closes!
     send_key_and_pump(&mut harness, Key::Named(NamedKey::Enter), Code::Enter);
+    advance_frame_and_pump(&mut harness, 0.25);
     assert!(
         harness.query("#select-content").is_none(),
         "Enter must commit highlighted option and close dropdown"
@@ -256,7 +258,7 @@ fn test_native_select_focus_visible_keyboard_vs_pointer_restoration() {
     assert!(harness.query("#select-content").is_some());
 
     send_key_and_pump(&mut harness, Key::Named(NamedKey::Escape), Code::Escape);
-    advance_frame_and_pump(&mut harness, 0.05);
+    advance_frame_and_pump(&mut harness, 0.25);
     assert!(harness.query("#select-content").is_none());
     assert_native_focus_visible(&harness, "#select-trigger", true);
 
@@ -268,7 +270,7 @@ fn test_native_select_focus_visible_keyboard_vs_pointer_restoration() {
     assert!(harness.query("#select-content").is_some());
 
     click_and_pump(&mut harness, "[data-value='banana']");
-    advance_frame_and_pump(&mut harness, 0.05);
+    advance_frame_and_pump(&mut harness, 0.25);
     assert!(harness.query("#select-content").is_none());
     assert_native_focus_visible(&harness, "#select-trigger", false);
 
@@ -280,7 +282,7 @@ fn test_native_select_focus_visible_keyboard_vs_pointer_restoration() {
     assert!(harness.query("#select-content").is_some());
 
     click_at_and_pump(&mut harness, 5.0, 5.0);
-    advance_frame_and_pump(&mut harness, 0.05);
+    advance_frame_and_pump(&mut harness, 0.25);
     assert!(harness.query("#select-content").is_none());
     assert_native_focus_visible(&harness, "#select-trigger", false);
 }

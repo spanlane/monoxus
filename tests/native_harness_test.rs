@@ -76,8 +76,9 @@ fn test_native_harness_playground_collapsible_scenario() {
     let trigger_data_state = harness.attr("#collapsible-trigger", "data-state");
     assert_eq!(trigger_data_state.as_deref(), Some("open"));
 
-    // Interaction: Click trigger again to close
+    // Interaction: Click trigger again to close (1 extra frame settles deferred `Ending` -> NoAnimation)
     click_and_pump(&mut harness, "#collapsible-trigger");
+    advance_frame_and_pump(&mut harness, 0.02);
     assert!(
         harness.query("#collapsible-content").is_none(),
         "Content should be unmounted after closing collapsible"

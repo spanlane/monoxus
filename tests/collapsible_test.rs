@@ -872,4 +872,119 @@ mod native_tests {
             Some(content_updated.as_str())
         );
     }
+
+    #[test]
+    fn test_native_collapsible_apm_dec_03_transition_lifecycle_and_reopen_guard() {
+        let _lock = NATIVE_TEST_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+
+        const APM_COLLAPSIBLE_CSS: &str = r#"
+            .apm-col-panel {
+                overflow: hidden;
+                width: 300px;
+                box-sizing: border-box;
+                height: var(--radix-collapsible-content-height);
+                transition: height 200ms ease-out;
+            }
+            .apm-col-panel[data-starting-style],
+            .apm-col-panel[data-ending-style] {
+                height: 0;
+            }
+        "#;
+
+        #[component]
+        fn ApmCollapsibleScenario() -> Element {
+            rsx! {
+                style { "{APM_COLLAPSIBLE_CSS}" }
+                CollapsibleRoot {
+                    id: "apm-col-root".to_string(),
+                    default_open: false,
+                    CollapsibleTrigger {
+                        id: "apm-col-trig".to_string(),
+                        style: "width: 120px; height: 28px; display: block;",
+                        "Toggle"
+                    }
+                    CollapsibleContent {
+                        id: "apm-col-content".to_string(),
+                        class: "apm-col-panel".to_string(),
+                        div {
+                            style: "height: 110px; width: 300px;",
+                            "Collapsible Body"
+                        }
+                    }
+                }
+            }
+        }
+
+        let raw_click = |harness: &mut blitz_test_harness::Harness<dioxus_native_dom::DioxusDocument>| {
+            let (x, y) = harness.center_of("#apm-col-trig");
+            let event = blitz_test_harness::mouse_pointer_event(x, y);
+            harness.dispatch(blitz_traits::events::UiEvent::PointerDown(event.clone()));
+            harness.dispatch(blitz_traits::events::UiEvent::PointerUp(event));
+            drain_polls_and_resolve(harness);
+        };
+
+        let mut harness = mount_native_scenario(ApmCollapsibleScenario);
+        assert!(harness.query("#apm-col-content").is_none());
+
+        // 1. Open from closed: Frame 0 has data-starting-style="" and measures 110px via measure_auto_height.
+        raw_click(&mut harness);
+        assert_eq!(
+            harness.attr("#apm-col-content", "data-starting-style").as_deref(),
+            Some("")
+        );
+        let open_style = harness.attr("#apm-col-content", "style").unwrap_or_default();
+        assert!(
+            open_style.contains("--radix-collapsible-content-height: 110px"),
+            "CollapsibleContent must measure 110px under [data-starting-style] height:0, got: {open_style}"
+        );
+
+        // Settle past double-rAF + 200ms open transition -> `auto`.
+        advance_frame_and_pump(&mut harness, 0.016);
+        advance_frame_and_pump(&mut harness, 0.016);
+        assert_eq!(harness.attr("#apm-col-content", "data-starting-style"), None);
+        advance_frame_and_pump(&mut harness, 0.25);
+        advance_frame_and_pump(&mut harness, 0.02);
+        let settled_style = harness.attr("#apm-col-content", "style").unwrap_or_default();
+        assert!(
+            settled_style.contains("--radix-collapsible-content-height: auto"),
+            "idle-open CollapsibleContent must settle to auto, got: {settled_style}"
+        );
+
+        // 2. Frame 0 close -> immediate reopen cancels deferred Ending with no stale unmount.
+        raw_click(&mut harness);
+        assert_eq!(harness.attr("#apm-col-content", "data-ending-style"), None);
+        let snap_style = harness.attr("#apm-col-content", "style").unwrap_or_default();
+        assert!(
+            snap_style.contains("--radix-collapsible-content-height: 110px"),
+            "Frame 0 close must snapshot 110px from auto, got: {snap_style}"
+        );
+        raw_click(&mut harness);
+        advance_frame_and_pump(&mut harness, 0.016);
+        advance_frame_and_pump(&mut harness, 0.25);
+        assert!(
+            harness.query("#apm-col-content").is_some(),
+            "cancelled Frame 0 close must never unmount reopened CollapsibleContent"
+        );
+        assert_eq!(harness.attr("#apm-col-content", "data-ending-style"), None);
+
+        // 3. Full close: Frame 0 snapshots 110px, Frame 1 sets data-ending-style="", completes unmount at 200ms.
+        raw_click(&mut harness);
+        assert_eq!(harness.attr("#apm-col-content", "data-ending-style"), None);
+        advance_frame_and_pump(&mut harness, 0.016);
+        assert_eq!(
+            harness.attr("#apm-col-content", "data-ending-style").as_deref(),
+            Some("")
+        );
+        advance_frame_and_pump(&mut harness, 0.08);
+        let h_mid = harness.layout_rect("#apm-col-content").height;
+        assert!(
+            h_mid > 1.0 && h_mid < 109.0,
+            "expected intermediate close height 0 < h < 110, got {h_mid}"
+        );
+        advance_frame_and_pump(&mut harness, 0.20);
+        assert!(
+            harness.query("#apm-col-content").is_none(),
+            "CollapsibleContent must unmount after 200ms close transition completes"
+        );
+    }
 }

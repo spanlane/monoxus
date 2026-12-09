@@ -6,11 +6,12 @@ pub use ui_sdk::foundation::shared::*;
 
 use super::{
     browser::{
-        ResizeObserverBox, get_element_client_rect, is_element_animating,
-        measure_element_without_animation, spawn_root_task, start_resize_monitor,
+        PresenceMonitorEvent, ResizeObserverBox, is_element_animating,
+        measure_disclosure_natural_size, spawn_root_task, start_presence_monitor,
+        start_resize_monitor,
     },
     config::MonoxusConfigContext,
-    overlay::{PresenceHandle, use_watcher_slot},
+    overlay::{PresenceCloseCycleId, PresenceHandle, WatcherSlot, use_watcher_slot},
     state::sync_signal,
 };
 
@@ -180,22 +181,37 @@ pub fn use_mount_animation_guard(current_active: bool) -> Option<&'static str> {
 }
 
 /// Zero-overhead `Copy` disclosure sizing and motion handle unifying `AccordionContent` and
-/// `CollapsibleContent` (`bits#2209/#2149`, `FM-COL-2`).
+/// `CollapsibleContent` (`bits#2209/#2149`, `FM-COL-2`, `APM-DEC-03`).
 #[derive(Clone, Copy, PartialEq)]
 pub struct DisclosureSizeHandle {
-    content_size: Signal<Option<ElementSize>>,
+    size_value: Signal<Option<DisclosureSizeValue>>,
     mounted_rev: Signal<u64>,
     guard_active: CopyValue<bool>,
     element_id: CopyValue<String>,
     is_open: CopyValue<bool>,
+    needs_open_measure: CopyValue<bool>,
+    last_known_size: CopyValue<Option<ElementSize>>,
+    open_motion_watcher: WatcherSlot,
     presence: PresenceHandle,
     alive: CopyValue<bool>,
 }
 
 impl DisclosureSizeHandle {
-    /// Returns the last measured content border-box size (subscribing).
+    /// Returns the last measured pixel border-box size when actively measuring/animating
+    /// (`None` when idle-open in `auto` mode or closed/unmounted). Subscribes the calling scope.
     pub fn size(&self) -> Option<ElementSize> {
-        *self.content_size.read()
+        self.size_value().and_then(DisclosureSizeValue::measured)
+    }
+
+    /// Returns the published CSS dimension value (`Auto` while idle-open, `Measured(size)` during
+    /// open/close motion, or `None` when closed and unmounted). Subscribes the calling scope.
+    pub fn size_value(&self) -> Option<DisclosureSizeValue> {
+        *self.size_value.read()
+    }
+
+    /// Returns `true` when the disclosure is settled in idle-open `auto` height mode.
+    pub fn is_auto(&self) -> bool {
+        matches!(self.size_value(), Some(DisclosureSizeValue::Auto))
     }
 
     /// Returns whether the declarative mount-open animation guard is currently active (`bits#2209`).
@@ -211,8 +227,8 @@ impl DisclosureSizeHandle {
 
     /// Invoked from `onmounted` on the disclosure content element.
     ///
-    /// Measures natural size without animation and preserves non-zero dimensions during active
-    /// open animations across Web and Blitz Native (`animating_zero_height` guard).
+    /// Measures natural size via `measure_auto_height` + `measure_without_animation` during open
+    /// transitions while preserving idle-open `auto` height on initial `default_open` mount.
     pub fn on_mounted(&self) {
         if !self.alive.try_read().is_ok_and(|a| *a) {
             return;
@@ -232,16 +248,30 @@ impl DisclosureSizeHandle {
         if cid.is_empty() {
             return;
         }
-        if let Some(size) = measure_element_without_animation(&cid)
+        let should_publish_measured = self.needs_open_measure.try_read().is_ok_and(|n| *n)
+            || self.size_value.try_peek().is_ok_and(|cur| cur.is_none());
+        if let Some(size) = measure_disclosure_natural_size(&cid)
             && (size.width > 0.0 || size.height > 0.0)
         {
-            let existing = self.content_size.try_peek().ok().and_then(|g| *g);
-            let animating_zero_height = size.height <= 0.0
-                && existing.is_some_and(|prev| prev.height > 0.0)
-                && is_element_animating(&cid);
-            if !animating_zero_height && existing != Some(size) {
-                let mut sig = self.content_size;
-                sync_signal(&mut sig, Some(size));
+            let mut cache = self.last_known_size;
+            let _ = cache.try_write().map(|mut w| *w = Some(size));
+
+            if should_publish_measured {
+                let existing = self
+                    .size_value
+                    .try_peek()
+                    .ok()
+                    .and_then(|g| *g)
+                    .and_then(DisclosureSizeValue::measured);
+                let animating_zero_height = size.height <= 0.0
+                    && existing.is_some_and(|prev| prev.height > 0.0)
+                    && is_element_animating(&cid);
+                if !animating_zero_height {
+                    let mut sig = self.size_value;
+                    sync_signal(&mut sig, Some(DisclosureSizeValue::Measured(size)));
+                    let mut needs = self.needs_open_measure;
+                    let _ = needs.try_write().map(|mut w| *w = false);
+                }
             }
         }
     }
@@ -257,20 +287,17 @@ impl DisclosureSizeHandle {
             .map(|g| g.clone())
             .unwrap_or_default();
         if let Some(cycle) = self.presence.active_close_cycle() {
-            if !is_element_animating(&cid) {
+            if self.presence.transition_status().is_ending() && !is_element_animating(&cid) {
                 self.presence.complete_close_cycle(cycle);
             }
         } else if self.is_open.try_read().is_ok_and(|o| *o)
+            && self.presence.desired_present()
+            && self.presence.transition_status().is_idle()
             && !is_element_animating(&cid)
-            && let Some(rect) = get_element_client_rect(&cid)
-            && (rect.width > 0.0 || rect.height > 0.0)
         {
-            let size = ElementSize {
-                width: rect.width,
-                height: rect.height,
-            };
-            let mut sig = self.content_size;
-            sync_signal(&mut sig, Some(size));
+            self.open_motion_watcher.clear();
+            let mut sig = self.size_value;
+            sync_signal(&mut sig, Some(DisclosureSizeValue::Auto));
         }
     }
 }
@@ -278,8 +305,10 @@ impl DisclosureSizeHandle {
 /// Shared zero-overhead disclosure size hook unifying `AccordionContent` and `CollapsibleContent`:
 /// - declarative mount-open animation block cleared after 1 frame or immediate close (`bits#2209`),
 /// - teardown invalidation preventing mid-frame panics (`bits#2149`),
-/// - `measure_element_without_animation` + `start_resize_monitor(BorderBox)` + Blitz+Web
-///   `animating_zero_height` guard,
+/// - natural size measurement via `measure_auto_height` + `measure_without_animation` (immune to
+///   `[data-starting-style] { height: 0 }`),
+/// - idle-open `auto` height (`shadcn-ui/ui#10336`) with Frame 0 pixel snapshot before deferred
+///   `data-ending-style` applies and mid-open reversal preservation,
 /// - single `on_motion_end()` handler for both `ontransitionend` and `onanimationend`.
 pub fn use_disclosure_size(
     element_id: &str,
@@ -290,13 +319,17 @@ pub fn use_disclosure_size(
     let mut guard_active = use_hook(|| CopyValue::new(guard_active_val));
     guard_active.set(guard_active_val);
 
-    let mut content_size = use_signal(|| None::<ElementSize>);
+    let mut size_value = use_signal(|| is_open.then_some(DisclosureSizeValue::Auto));
     let mounted_rev = use_signal(|| 0_u64);
     let resize_watcher = use_watcher_slot();
+    let open_motion_watcher = use_watcher_slot();
+    let mut open_watch_seq = use_hook(|| CopyValue::new(0_u64));
     let mut element_id_slot = use_hook(|| CopyValue::new(element_id.to_owned()));
     let mut is_open_slot = use_hook(|| CopyValue::new(is_open));
-    let mut was_open = use_hook(|| CopyValue::new(false));
-    let mut last_measured_cid = use_hook(|| CopyValue::new(String::new()));
+    let mut was_open = use_hook(|| CopyValue::new(is_open));
+    let mut needs_open_measure = use_hook(|| CopyValue::new(false));
+    let mut last_known_size = use_hook(|| CopyValue::new(Option::<ElementSize>::None));
+    let mut last_measured_cid = use_hook(|| CopyValue::new(element_id.to_owned()));
     let mut alive = use_hook(|| CopyValue::new(true));
 
     if element_id_slot
@@ -307,43 +340,137 @@ pub fn use_disclosure_size(
     }
     is_open_slot.set(is_open);
 
+    // Synchronous render-time open/close transitions:
+    // - `closed -> open`: arm fresh open measurement and cancel any stale open-complete watcher.
+    // - `open -> closed`: cancel open-complete watcher; if idle-open (`Auto`/`None`), snapshot
+    //   current `<H>px` synchronously on Frame 0 before deferred `data-ending-style` applies
+    //   `height: 0` on Frame 1; if already `Measured(<H>px)` (mid-open interrupt), preserve `<H>px`.
+    let prev_was_open = was_open.try_read().map(|g| *g).unwrap_or(is_open);
+    if is_open && !prev_was_open {
+        was_open.set(true);
+        needs_open_measure.set(true);
+        open_motion_watcher.clear();
+    } else if !is_open && prev_was_open {
+        was_open.set(false);
+        needs_open_measure.set(false);
+        open_motion_watcher.clear();
+
+        let current_val = size_value.try_peek().ok().and_then(|g| *g);
+        if !matches!(current_val, Some(DisclosureSizeValue::Measured(_))) {
+            let snapshot = if !element_id.is_empty() {
+                measure_disclosure_natural_size(element_id)
+            } else {
+                None
+            }
+            .or_else(|| last_known_size.try_read().ok().and_then(|g| *g));
+            if let Some(sz) = snapshot {
+                last_known_size.set(Some(sz));
+                sync_signal(&mut size_value, Some(DisclosureSizeValue::Measured(sz)));
+            }
+        }
+    }
+
     let cid_owned = element_id.to_owned();
+    let transition_status = presence.transition_status();
+    let is_present = presence.should_render();
     use_effect(use_reactive(
-        (&is_open, &mounted_rev(), &cid_owned),
-        move |(open, _rev, cid)| {
-            if !open || cid.is_empty() {
-                was_open.set(false);
+        (
+            &is_open,
+            &mounted_rev(),
+            &cid_owned,
+            &transition_status,
+            &is_present,
+        ),
+        move |(open, _rev, cid, status, present)| {
+            if !open {
+                open_motion_watcher.clear();
                 resize_watcher.clear();
+                if !present {
+                    sync_signal(&mut size_value, None);
+                }
+                return;
+            }
+            if cid.is_empty() {
                 return;
             }
 
-            let opened_transition = was_open.try_read().is_ok_and(|prev| !*prev);
             let cid_changed = last_measured_cid
                 .try_read()
-                .is_ok_and(|prev| prev.as_str() != cid.as_str());
-            was_open.set(true);
-
-            let needs_measure = opened_transition
+                .is_ok_and(|prev| !prev.is_empty() && prev.as_str() != cid.as_str());
+            let should_measure = needs_open_measure.try_read().is_ok_and(|n| *n)
                 || cid_changed
-                || content_size.try_peek().is_ok_and(|cur| cur.is_none());
-            if needs_measure
-                && let Some(size) = measure_element_without_animation(&cid)
+                || size_value.try_peek().is_ok_and(|cur| cur.is_none());
+
+            if should_measure
+                && let Some(size) = measure_disclosure_natural_size(&cid)
                 && (size.width > 0.0 || size.height > 0.0)
             {
-                let existing = content_size.try_peek().ok().and_then(|g| *g);
+                let existing = size_value
+                    .try_peek()
+                    .ok()
+                    .and_then(|g| *g)
+                    .and_then(DisclosureSizeValue::measured);
                 let animating_zero_height = size.height <= 0.0
                     && existing.is_some_and(|prev| prev.height > 0.0)
                     && is_element_animating(&cid);
                 if !animating_zero_height {
-                    sync_signal(&mut content_size, Some(size));
+                    sync_signal(&mut size_value, Some(DisclosureSizeValue::Measured(size)));
+                    last_known_size.set(Some(size));
                     last_measured_cid.set(cid.clone());
+                    needs_open_measure.set(false);
                 }
+            }
+
+            let is_measured = size_value
+                .try_peek()
+                .is_ok_and(|cur| matches!(*cur, Some(DisclosureSizeValue::Measured(_))));
+            if status.is_idle() && is_measured {
+                let seq = open_watch_seq
+                    .try_write()
+                    .map(|mut s| {
+                        *s = s.wrapping_add(1).max(1);
+                        *s
+                    })
+                    .unwrap_or(1);
+                let cid_for_open = cid.clone();
+                open_motion_watcher.arm_with(move |expected_gen| {
+                    let cid_check = cid_for_open.clone();
+                    let mut size_value = size_value;
+                    start_presence_monitor(
+                        &cid_for_open,
+                        PresenceCloseCycleId::from_raw(seq),
+                        move |event| {
+                            if matches!(event, PresenceMonitorEvent::Stopped { .. }) {
+                                return;
+                            }
+                            if !alive.try_read().is_ok_and(|a| *a)
+                                || open_motion_watcher.generation() != expected_gen
+                            {
+                                return;
+                            }
+                            // Latest-open race guard: never reset to `auto` if the panel has
+                            // already started closing (`useCollapsiblePanel.ts:294`).
+                            if !is_open_slot.try_read().is_ok_and(|o| *o)
+                                || !presence.desired_present()
+                                || !presence.transition_status().is_idle()
+                            {
+                                return;
+                            }
+                            if is_element_animating(&cid_check) {
+                                return;
+                            }
+                            sync_signal(&mut size_value, Some(DisclosureSizeValue::Auto));
+                        },
+                    )
+                });
+            } else {
+                open_motion_watcher.clear();
             }
 
             let cid_for_watch = cid.clone();
             resize_watcher.arm_with(move |expected_gen| {
                 let cid_check = cid_for_watch.clone();
-                let mut content_size = content_size;
+                let mut last_known_size = last_known_size;
                 start_resize_monitor(
                     &cid_for_watch,
                     ResizeObserverBox::BorderBox,
@@ -359,7 +486,8 @@ pub fn use_disclosure_size(
                         if new_size.width <= 0.0 && new_size.height <= 0.0 {
                             return;
                         }
-                        sync_signal(&mut content_size, Some(new_size));
+                        // Cache latest observed size without clobbering idle-open `auto` height.
+                        let _ = last_known_size.try_write().map(|mut w| *w = Some(new_size));
                     },
                 )
             });
@@ -370,15 +498,19 @@ pub fn use_disclosure_size(
         if let Ok(mut flag) = alive.try_write() {
             *flag = false;
         }
+        open_motion_watcher.clear();
         resize_watcher.clear();
     });
 
     DisclosureSizeHandle {
-        content_size,
+        size_value,
         mounted_rev,
         guard_active,
         element_id: element_id_slot,
         is_open: is_open_slot,
+        needs_open_measure,
+        last_known_size,
+        open_motion_watcher,
         presence,
         alive,
     }

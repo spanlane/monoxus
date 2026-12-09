@@ -6,7 +6,7 @@ use dioxus::html::PlatformEventData;
 use dioxus::prelude::*;
 use ui_sdk::kernel::{ChangeContext, ChangeEvent, ChangeReason, ChangeSource};
 
-use crate::accordion::attrs::format_accordion_css_vars;
+use crate::accordion::attrs::format_accordion_css_vars_value;
 use crate::agent::{
     ActionDescriptor, AgentHints, AgentSurface, ComponentSnapshot, DispatchExecResult,
     SnapshotValue, SurfaceMetaDefaults, use_agent_surface,
@@ -16,7 +16,7 @@ use crate::foundation::{
     compose::{
         collect_user_attrs, merge_props, push_attr_opt, push_bool_data_attr, push_event_handler,
     },
-    overlay::use_presence,
+    overlay::{PresenceOptions, use_presence_with_options},
     roving_focus::key_to_roving_str,
     shared::{ScopeHandle, use_direction_context, use_disclosure_size, use_stable_id},
     state::{ControllableConfig, sync_signal, use_controllable_signal_config},
@@ -746,7 +746,14 @@ pub fn AccordionContent(props: AccordionContentProps) -> Element {
         .content_with_disabled(&item_value, item_disabled);
 
     let is_open = ctx.runtime.is_open(&item_value);
-    let presence = use_presence(is_open, attrs.id(), true, None);
+    let presence = use_presence_with_options(
+        is_open,
+        attrs.id(),
+        PresenceOptions::default()
+            .with_retain_mount(true)
+            .with_defer_ending_state(true),
+        None,
+    );
     let disclosure = use_disclosure_size(attrs.id(), is_open, presence);
 
     let is_present = presence.should_render();
@@ -782,10 +789,10 @@ pub fn AccordionContent(props: AccordionContentProps) -> Element {
     });
 
     let is_hidden = !(is_open || is_present);
-    let css_vars = disclosure.size().map(format_accordion_css_vars);
+    let css_vars = disclosure.size_value().map(format_accordion_css_vars_value);
     let base_style = merge_disclosure_styles(None, disclosure.guard_style(), css_vars.as_deref());
 
-    let mut base = Vec::with_capacity(12);
+    let mut base = Vec::with_capacity(14);
     base.push(Attribute::new("id", attrs.id().to_string(), None, false));
     push_attr_opt(&mut base, "style", base_style);
     base.push(Attribute::new("role", attrs.role(), None, false));
@@ -817,6 +824,8 @@ pub fn AccordionContent(props: AccordionContentProps) -> Element {
         false,
     ));
     push_bool_data_attr(&mut base, "data-disabled", attrs.is_disabled());
+    push_attr_opt(&mut base, "data-starting-style", presence.data_starting_style());
+    push_attr_opt(&mut base, "data-ending-style", presence.data_ending_style());
     base.push(Attribute::new(
         "onmounted",
         AttributeValue::Listener(

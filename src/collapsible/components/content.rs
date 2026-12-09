@@ -3,11 +3,11 @@ use dioxus::html::PlatformEventData;
 use dioxus::prelude::*;
 use ui_sdk::collapsible::resolve_collapsible_content_mount;
 
-use crate::collapsible::attrs::{format_collapsible_css_vars, merge_disclosure_styles};
+use crate::collapsible::attrs::{format_collapsible_css_vars_value, merge_disclosure_styles};
 use crate::collapsible::components::CollapsibleContext;
 use crate::foundation::{
     compose::{collect_user_attrs, merge_props, push_attr_opt, push_bool_data_attr},
-    overlay::use_presence,
+    overlay::{PresenceOptions, use_presence_with_options},
     shared::use_disclosure_size,
     state::sync_signal,
 };
@@ -67,7 +67,14 @@ pub fn CollapsibleContent(props: CollapsibleContentProps) -> Element {
         }
     }
 
-    let presence = use_presence(is_open, &content_id, true, None);
+    let presence = use_presence_with_options(
+        is_open,
+        &content_id,
+        PresenceOptions::default()
+            .with_retain_mount(true)
+            .with_defer_ending_state(true),
+        None,
+    );
     let disclosure = use_disclosure_size(&content_id, is_open, presence);
 
     let is_presence_mounted = presence.should_render();
@@ -106,10 +113,12 @@ pub fn CollapsibleContent(props: CollapsibleContentProps) -> Element {
         return rsx! {};
     }
 
-    let css_vars = disclosure.size().map(format_collapsible_css_vars);
+    let css_vars = disclosure
+        .size_value()
+        .map(format_collapsible_css_vars_value);
     let base_style = merge_disclosure_styles(None, disclosure.guard_style(), css_vars.as_deref());
 
-    let mut base = Vec::with_capacity(9);
+    let mut base = Vec::with_capacity(11);
     base.push(Attribute::new("id", content_id, None, false));
     push_attr_opt(&mut base, "style", base_style);
     push_attr_opt(&mut base, "hidden", hidden_attr);
@@ -120,6 +129,8 @@ pub fn CollapsibleContent(props: CollapsibleContentProps) -> Element {
         false,
     ));
     push_bool_data_attr(&mut base, "data-disabled", content.is_disabled());
+    push_attr_opt(&mut base, "data-starting-style", presence.data_starting_style());
+    push_attr_opt(&mut base, "data-ending-style", presence.data_ending_style());
     base.push(Attribute::new(
         "onmounted",
         AttributeValue::Listener(

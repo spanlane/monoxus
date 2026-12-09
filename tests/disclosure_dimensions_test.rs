@@ -14,11 +14,12 @@ use dioxus::prelude::*;
 use monoxus::{
     accordion::{
         AccordionContent, AccordionHeader, AccordionItem, AccordionMode, AccordionRoot,
-        AccordionTrigger, format_accordion_css_vars,
+        AccordionTrigger, format_accordion_css_vars, format_accordion_css_vars_value,
     },
     collapsible::{
-        CollapsibleContent, CollapsibleRoot, CollapsibleTrigger, ElementSize,
-        format_collapsible_css_vars, format_disclosure_dimension, merge_disclosure_styles,
+        CollapsibleContent, CollapsibleRoot, CollapsibleTrigger, DisclosureSizeValue, ElementSize,
+        format_collapsible_css_vars, format_collapsible_css_vars_value,
+        format_disclosure_dimension, merge_disclosure_styles,
     },
     foundation::overlay::{PresenceController, PresenceState},
 };
@@ -70,6 +71,33 @@ fn test_format_accordion_css_vars() {
     assert!(vars.contains("--radix-accordion-content-width: 240px"));
     assert!(vars.contains("--monoxus-accordion-content-height: 90px"));
     assert!(vars.contains("--monoxus-accordion-content-width: 240px"));
+}
+
+#[test]
+fn test_format_disclosure_css_vars_value_auto_and_measured() {
+    let acc_auto = format_accordion_css_vars_value(DisclosureSizeValue::Auto);
+    assert!(acc_auto.contains("--radix-accordion-content-height: auto"));
+    assert!(acc_auto.contains("--radix-accordion-content-width: auto"));
+    assert!(acc_auto.contains("--monoxus-accordion-content-height: auto"));
+    assert!(acc_auto.contains("--monoxus-accordion-content-width: auto"));
+
+    let col_auto = format_collapsible_css_vars_value(DisclosureSizeValue::Auto);
+    assert!(col_auto.contains("--radix-collapsible-content-height: auto"));
+    assert!(col_auto.contains("--radix-collapsible-content-width: auto"));
+    assert!(col_auto.contains("--monoxus-collapsible-content-height: auto"));
+    assert!(col_auto.contains("--monoxus-collapsible-content-width: auto"));
+
+    let measured = ElementSize {
+        width: 300.0,
+        height: 120.5,
+    };
+    let acc_px = format_accordion_css_vars_value(DisclosureSizeValue::Measured(measured));
+    assert!(acc_px.contains("--radix-accordion-content-height: 120.5px"));
+    assert!(acc_px.contains("--monoxus-accordion-content-width: 300px"));
+
+    let col_px = format_collapsible_css_vars_value(DisclosureSizeValue::Measured(measured));
+    assert!(col_px.contains("--radix-collapsible-content-height: 120.5px"));
+    assert!(col_px.contains("--monoxus-collapsible-content-width: 300px"));
 }
 
 // ===========================================================================
@@ -504,7 +532,9 @@ fn test_native_collapsible_sw2b_dimensions_and_animation_lifecycle() {
 #[cfg(feature = "native")]
 #[test]
 fn test_native_retained_disclosure_remeasures_after_closed_resize() {
-    use crate::common::native_fixture::{NATIVE_TEST_LOCK, click_and_pump, mount_native_scenario};
+    use crate::common::native_fixture::{
+        NATIVE_TEST_LOCK, advance_frame_and_pump, click_and_pump, mount_native_scenario,
+    };
 
     #[component]
     fn RetainedDisclosureResizeScenario() -> Element {
@@ -571,20 +601,21 @@ fn test_native_retained_disclosure_remeasures_after_closed_resize() {
         .attr("#fm-w2-dsc-col-content", "style")
         .expect("CollapsibleContent must publish initial style");
     assert!(
-        initial_col_style.contains("--radix-collapsible-content-height: 100px"),
-        "expected initial collapsible height 100px, got: {initial_col_style}"
+        initial_col_style.contains("--radix-collapsible-content-height: auto"),
+        "APM-DEC-03: default_open=true must mount idle-open with auto height, got: {initial_col_style}"
     );
     let initial_acc_style = harness
         .attr(".fm-w2-dsc-acc-content", "style")
         .expect("AccordionContent must publish initial style");
     assert!(
-        initial_acc_style.contains("--radix-accordion-content-height: 100px"),
-        "expected initial accordion height 100px, got: {initial_acc_style}"
+        initial_acc_style.contains("--radix-accordion-content-height: auto"),
+        "APM-DEC-03: default_value initial open must mount idle-open with auto height, got: {initial_acc_style}"
     );
 
-    // Close both retained disclosures.
+    // Close both retained disclosures (1 extra frame settles deferred `Ending` -> NoAnimation).
     click_and_pump(&mut harness, "#fm-w2-dsc-col-trig");
     click_and_pump(&mut harness, "#fm-w2-dsc-acc-trig");
+    advance_frame_and_pump(&mut harness, 0.02);
     assert_eq!(
         harness
             .attr("#fm-w2-dsc-col-content", "data-state")
@@ -606,7 +637,7 @@ fn test_native_retained_disclosure_remeasures_after_closed_resize() {
     // Resize inner body while both disclosures are closed.
     click_and_pump(&mut harness, "#grow-disclosure-body");
 
-    // Re-open both disclosures and verify fresh measurement replaced stale 100px.
+    // Re-open both disclosures and verify fresh 220px measurement replaced stale 100px.
     click_and_pump(&mut harness, "#fm-w2-dsc-col-trig");
     click_and_pump(&mut harness, "#fm-w2-dsc-acc-trig");
 
@@ -624,5 +655,31 @@ fn test_native_retained_disclosure_remeasures_after_closed_resize() {
     assert!(
         reopened_acc_style.contains("--radix-accordion-content-height: 220px"),
         "FM-W2-DSC / M-8: retained AccordionContent must re-measure to 220px on reopen, got: {reopened_acc_style}"
+    );
+
+    // Once Idle with no active motion, both disclosures settle back to `auto` at 220px layout height.
+    advance_frame_and_pump(&mut harness, 0.02);
+    advance_frame_and_pump(&mut harness, 0.02);
+    let settled_col_style = harness
+        .attr("#fm-w2-dsc-col-content", "style")
+        .expect("settled CollapsibleContent must publish style");
+    assert!(
+        settled_col_style.contains("--radix-collapsible-content-height: auto"),
+        "APM-DEC-03: non-animated CollapsibleContent must settle to auto once Idle, got: {settled_col_style}"
+    );
+    let settled_acc_style = harness
+        .attr(".fm-w2-dsc-acc-content", "style")
+        .expect("settled AccordionContent must publish style");
+    assert!(
+        settled_acc_style.contains("--radix-accordion-content-height: auto"),
+        "APM-DEC-03: non-animated AccordionContent must settle to auto once Idle, got: {settled_acc_style}"
+    );
+    assert!(
+        (harness.layout_rect("#fm-w2-dsc-col-content").height - 220.0).abs() < 0.5,
+        "settled CollapsibleContent layout height must be 220px"
+    );
+    assert!(
+        (harness.layout_rect(".fm-w2-dsc-acc-content").height - 220.0).abs() < 0.5,
+        "settled AccordionContent layout height must be 220px"
     );
 }

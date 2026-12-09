@@ -2,7 +2,9 @@ use dioxus::prelude::*;
 
 pub use ui_sdk::foundation::overlay::presence::*;
 
-use crate::foundation::browser::{PresenceMonitorEvent, start_presence_monitor};
+use crate::foundation::browser::{
+    PresenceMonitorEvent, is_element_animating, start_presence_monitor,
+};
 
 use super::watcher::{WatcherSlot, use_watcher_slot};
 
@@ -40,6 +42,42 @@ fn restore_element_fill_mode(element_id: &str, prior_value: Option<&str>) {
     }
 }
 
+/// Configuration options for [`use_presence_with_options`].
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct PresenceOptions {
+    /// Retain DOM mount during exit animations (`PresenceState::Suspended`).
+    pub retain_mount: bool,
+    /// Keep the DOM node mounted permanently while hidden after exit completes.
+    pub keep_mounted: bool,
+    /// Defer `TransitionStatus::Ending` (`data-ending-style=""`) by 1 animation frame on close so
+    /// height-transitioning disclosures can snapshot `<H>px` from `height: auto` on Frame 0 before
+    /// `data-ending-style` applies `height: 0` on Frame 1.
+    pub defer_ending_state: bool,
+}
+
+impl PresenceOptions {
+    #[inline]
+    pub const fn with_retain_mount(mut self, retain_mount: bool) -> Self {
+        self.retain_mount = retain_mount;
+        self
+    }
+
+    #[inline]
+    pub const fn with_keep_mounted(mut self, keep_mounted: bool) -> Self {
+        self.keep_mounted = keep_mounted;
+        self
+    }
+
+    #[inline]
+    pub const fn with_defer_ending_state(mut self, defer_ending_state: bool) -> Self {
+        self.defer_ending_state = defer_ending_state;
+        if defer_ending_state {
+            self.retain_mount = true;
+        }
+        self
+    }
+}
+
 /// Zero-overhead `Copy` presence handle uniting [`PresenceController`], a [`WatcherSlot`],
 /// mount-flush open safety (`bits#2274`), monotonic cycle invalidation, and `animation-fill-mode: forwards`
 /// exit flash protection (`radix#1849/#2763`).
@@ -58,6 +96,9 @@ pub struct PresenceHandle {
     keep_mounted: CopyValue<bool>,
     starting_frame_gen: CopyValue<u64>,
     starting_frame_guard: CopyValue<Option<oxidase::frame::FrameRequestGuard>>,
+    ending_frame_gen: CopyValue<u64>,
+    ending_frame_guard: CopyValue<Option<oxidase::frame::FrameRequestGuard>>,
+    armed_close_cycle: CopyValue<Option<PresenceCloseCycleId>>,
 }
 
 impl PresenceHandle {
@@ -79,6 +120,11 @@ impl PresenceHandle {
     /// Returns `Some("")` while the exit ending-style phase is active (`data-ending-style`).
     pub fn data_ending_style(&self) -> Option<&'static str> {
         self.transition_status().is_ending().then_some("")
+    }
+
+    /// Returns `true` when closing is on Frame 0 awaiting deferred `data-ending-style`.
+    pub fn is_ending_deferred(&self) -> bool {
+        self.controller.read().is_ending_deferred()
     }
 
     /// Returns `true` when the element is configured to remain mounted even when hidden.
@@ -166,6 +212,8 @@ impl PresenceHandle {
         if should_complete_unmount {
             self.watcher.clear();
             self.cancel_starting_frame();
+            self.cancel_ending_frame();
+            self.clear_armed_close_cycle();
             self.set_transition_status(TransitionStatus::None);
             self.restore_pending_fill_mode();
             self.notify_complete(false);
@@ -199,11 +247,21 @@ impl PresenceHandle {
 
         if let Some(cycle_id) = update.started_close_cycle() {
             self.cancel_starting_frame();
-            self.set_transition_status(TransitionStatus::Ending);
-            self.arm_exit_watcher(element_id, cycle_id);
+            self.cancel_ending_frame();
+            self.clear_armed_close_cycle();
+            if update.is_ending_deferred() {
+                self.set_transition_status(TransitionStatus::Idle);
+                self.schedule_deferred_ending_frame(element_id, cycle_id);
+            } else {
+                self.set_transition_status(TransitionStatus::Ending);
+                self.set_armed_close_cycle(Some(cycle_id));
+                self.arm_exit_watcher(element_id, cycle_id);
+            }
         } else if !desired_present {
             self.cancel_starting_frame();
             if !update.should_render() {
+                self.cancel_ending_frame();
+                self.clear_armed_close_cycle();
                 self.watcher.clear();
                 self.set_transition_status(TransitionStatus::None);
                 if prev_desired && prev_state != PresenceState::Unmounted {
@@ -211,12 +269,19 @@ impl PresenceHandle {
                 }
             }
         } else {
+            self.cancel_ending_frame();
             if update.invalidated_close_cycle().is_some() {
                 self.watcher.clear();
+                self.clear_armed_close_cycle();
             }
             if !prev_desired {
-                self.set_transition_status(TransitionStatus::Starting);
-                self.schedule_starting_frame();
+                if update.transition_status().is_starting() {
+                    self.set_transition_status(TransitionStatus::Starting);
+                    self.schedule_starting_frame();
+                } else {
+                    self.cancel_starting_frame();
+                    self.set_transition_status(update.transition_status());
+                }
                 if self.has_mounted() {
                     self.notify_complete(true);
                 }
@@ -240,6 +305,8 @@ impl PresenceHandle {
             ctrl.complete_close_cycle(cycle_id)
         };
         if completed {
+            self.cancel_ending_frame();
+            self.clear_armed_close_cycle();
             self.watcher.clear();
             self.set_transition_status(TransitionStatus::None);
             self.notify_complete(false);
@@ -366,8 +433,12 @@ impl PresenceHandle {
                     } => {
                         // Guard against 1-frame snap-back flash before VDOM unmount (`radix#1849/#2763`).
                         if handle.active_close_cycle() == Some(event_cycle) {
-                            handle.apply_exit_fill_mode_flash_guard(&cid_cb);
-                            handle.complete_close_cycle(event_cycle);
+                            if is_element_animating(&cid_cb) {
+                                handle.arm_exit_watcher(&cid_cb, event_cycle);
+                            } else {
+                                handle.apply_exit_fill_mode_flash_guard(&cid_cb);
+                                handle.complete_close_cycle(event_cycle);
+                            }
                         }
                     }
                     PresenceMonitorEvent::AnimationCancel {
@@ -381,8 +452,16 @@ impl PresenceHandle {
                     | PresenceMonitorEvent::TransitionCancel {
                         cycle_id: event_cycle,
                         ..
+                    } => {
+                        if handle.active_close_cycle() == Some(event_cycle) {
+                            if is_element_animating(&cid_cb) {
+                                handle.arm_exit_watcher(&cid_cb, event_cycle);
+                            } else {
+                                handle.complete_close_cycle(event_cycle);
+                            }
+                        }
                     }
-                    | PresenceMonitorEvent::Fallback {
+                    PresenceMonitorEvent::Fallback {
                         cycle_id: event_cycle,
                         ..
                     } => {
@@ -408,6 +487,87 @@ impl PresenceHandle {
         let _ = gen_slot.try_write().map(|mut g| *g = g.wrapping_add(1));
         let mut guard_slot = self.starting_frame_guard;
         let _ = guard_slot.try_write().map(|mut g| g.take());
+    }
+
+    fn cancel_ending_frame(&self) {
+        let mut gen_slot = self.ending_frame_gen;
+        let _ = gen_slot.try_write().map(|mut g| *g = g.wrapping_add(1));
+        let mut guard_slot = self.ending_frame_guard;
+        let _ = guard_slot.try_write().map(|mut g| g.take());
+    }
+
+    fn set_armed_close_cycle(&self, cycle: Option<PresenceCloseCycleId>) {
+        let mut slot = self.armed_close_cycle;
+        if let Ok(mut w) = slot.try_write() {
+            *w = cycle;
+        }
+    }
+
+    fn clear_armed_close_cycle(&self) {
+        self.set_armed_close_cycle(None);
+    }
+
+    fn schedule_deferred_ending_frame(&self, element_id: &str, cycle_id: PresenceCloseCycleId) {
+        let mut gen_slot = self.ending_frame_gen;
+        let expected_gen = gen_slot
+            .try_write()
+            .map(|mut g| {
+                *g = g.wrapping_add(1);
+                *g
+            })
+            .unwrap_or(0);
+
+        let mut guard_slot = self.ending_frame_guard;
+        let _ = guard_slot.try_write().map(|mut g| g.take());
+
+        let handle = *self;
+        let runtime = dioxus::core::Runtime::try_current();
+        match oxidase::frame::request_next_frame(move |_| {
+            let _rt_guard = runtime
+                .as_ref()
+                .map(|rt| dioxus::core::RuntimeGuard::new(rt.clone()));
+            if !handle.is_alive() {
+                return;
+            }
+            let gen_matches = handle
+                .ending_frame_gen
+                .try_read()
+                .is_ok_and(|g| *g == expected_gen);
+            if !gen_matches {
+                return;
+            }
+            let mut done_slot = handle.ending_frame_guard;
+            let _ = done_slot.try_write().map(|mut g| g.take());
+
+            let committed = {
+                let mut ctrl_sig = handle.controller;
+                ctrl_sig
+                    .try_write()
+                    .is_ok_and(|mut ctrl| ctrl.commit_ending_phase(cycle_id))
+            };
+            if committed {
+                handle.set_transition_status(TransitionStatus::Ending);
+            }
+        }) {
+            Ok(guard) => {
+                if let Ok(mut g) = guard_slot.try_write() {
+                    *g = Some(guard);
+                }
+            }
+            Err(_) => {
+                let committed = {
+                    let mut ctrl_sig = self.controller;
+                    ctrl_sig
+                        .try_write()
+                        .is_ok_and(|mut ctrl| ctrl.commit_ending_phase(cycle_id))
+                };
+                if committed {
+                    self.set_transition_status(TransitionStatus::Ending);
+                    self.set_armed_close_cycle(Some(cycle_id));
+                    self.arm_exit_watcher(element_id, cycle_id);
+                }
+            }
+        }
     }
 
     fn schedule_starting_frame(&self) {
@@ -526,8 +686,35 @@ pub fn use_presence_with_keep_mounted(
     keep_mounted: bool,
     on_open_change_complete: Option<EventHandler<bool>>,
 ) -> PresenceHandle {
-    let controller =
-        use_signal(|| PresenceController::new(desired_present).with_retained_mount(retain_mount));
+    use_presence_with_options(
+        desired_present,
+        element_id,
+        PresenceOptions {
+            retain_mount,
+            keep_mounted,
+            defer_ending_state: false,
+        },
+        on_open_change_complete,
+    )
+}
+
+/// Full-featured presence hook supporting `retain_mount`, `keep_mounted`, and 1-frame
+/// `defer_ending_state` (matching `base-ui` `useTransitionStatus(open, true, true)`).
+pub fn use_presence_with_options(
+    desired_present: bool,
+    element_id: &str,
+    options: PresenceOptions,
+    on_open_change_complete: Option<EventHandler<bool>>,
+) -> PresenceHandle {
+    let effective_retain = options.retain_mount || options.defer_ending_state;
+    let keep_mounted = options.keep_mounted;
+    let defer_ending = options.defer_ending_state;
+
+    let controller = use_signal(|| {
+        PresenceController::new(desired_present)
+            .with_retained_mount(effective_retain)
+            .with_defer_ending(defer_ending)
+    });
     let transition_status = use_signal(|| {
         if desired_present {
             TransitionStatus::Idle
@@ -549,6 +736,10 @@ pub fn use_presence_with_keep_mounted(
     let starting_frame_gen = use_hook(|| CopyValue::new(0_u64));
     let starting_frame_guard =
         use_hook(|| CopyValue::new(Option::<oxidase::frame::FrameRequestGuard>::None));
+    let ending_frame_gen = use_hook(|| CopyValue::new(0_u64));
+    let ending_frame_guard =
+        use_hook(|| CopyValue::new(Option::<oxidase::frame::FrameRequestGuard>::None));
+    let armed_close_cycle = use_hook(|| CopyValue::new(Option::<PresenceCloseCycleId>::None));
 
     if element_id_slot
         .try_read()
@@ -572,6 +763,9 @@ pub fn use_presence_with_keep_mounted(
         keep_mounted: keep_mounted_slot,
         starting_frame_gen,
         starting_frame_guard,
+        ending_frame_gen,
+        ending_frame_guard,
+        armed_close_cycle,
     };
 
     if handle.keep_mounted() != keep_mounted {
@@ -581,9 +775,9 @@ pub fn use_presence_with_keep_mounted(
     // Reactively sync `retain_mount` changes before reconciling `desired_present`.
     let retain_changed = controller
         .try_peek()
-        .is_ok_and(|c| c.retain_mount() != retain_mount);
+        .is_ok_and(|c| c.retain_mount() != effective_retain);
     if retain_changed {
-        handle.sync_retain_mount(retain_mount);
+        handle.sync_retain_mount(effective_retain);
     }
 
     // Synchronous render-time reconciliation prevents mount-closed -> immediate-open drops (`bits#2274`).
@@ -593,6 +787,38 @@ pub fn use_presence_with_keep_mounted(
     if needs_sync {
         handle.sync(desired_present, element_id);
     }
+
+    // For `defer_ending_state`, arm the exit watcher strictly AFTER `TransitionStatus::Ending`
+    // (`data-ending-style=""`) has committed to the DOM so Frame 0 never trips premature
+    // `NoAnimation` and `start_presence_monitor` captures the active Dioxus runtime.
+    use_effect(move || {
+        let status = *transition_status.read();
+        if status != TransitionStatus::Ending {
+            return;
+        }
+        let Some((cycle_id, is_deferred)) = controller
+            .try_peek()
+            .ok()
+            .and_then(|c| c.active_close_cycle().map(|id| (id, c.defer_ending())))
+        else {
+            return;
+        };
+        if !is_deferred {
+            return;
+        }
+        if armed_close_cycle
+            .try_read()
+            .is_ok_and(|cur| *cur == Some(cycle_id))
+        {
+            return;
+        }
+        handle.set_armed_close_cycle(Some(cycle_id));
+        let cid = element_id_slot
+            .try_read()
+            .map(|g| g.clone())
+            .unwrap_or_default();
+        handle.arm_exit_watcher(&cid, cycle_id);
+    });
 
     let mut mounted_effect = has_mounted;
     use_effect(move || {
@@ -607,6 +833,8 @@ pub fn use_presence_with_keep_mounted(
         }
         watcher.clear();
         handle.cancel_starting_frame();
+        handle.cancel_ending_frame();
+        handle.clear_armed_close_cycle();
         handle.restore_pending_fill_mode();
     });
 
