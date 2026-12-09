@@ -360,7 +360,9 @@ fn send_keydown_and_pump<D: blitz_dom::Document>(harness: &mut Harness<D>, key: 
         state: blitz_traits::events::KeyState::Pressed,
         text,
     };
-    harness.dispatch(blitz_traits::events::UiEvent::KeyDown(down_event));
+    harness.dispatch(blitz_traits::events::UiEvent::untimed(
+        blitz_traits::events::UiEventData::KeyDown(down_event),
+    ));
     harness.pump();
     oxidase::frame::tick(std::time::Duration::from_millis(16));
     harness.pump();
@@ -378,7 +380,9 @@ fn send_keyup_and_pump<D: blitz_dom::Document>(harness: &mut Harness<D>, key: Ke
         state: blitz_traits::events::KeyState::Released,
         text: None,
     };
-    harness.dispatch(blitz_traits::events::UiEvent::KeyUp(up_event));
+    harness.dispatch(blitz_traits::events::UiEvent::untimed(
+        blitz_traits::events::UiEventData::KeyUp(up_event),
+    ));
     harness.pump();
     oxidase::frame::tick(std::time::Duration::from_millis(16));
     harness.pump();

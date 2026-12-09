@@ -464,10 +464,12 @@ fn fm_s1_1_presence_transition_status_and_keep_mounted() {
     // Reopen without advancing rAF yet -> enters Starting (data-starting-style="") and clears hidden
     let (tx, ty) = harness.center_of("#km-toggle");
     let click_evt = blitz_test_harness::mouse_pointer_event(tx, ty);
-    harness.dispatch(blitz_traits::events::UiEvent::PointerDown(
-        click_evt.clone(),
+    harness.dispatch(blitz_traits::events::UiEvent::untimed(
+        blitz_traits::events::UiEventData::PointerDown(click_evt.clone()),
     ));
-    harness.dispatch(blitz_traits::events::UiEvent::PointerUp(click_evt));
+    harness.dispatch(blitz_traits::events::UiEvent::untimed(
+        blitz_traits::events::UiEventData::PointerUp(click_evt),
+    ));
     drain_polls_and_resolve(&mut harness);
 
     assert_eq!(harness.attr("#keep-mounted-panel", "hidden"), None);

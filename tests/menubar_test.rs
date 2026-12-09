@@ -821,8 +821,8 @@ mod native_tests {
                 state: KeyState::Released,
                 text: None,
             };
-            harness.dispatch(UiEvent::KeyDown(down));
-            harness.dispatch(UiEvent::KeyUp(up));
+            harness.dispatch(UiEvent::untimed(blitz_traits::events::UiEventData::KeyDown(down)));
+            harness.dispatch(UiEvent::untimed(blitz_traits::events::UiEventData::KeyUp(up)));
             drain_polls_and_resolve(&mut harness);
             advance_frame_and_pump(&mut harness, 0.02);
             assert!(

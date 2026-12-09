@@ -565,7 +565,7 @@ fn test_native_select_stationary_pointer_scroll_preserves_active_item() {
         |harness: &mut blitz_test_harness::Harness<dioxus_native_dom::DioxusDocument>,
          x: f32,
          y: f32| {
-            harness.dispatch(UiEvent::PointerMove(BlitzPointerEvent {
+            harness.dispatch(UiEvent::untimed(blitz_traits::events::UiEventData::PointerMove(BlitzPointerEvent {
                 id: BlitzPointerId::MOUSE,
                 is_primary: true,
                 coords: PointerCoords {
@@ -582,7 +582,7 @@ fn test_native_select_stationary_pointer_scroll_preserves_active_item() {
                 details: PointerDetails::default(),
                 element: Point::default(),
                 active_pointers: Default::default(),
-            }));
+            })));
             harness.pump();
         };
     let dispatch_wheel_tick =
@@ -590,7 +590,7 @@ fn test_native_select_stationary_pointer_scroll_preserves_active_item() {
          x: f32,
          y: f32,
          delta_y: f64| {
-            harness.dispatch(UiEvent::Wheel(BlitzWheelEvent {
+            harness.dispatch(UiEvent::untimed(blitz_traits::events::UiEventData::Wheel(BlitzWheelEvent {
                 delta: BlitzWheelDelta::Pixels(0.0, delta_y),
                 phase: BlitzWheelPhase::Moved,
                 source: BlitzWheelSource::Wheel,
@@ -605,7 +605,7 @@ fn test_native_select_stationary_pointer_scroll_preserves_active_item() {
                 buttons: MouseEventButtons::empty(),
                 mods: Default::default(),
                 element: Point::default(),
-            }));
+            })));
             harness.pump();
         };
 

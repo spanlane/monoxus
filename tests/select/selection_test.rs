@@ -463,11 +463,11 @@ fn fm_w1_guard_select_cross_item_jitter_inside_popover_keeps_popover_open() {
     );
 
     // Cross-item <4px pointerdown(jan) -> pointerup(feb) release
-    harness.dispatch(UiEvent::PointerDown(
+    harness.dispatch(UiEvent::untimed(blitz_traits::events::UiEventData::PointerDown(
         blitz_test_harness::mouse_pointer_event(x, down_y),
-    ));
-    harness.dispatch(UiEvent::PointerUp(blitz_test_harness::mouse_pointer_event(
-        x, up_y,
+    )));
+    harness.dispatch(UiEvent::untimed(blitz_traits::events::UiEventData::PointerUp(
+        blitz_test_harness::mouse_pointer_event(x, up_y),
     )));
     drain_polls_and_resolve(&mut harness);
     advance_frame_and_pump(&mut harness, 0.02);

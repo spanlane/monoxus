@@ -1131,7 +1131,7 @@ fn test_native_tooltip_pointer_down_closes_immediately_and_cancels_pending_open(
     );
 
     let down_event = blitz_test_harness::mouse_pointer_event(tx, ty);
-    harness.dispatch(UiEvent::PointerDown(down_event));
+    harness.dispatch(UiEvent::untimed(blitz_traits::events::UiEventData::PointerDown(down_event)));
     drain_polls_and_resolve(&mut harness);
     assert_eq!(
         harness
@@ -1147,8 +1147,8 @@ fn test_native_tooltip_pointer_down_closes_immediately_and_cancels_pending_open(
     );
 
     // Release pointer outside to keep state clean
-    harness.dispatch(UiEvent::PointerUp(blitz_test_harness::mouse_pointer_event(
-        5.0, 5.0,
+    harness.dispatch(UiEvent::untimed(blitz_traits::events::UiEventData::PointerUp(
+        blitz_test_harness::mouse_pointer_event(5.0, 5.0),
     )));
     drain_polls_and_resolve(&mut harness);
 
@@ -1163,11 +1163,11 @@ fn test_native_tooltip_pointer_down_closes_immediately_and_cancels_pending_open(
         "Delayed tooltip must still be closed before delay_duration"
     );
 
-    harness.dispatch(UiEvent::PointerDown(
+    harness.dispatch(UiEvent::untimed(blitz_traits::events::UiEventData::PointerDown(
         blitz_test_harness::mouse_pointer_event(dx, dy),
-    ));
-    harness.dispatch(UiEvent::PointerUp(blitz_test_harness::mouse_pointer_event(
-        dx, dy,
+    )));
+    harness.dispatch(UiEvent::untimed(blitz_traits::events::UiEventData::PointerUp(
+        blitz_test_harness::mouse_pointer_event(dx, dy),
     )));
     drain_polls_and_resolve(&mut harness);
 
@@ -1227,9 +1227,9 @@ fn test_native_tooltip_pointer_down_respects_close_on_trigger_click_false() {
     advance_frame_and_pump(&mut harness, 0.02);
     assert!(harness.query("#tt-keep-open-content").is_some());
 
-    harness.dispatch(UiEvent::PointerDown(
+    harness.dispatch(UiEvent::untimed(blitz_traits::events::UiEventData::PointerDown(
         blitz_test_harness::mouse_pointer_event(tx, ty),
-    ));
+    )));
     advance_frame_and_pump(&mut harness, 0.05);
     assert_eq!(
         harness
@@ -1240,8 +1240,8 @@ fn test_native_tooltip_pointer_down_respects_close_on_trigger_click_false() {
     );
     assert!(harness.query("#tt-keep-open-content").is_some());
 
-    harness.dispatch(UiEvent::PointerUp(blitz_test_harness::mouse_pointer_event(
-        tx, ty,
+    harness.dispatch(UiEvent::untimed(blitz_traits::events::UiEventData::PointerUp(
+        blitz_test_harness::mouse_pointer_event(tx, ty),
     )));
     advance_frame_and_pump(&mut harness, 0.05);
     assert_eq!(
@@ -1312,9 +1312,9 @@ fn test_native_tooltip_outside_pointer_up_does_not_stick_open_on_native_focus() 
     advance_frame_and_pump(&mut harness, 0.02);
     assert!(harness.query("#tt-c1-content").is_some());
 
-    harness.dispatch(UiEvent::PointerDown(
+    harness.dispatch(UiEvent::untimed(blitz_traits::events::UiEventData::PointerDown(
         blitz_test_harness::mouse_pointer_event(tx1, ty1),
-    ));
+    )));
     drain_polls_and_resolve(&mut harness);
     assert_eq!(
         harness.attr("#tt-c1-trigger", "data-state").as_deref(),
@@ -1330,8 +1330,8 @@ fn test_native_tooltip_outside_pointer_up_does_not_stick_open_on_native_focus() 
     assert_native_focus_id(&harness, "tt-c1-trigger");
 
     harness.move_mouse_to(5.0, 5.0);
-    harness.dispatch(UiEvent::PointerUp(blitz_test_harness::mouse_pointer_event(
-        5.0, 5.0,
+    harness.dispatch(UiEvent::untimed(blitz_traits::events::UiEventData::PointerUp(
+        blitz_test_harness::mouse_pointer_event(5.0, 5.0),
     )));
     advance_frame_and_pump(&mut harness, 0.25);
     assert!(
@@ -1361,9 +1361,9 @@ fn test_native_tooltip_outside_pointer_up_does_not_stick_open_on_native_focus() 
     advance_frame_and_pump(&mut harness, 0.02);
     assert!(harness.query("#tt-c2-content").is_some());
 
-    harness.dispatch(UiEvent::PointerDown(
+    harness.dispatch(UiEvent::untimed(blitz_traits::events::UiEventData::PointerDown(
         blitz_test_harness::mouse_pointer_event(tx2, ty2),
-    ));
+    )));
     drain_polls_and_resolve(&mut harness);
     if let Some(doc) = oxidase::Document::current()
         && let Some(el) = doc.element_by_id("tt-c2-trigger")
@@ -1378,8 +1378,8 @@ fn test_native_tooltip_outside_pointer_up_does_not_stick_open_on_native_focus() 
     );
 
     harness.move_mouse_to(5.0, 5.0);
-    harness.dispatch(UiEvent::PointerUp(blitz_test_harness::mouse_pointer_event(
-        5.0, 5.0,
+    harness.dispatch(UiEvent::untimed(blitz_traits::events::UiEventData::PointerUp(
+        blitz_test_harness::mouse_pointer_event(5.0, 5.0),
     )));
     advance_frame_and_pump(&mut harness, 0.25);
     assert_eq!(
@@ -1431,9 +1431,9 @@ fn test_native_tooltip_pointer_down_inside_suppresses_focus_even_when_ignore_non
 
     // 1. LMB down on trigger sets pointer_down_inside = true; native focus during pointerdown MUST be suppressed
     //    even though ignore_non_keyboard_focus == false
-    harness.dispatch(UiEvent::PointerDown(
+    harness.dispatch(UiEvent::untimed(blitz_traits::events::UiEventData::PointerDown(
         blitz_test_harness::mouse_pointer_event(tx, ty),
-    ));
+    )));
     drain_polls_and_resolve(&mut harness);
     // Explicitly drive focus while pointer is still down if Blitz defers focus to pointerup/click
     focus_node(&mut harness, "#tt-d-trigger");
@@ -1446,8 +1446,8 @@ fn test_native_tooltip_pointer_down_inside_suppresses_focus_even_when_ignore_non
     assert!(harness.query("#tt-d-content").is_none());
 
     // 2. Release LMB outside trigger -> document pointerup observer resets pointer_down_inside cleanly
-    harness.dispatch(UiEvent::PointerUp(blitz_test_harness::mouse_pointer_event(
-        5.0, 5.0,
+    harness.dispatch(UiEvent::untimed(blitz_traits::events::UiEventData::PointerUp(
+        blitz_test_harness::mouse_pointer_event(5.0, 5.0),
     )));
     drain_polls_and_resolve(&mut harness);
     advance_frame_and_pump(&mut harness, 0.02);

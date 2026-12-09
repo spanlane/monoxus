@@ -1976,8 +1976,8 @@ fn fm_ovl_1_and_fm_ovl_8_toast_ime_escape_and_nested_dialog_escape_coordination(
         state: KeyState::Released,
         text: None,
     };
-    harness.dispatch(UiEvent::KeyDown(ime_down));
-    harness.dispatch(UiEvent::KeyUp(ime_up));
+    harness.dispatch(UiEvent::untimed(blitz_traits::events::UiEventData::KeyDown(ime_down)));
+    harness.dispatch(UiEvent::untimed(blitz_traits::events::UiEventData::KeyUp(ime_up)));
     crate::common::native_fixture::drain_polls_and_resolve(&mut harness);
     assert_eq!(
         harness.attr(&toast_sel, "data-state").as_deref(),

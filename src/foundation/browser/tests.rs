@@ -164,7 +164,7 @@ mod native_tests {
     use blitz_dom::{Attribute, BaseDocument, DocumentConfig, LocalName, QualName, ns};
     use blitz_traits::events::{
         BlitzKeyEvent, BlitzPointerEvent, BlitzPointerId, KeyState, MouseEventButton,
-        MouseEventButtons, PointerCoords, PointerDetails, UiEvent,
+        MouseEventButtons, PointerCoords, PointerDetails, UiEvent, UiEventData,
     };
     use keyboard_types::{Code, Key, Location, Modifiers};
     use oxidase::dom::Document;
@@ -385,7 +385,7 @@ mod native_tests {
             trans_clone.borrow_mut().push(is_kb);
         });
 
-        doc.handle_ui_event(UiEvent::KeyDown(BlitzKeyEvent {
+        doc.handle_ui_event(UiEvent::untimed(UiEventData::KeyDown(BlitzKeyEvent {
             key: Key::Character("Tab".into()),
             code: Code::Tab,
             modifiers: Modifiers::empty(),
@@ -394,13 +394,13 @@ mod native_tests {
             is_composing: false,
             state: KeyState::Pressed,
             text: None,
-        }));
-        doc.handle_ui_event(UiEvent::PointerDown(mk_pe(
+        })));
+        doc.handle_ui_event(UiEvent::untimed(UiEventData::PointerDown(mk_pe(
             10.0,
             10.0,
             MouseEventButtons::Primary,
-        )));
-        doc.handle_ui_event(UiEvent::KeyDown(BlitzKeyEvent {
+        ))));
+        doc.handle_ui_event(UiEvent::untimed(UiEventData::KeyDown(BlitzKeyEvent {
             key: Key::Character("a".into()),
             code: Code::KeyA,
             modifiers: Modifiers::empty(),
@@ -409,17 +409,17 @@ mod native_tests {
             is_composing: false,
             state: KeyState::Pressed,
             text: None,
-        }));
-        doc.handle_ui_event(UiEvent::PointerMove(mk_pe(
+        })));
+        doc.handle_ui_event(UiEvent::untimed(UiEventData::PointerMove(mk_pe(
             20.0,
             20.0,
             MouseEventButtons::None,
-        )));
+        ))));
 
         assert_eq!(*transitions.borrow(), vec![true, false, true, false]);
 
         guard.stop();
-        doc.handle_ui_event(UiEvent::KeyDown(BlitzKeyEvent {
+        doc.handle_ui_event(UiEvent::untimed(UiEventData::KeyDown(BlitzKeyEvent {
             key: Key::Character("b".into()),
             code: Code::KeyB,
             modifiers: Modifiers::empty(),
@@ -428,7 +428,7 @@ mod native_tests {
             is_composing: false,
             state: KeyState::Pressed,
             text: None,
-        }));
+        })));
         assert_eq!(transitions.borrow().len(), 4);
     }
 }

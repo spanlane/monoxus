@@ -1407,8 +1407,8 @@ fn fm_cbx_6_and_7_drag_threshold_and_closed_backspace_open() {
     let (x, y) = harness.center_of("#fm6-opt-a");
     let down_ev = blitz_test_harness::mouse_pointer_event(x, y);
     let up_ev = blitz_test_harness::mouse_pointer_event(x + 12.0, y);
-    harness.dispatch(UiEvent::PointerDown(down_ev));
-    harness.dispatch(UiEvent::PointerUp(up_ev));
+    harness.dispatch(UiEvent::untimed(blitz_traits::events::UiEventData::PointerDown(down_ev)));
+    harness.dispatch(UiEvent::untimed(blitz_traits::events::UiEventData::PointerUp(up_ev)));
     drain_polls_and_resolve(&mut harness);
     assert_eq!(harness.text_content("#fm6-val"), "none");
     assert_eq!(
@@ -1689,7 +1689,10 @@ fn fm_ovl_6_combobox_presence_retains_dom_during_exit_and_defers_complete() {
         use blitz_dom::Document as _;
         harness.doc.poll(None);
         let t = harness.time();
-        harness.doc.inner_mut().resolve(t);
+        let mut doc = harness.doc.inner_mut();
+        let ts = (doc.time_origin() + std::time::Duration::from_secs_f64(t.max(0.0)))
+            .max(doc.frame_time());
+        doc.resolve_frame(ts);
     }
     assert!(harness.query("#fm6p-content").is_some());
     assert_eq!(
@@ -1867,8 +1870,8 @@ fn fm_w1_guard_combobox_trigger_ime_and_custom_id_single_lifo_entry() {
             state: KeyState::Released,
             text: None,
         };
-        harness.dispatch(UiEvent::KeyDown(down));
-        harness.dispatch(UiEvent::KeyUp(up));
+        harness.dispatch(UiEvent::untimed(blitz_traits::events::UiEventData::KeyDown(down)));
+        harness.dispatch(UiEvent::untimed(blitz_traits::events::UiEventData::KeyUp(up)));
         drain_polls_and_resolve(&mut harness);
         advance_frame_and_pump(&mut harness, 0.02);
         assert_eq!(
@@ -2126,9 +2129,11 @@ fn send_backspace_and_pump<D: blitz_dom::Document>(harness: &mut blitz_test_harn
         use blitz_traits::events::{BlitzKeyEvent, KeyState, UiEvent};
         use keyboard_types::{Location, Modifiers};
 
-        harness.dispatch(UiEvent::AppleStandardKeybinding(SmolStr::new(
-            "deleteBackward:",
-        )));
+        harness.dispatch(UiEvent::untimed(
+            blitz_traits::events::UiEventData::AppleStandardKeybinding(SmolStr::new(
+                "deleteBackward:",
+            )),
+        ));
         let up_event = BlitzKeyEvent {
             key: Key::Named(NamedKey::Backspace),
             code: Code::Backspace,
@@ -2139,7 +2144,7 @@ fn send_backspace_and_pump<D: blitz_dom::Document>(harness: &mut blitz_test_harn
             state: KeyState::Released,
             text: None,
         };
-        harness.dispatch(UiEvent::KeyUp(up_event));
+        harness.dispatch(UiEvent::untimed(blitz_traits::events::UiEventData::KeyUp(up_event)));
         drain_polls_and_resolve(harness);
         oxidase::frame::tick(std::time::Duration::from_millis(16));
         drain_polls_and_resolve(harness);
@@ -2729,7 +2734,10 @@ fn fm_cbx_u1_query_freeze_preserves_filtered_items_during_presence_exit() {
         use blitz_dom::Document as _;
         harness.doc.poll(None);
         let t = harness.time();
-        harness.doc.inner_mut().resolve(t);
+        let mut doc = harness.doc.inner_mut();
+        let ts = (doc.time_origin() + std::time::Duration::from_secs_f64(t.max(0.0)))
+            .max(doc.frame_time());
+        doc.resolve_frame(ts);
     }
     assert!(harness.query("#u1-qf-content").is_some());
     assert!(harness.query("#u1-qf-opt-apple").is_none());
@@ -2806,7 +2814,7 @@ fn fm_cbx_u1_highlight_item_on_hover_false_and_empty_as_child() {
     // Moving pointer over item with highlight_item_on_hover = false must NOT highlight it
     let (x, y) = harness.center_of("#u1-hov-opt-a");
     let move_ev = blitz_test_harness::mouse_pointer_event(x, y);
-    harness.dispatch(UiEvent::PointerMove(move_ev));
+    harness.dispatch(UiEvent::untimed(blitz_traits::events::UiEventData::PointerMove(move_ev)));
     drain_polls_and_resolve(&mut harness);
     assert_eq!(harness.attr("#u1-hov-opt-a", "data-highlighted"), None);
     assert_eq!(

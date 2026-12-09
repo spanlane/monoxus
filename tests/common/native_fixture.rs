@@ -71,7 +71,10 @@ pub fn drain_polls_and_resolve<D: Document>(harness: &mut Harness<D>) {
         }
     }
     let time = harness.time();
-    harness.doc.inner_mut().resolve(time);
+    let mut doc = harness.doc.inner_mut();
+    let ts = (doc.time_origin() + std::time::Duration::from_secs_f64(time.max(0.0)))
+        .max(doc.frame_time());
+    doc.resolve_frame(ts);
 }
 
 /// Advances simulated animation clock by `dt_seconds`, flushes queued native animation and
@@ -96,8 +99,8 @@ pub fn click_and_pump<D: Document>(harness: &mut Harness<D>, selector: &str) {
 /// Interaction Helper: Clicks at page coordinates `(x, y)`, dispatching capture event and then pumping layout.
 pub fn click_at_and_pump<D: Document>(harness: &mut Harness<D>, x: f32, y: f32) {
     let event = blitz_test_harness::mouse_pointer_event(x, y);
-    harness.dispatch(UiEvent::PointerDown(event.clone()));
-    harness.dispatch(UiEvent::PointerUp(event));
+    harness.dispatch(UiEvent::untimed(blitz_traits::events::UiEventData::PointerDown(event.clone())));
+    harness.dispatch(UiEvent::untimed(blitz_traits::events::UiEventData::PointerUp(event)));
     drain_polls_and_resolve(harness);
     oxidase::frame::tick(std::time::Duration::from_millis(16));
     drain_polls_and_resolve(harness);
@@ -143,8 +146,8 @@ pub fn send_key_and_pump_with<D: Document>(
         text: None,
     };
 
-    harness.dispatch(UiEvent::KeyDown(down_event));
-    harness.dispatch(UiEvent::KeyUp(up_event));
+    harness.dispatch(UiEvent::untimed(blitz_traits::events::UiEventData::KeyDown(down_event)));
+    harness.dispatch(UiEvent::untimed(blitz_traits::events::UiEventData::KeyUp(up_event)));
     drain_polls_and_resolve(harness);
     oxidase::frame::tick(std::time::Duration::from_millis(16));
     drain_polls_and_resolve(harness);

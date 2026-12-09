@@ -867,8 +867,8 @@ mod native_tests {
             state: KeyState::Released,
             text: None,
         };
-        harness.dispatch(UiEvent::KeyDown(ime_down));
-        harness.dispatch(UiEvent::KeyUp(ime_up));
+        harness.dispatch(UiEvent::untimed(blitz_traits::events::UiEventData::KeyDown(ime_down)));
+        harness.dispatch(UiEvent::untimed(blitz_traits::events::UiEventData::KeyUp(ime_up)));
         drain_polls_and_resolve(&mut harness);
         advance_frame_and_pump(&mut harness, 0.02);
         assert!(harness.query("#nav-inner-pop-content").is_some());

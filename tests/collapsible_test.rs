@@ -918,8 +918,12 @@ mod native_tests {
         let raw_click = |harness: &mut blitz_test_harness::Harness<dioxus_native_dom::DioxusDocument>| {
             let (x, y) = harness.center_of("#apm-col-trig");
             let event = blitz_test_harness::mouse_pointer_event(x, y);
-            harness.dispatch(blitz_traits::events::UiEvent::PointerDown(event.clone()));
-            harness.dispatch(blitz_traits::events::UiEvent::PointerUp(event));
+            harness.dispatch(blitz_traits::events::UiEvent::untimed(
+                blitz_traits::events::UiEventData::PointerDown(event.clone()),
+            ));
+            harness.dispatch(blitz_traits::events::UiEvent::untimed(
+                blitz_traits::events::UiEventData::PointerUp(event),
+            ));
             drain_polls_and_resolve(harness);
         };
 

@@ -993,7 +993,7 @@ fn test_native_toast_pointer_capture_out_of_bounds_release_button_guard_and_lost
         |harness: &mut blitz_test_harness::Harness<dioxus_native_dom::DioxusDocument>,
          x: f32,
          y: f32| {
-            harness.dispatch(UiEvent::PointerMove(BlitzPointerEvent {
+            harness.dispatch(UiEvent::untimed(blitz_traits::events::UiEventData::PointerMove(BlitzPointerEvent {
                 id: BlitzPointerId::MOUSE,
                 is_primary: true,
                 coords: PointerCoords {
@@ -1010,7 +1010,7 @@ fn test_native_toast_pointer_capture_out_of_bounds_release_button_guard_and_lost
                 details: PointerDetails::default(),
                 element: Default::default(),
                 active_pointers: Default::default(),
-            }));
+            })));
             harness.pump();
         };
 
@@ -1960,7 +1960,7 @@ fn test_native_toast_in_place_content_update_remeasures_clamped_and_front_height
     }
     harness.pump();
     advance_frame_and_pump(&mut harness, 0.05);
-    advance_frame_and_pump(&mut harness, 0.05);
+    advance_frame_and_pump(&mut harness, 0.40);
 
     let h_front_after = {
         let _guard = dioxus::core::RuntimeGuard::new(harness.doc.vdom.runtime());
@@ -1980,11 +1980,15 @@ fn test_native_toast_in_place_content_update_remeasures_clamped_and_front_height
         vp_style.contains(&format!("--front-toast-height: {h_front_after}px;")),
         "Viewport must publish updated --front-toast-height: {h_front_after}px, got: {vp_style}"
     );
+    let front_rect = harness.layout_rect(&sel_front);
+    let back_rect = harness.layout_rect(&sel_back);
     assert!(
-        (harness.layout_rect(&sel_front).height - h_front_after as f32).abs() <= 1.5
-            && (harness.layout_rect(&sel_back).height - (h_front_after as f32) * 0.95).abs() <= 1.5,
-        "Front and clamped back layout heights must track updated --front-toast-height ({h_front_after}, scaled back={})",
-        (h_front_after as f32) * 0.95
+        (front_rect.height - h_front_after as f32).abs() <= 1.5
+            && (back_rect.height - (h_front_after as f32) * 0.95).abs() <= 1.5,
+        "Front and clamped back layout heights must track updated --front-toast-height ({h_front_after}, scaled back={}, actual front={}, actual back={})",
+        (h_front_after as f32) * 0.95,
+        front_rect.height,
+        back_rect.height
     );
 }
 

@@ -152,21 +152,21 @@ mod native_tests {
         x: f32,
         y: f32,
     ) {
-        harness.dispatch(UiEvent::PointerDown(make_pointer_event(
+        harness.dispatch(UiEvent::untimed(blitz_traits::events::UiEventData::PointerDown(make_pointer_event(
             BlitzPointerId::MOUSE,
             x,
             y,
             MouseEventButton::Secondary,
             MouseEventButtons::Secondary,
-        )));
+        ))));
         drain_polls_and_resolve(harness);
-        harness.dispatch(UiEvent::PointerUp(make_pointer_event(
+        harness.dispatch(UiEvent::untimed(blitz_traits::events::UiEventData::PointerUp(make_pointer_event(
             BlitzPointerId::MOUSE,
             x,
             y,
             MouseEventButton::Secondary,
             MouseEventButtons::empty(),
-        )));
+        ))));
         drain_polls_and_resolve(harness);
         advance_frame_and_pump(harness, 0.02);
         advance_frame_and_pump(harness, 0.02);
@@ -348,33 +348,33 @@ mod native_tests {
         let ty = rect_b.y + 24.0;
 
         // Touch down followed by pointer move cancels long press
-        harness.dispatch(UiEvent::PointerDown(make_pointer_event(
+        harness.dispatch(UiEvent::untimed(blitz_traits::events::UiEventData::PointerDown(make_pointer_event(
             BlitzPointerId::finger(1),
             tx,
             ty,
             MouseEventButton::Main,
             MouseEventButtons::Primary,
-        )));
+        ))));
         harness.pump();
-        harness.dispatch(UiEvent::PointerMove(make_pointer_event(
+        harness.dispatch(UiEvent::untimed(blitz_traits::events::UiEventData::PointerMove(make_pointer_event(
             BlitzPointerId::finger(1),
             tx + 12.0,
             ty + 4.0,
             MouseEventButton::Main,
             MouseEventButtons::Primary,
-        )));
+        ))));
         std::thread::sleep(std::time::Duration::from_millis(740));
         advance_frame_and_pump(&mut harness, 0.02);
         assert!(harness.query("#cm-content-b").is_none());
 
         // Clean touch long press without moving opens after 700ms (`CM-5`)
-        harness.dispatch(UiEvent::PointerDown(make_pointer_event(
+        harness.dispatch(UiEvent::untimed(blitz_traits::events::UiEventData::PointerDown(make_pointer_event(
             BlitzPointerId::finger(2),
             tx,
             ty,
             MouseEventButton::Main,
             MouseEventButtons::Primary,
-        )));
+        ))));
         harness.pump();
         std::thread::sleep(std::time::Duration::from_millis(740));
         advance_frame_and_pump(&mut harness, 0.02);

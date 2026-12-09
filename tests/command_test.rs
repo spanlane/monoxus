@@ -965,7 +965,9 @@ mod native_tests {
             state: blitz_traits::events::KeyState::Pressed,
             text: None,
         };
-        harness.dispatch(blitz_traits::events::UiEvent::KeyDown(composing_down));
+        harness.dispatch(blitz_traits::events::UiEvent::untimed(
+            blitz_traits::events::UiEventData::KeyDown(composing_down),
+        ));
         drain_polls_and_resolve(&mut harness);
         assert_eq!(
             harness.attr("#link-counts", "data-select").as_deref(),

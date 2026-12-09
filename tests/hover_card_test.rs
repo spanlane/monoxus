@@ -501,23 +501,23 @@ mod native_tests {
         };
 
         // Drag across text inside HoverCardContent and release outside
-        harness.dispatch(UiEvent::PointerDown(make_ptr(
+        harness.dispatch(UiEvent::untimed(blitz_traits::events::UiEventData::PointerDown(make_ptr(
             start_x,
             mid_y,
             MouseEventButtons::Primary,
-        )));
+        ))));
         harness.pump();
-        harness.dispatch(UiEvent::PointerMove(make_ptr(
+        harness.dispatch(UiEvent::untimed(blitz_traits::events::UiEventData::PointerMove(make_ptr(
             end_x,
             mid_y,
             MouseEventButtons::Primary,
-        )));
+        ))));
         harness.pump();
-        harness.dispatch(UiEvent::PointerUp(make_ptr(
+        harness.dispatch(UiEvent::untimed(blitz_traits::events::UiEventData::PointerUp(make_ptr(
             5.0,
             5.0,
             MouseEventButtons::None,
-        )));
+        ))));
         advance_frame_and_pump(&mut harness, 0.05);
 
         if harness.base().has_text_selection() {

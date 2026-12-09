@@ -106,8 +106,12 @@ fn test_native_accordion_height_transition_lifecycle() {
 fn raw_click_frame_zero(harness: &mut blitz_test_harness::Harness<dioxus_native_dom::DioxusDocument>, selector: &str) {
     let (x, y) = harness.center_of(selector);
     let event = blitz_test_harness::mouse_pointer_event(x, y);
-    harness.dispatch(blitz_traits::events::UiEvent::PointerDown(event.clone()));
-    harness.dispatch(blitz_traits::events::UiEvent::PointerUp(event));
+    harness.dispatch(blitz_traits::events::UiEvent::untimed(
+        blitz_traits::events::UiEventData::PointerDown(event.clone()),
+    ));
+    harness.dispatch(blitz_traits::events::UiEvent::untimed(
+        blitz_traits::events::UiEventData::PointerUp(event),
+    ));
     drain_polls_and_resolve(harness);
 }
 

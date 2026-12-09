@@ -552,19 +552,19 @@ mod native_w2_scroll_tests {
         let (thumb_x, thumb_y) = harness.center_of("#scr-rc-th-y");
 
         // 1. Right-click (Secondary mouse button) on the thumb
-        harness.dispatch(UiEvent::PointerDown(make_mouse_pointer_event(
+        harness.dispatch(UiEvent::untimed(blitz_traits::events::UiEventData::PointerDown(make_mouse_pointer_event(
             thumb_x,
             thumb_y,
             MouseEventButton::Secondary,
             MouseEventButtons::Secondary,
-        )));
+        ))));
         drain_polls_and_resolve(&mut harness);
-        harness.dispatch(UiEvent::PointerUp(make_mouse_pointer_event(
+        harness.dispatch(UiEvent::untimed(blitz_traits::events::UiEventData::PointerUp(make_mouse_pointer_event(
             thumb_x,
             thumb_y,
             MouseEventButton::Secondary,
             MouseEventButtons::empty(),
-        )));
+        ))));
         drain_polls_and_resolve(&mut harness);
 
         let scroll_after_right_click: f64 = harness

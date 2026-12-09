@@ -557,8 +557,8 @@ mod native_tests {
             state: KeyState::Released,
             text: None,
         };
-        harness.dispatch(UiEvent::KeyDown(down));
-        harness.dispatch(UiEvent::KeyUp(up));
+        harness.dispatch(UiEvent::untimed(blitz_traits::events::UiEventData::KeyDown(down)));
+        harness.dispatch(UiEvent::untimed(blitz_traits::events::UiEventData::KeyUp(up)));
         drain_polls_and_resolve(harness);
         oxidase::frame::tick(std::time::Duration::from_millis(16));
         drain_polls_and_resolve(harness);

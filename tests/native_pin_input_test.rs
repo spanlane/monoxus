@@ -20,7 +20,9 @@ use monoxus::pin_input::*;
 fn send_arrow_left_and_pump<D: blitz_dom::Document>(harness: &mut blitz_test_harness::Harness<D>) {
     #[cfg(target_os = "macos")]
     {
-        harness.dispatch(UiEvent::AppleStandardKeybinding(SmolStr::new("moveLeft:")));
+        harness.dispatch(UiEvent::untimed(
+            blitz_traits::events::UiEventData::AppleStandardKeybinding(SmolStr::new("moveLeft:")),
+        ));
         let up_event = BlitzKeyEvent {
             key: Key::Named(NamedKey::ArrowLeft),
             code: Code::ArrowLeft,
@@ -31,7 +33,7 @@ fn send_arrow_left_and_pump<D: blitz_dom::Document>(harness: &mut blitz_test_har
             state: KeyState::Released,
             text: None,
         };
-        harness.dispatch(UiEvent::KeyUp(up_event));
+        harness.dispatch(UiEvent::untimed(blitz_traits::events::UiEventData::KeyUp(up_event)));
         drain_polls_and_resolve(harness);
         oxidase::frame::tick(std::time::Duration::from_millis(16));
         drain_polls_and_resolve(harness);
@@ -46,9 +48,11 @@ fn send_arrow_left_and_pump<D: blitz_dom::Document>(harness: &mut blitz_test_har
 fn send_backspace_and_pump<D: blitz_dom::Document>(harness: &mut blitz_test_harness::Harness<D>) {
     #[cfg(target_os = "macos")]
     {
-        harness.dispatch(UiEvent::AppleStandardKeybinding(SmolStr::new(
-            "deleteBackward:",
-        )));
+        harness.dispatch(UiEvent::untimed(
+            blitz_traits::events::UiEventData::AppleStandardKeybinding(SmolStr::new(
+                "deleteBackward:",
+            )),
+        ));
         let up_event = BlitzKeyEvent {
             key: Key::Named(NamedKey::Backspace),
             code: Code::Backspace,
@@ -59,7 +63,7 @@ fn send_backspace_and_pump<D: blitz_dom::Document>(harness: &mut blitz_test_harn
             state: KeyState::Released,
             text: None,
         };
-        harness.dispatch(UiEvent::KeyUp(up_event));
+        harness.dispatch(UiEvent::untimed(blitz_traits::events::UiEventData::KeyUp(up_event)));
         drain_polls_and_resolve(harness);
         oxidase::frame::tick(std::time::Duration::from_millis(16));
         drain_polls_and_resolve(harness);
@@ -82,7 +86,7 @@ fn send_paste_and_pump<D: blitz_dom::Document>(
     harness: &mut blitz_test_harness::Harness<D>,
     text: &str,
 ) {
-    harness.dispatch(UiEvent::Paste(text.to_string()));
+    harness.dispatch(UiEvent::untimed(blitz_traits::events::UiEventData::Paste(text.to_string())));
     drain_polls_and_resolve(harness);
     oxidase::frame::tick(std::time::Duration::from_millis(16));
     drain_polls_and_resolve(harness);
@@ -709,29 +713,29 @@ fn drag_across_points<D: blitz_dom::Document>(
 ) {
     assert!(!points.is_empty());
     let (sx, sy) = points[0];
-    harness.dispatch(UiEvent::PointerDown(make_mouse_pointer_event(
+    harness.dispatch(UiEvent::untimed(blitz_traits::events::UiEventData::PointerDown(make_mouse_pointer_event(
         sx,
         sy,
         MouseEventButton::Main,
         MouseEventButtons::Primary,
-    )));
+    ))));
     pump_pointer_step(harness);
     for &(mx, my) in &points[1..] {
-        harness.dispatch(UiEvent::PointerMove(make_mouse_pointer_event(
+        harness.dispatch(UiEvent::untimed(blitz_traits::events::UiEventData::PointerMove(make_mouse_pointer_event(
             mx,
             my,
             MouseEventButton::Main,
             MouseEventButtons::Primary,
-        )));
+        ))));
         pump_pointer_step(harness);
     }
     let (ex, ey) = *points.last().unwrap();
-    harness.dispatch(UiEvent::PointerUp(make_mouse_pointer_event(
+    harness.dispatch(UiEvent::untimed(blitz_traits::events::UiEventData::PointerUp(make_mouse_pointer_event(
         ex,
         ey,
         MouseEventButton::Main,
         MouseEventButtons::empty(),
-    )));
+    ))));
     pump_pointer_step(harness);
 }
 
