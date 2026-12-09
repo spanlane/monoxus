@@ -30,7 +30,7 @@ pub fn SliderTickLabel(props: SliderTickLabelProps) -> Element {
     let attrs = ctx.0.tick_label_attrs(props.value, props.position);
     let label_id = props.id.unwrap_or_else(|| attrs.id().to_string());
 
-    let base_style = attrs.style();
+    let base_style = super::format_slider_positioning_style(attrs.style(), false);
     let mut base = Vec::with_capacity(9);
     base.push(Attribute::new("id", label_id, None, false));
     if !base_style.is_empty() {

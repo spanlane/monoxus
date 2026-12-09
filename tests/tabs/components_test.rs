@@ -211,3 +211,43 @@ fn native_tabs_post_mount_props_and_custom_content_id_aria_controls() {
         "FM-W2-TAB: activated tab2 trigger must point aria-controls to custom-panel-2"
     );
 }
+
+#[cfg(feature = "native")]
+#[test]
+fn p1_tabs_content_mount_guard_uses_namespaced_style_after_user_style() {
+    use crate::common::native_fixture::*;
+
+    #[component]
+    fn TabsMountGuardStyleScenario() -> Element {
+        rsx! {
+            TabsRoot {
+                default_value: "tab1".to_string(),
+                TabsList {
+                    TabsTrigger { id: "p1-tab-1".to_string(), value: "tab1".to_string(), "Tab 1" }
+                    TabsTrigger { id: "p1-tab-2".to_string(), value: "tab2".to_string(), "Tab 2" }
+                }
+                TabsContent {
+                    id: "p1-panel-1".to_string(),
+                    value: "tab1".to_string(),
+                    style: "color: red;".to_string(),
+                    "Panel 1"
+                }
+            }
+        }
+    }
+
+    let _lock = NATIVE_TEST_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+    let mut harness = mount_native_scenario(TabsMountGuardStyleScenario);
+
+    // After frame advance, mount guard lifts cleanly while consumer `style` stays intact
+    advance_frame_and_pump(&mut harness, 0.05);
+    let style = harness.attr("#p1-panel-1", "style").unwrap_or_default();
+    assert!(
+        style.contains("color: red"),
+        "consumer style must remain intact after TabsContent mount guard lifts, got: {style}"
+    );
+    assert!(
+        !style.contains("animation-name: none"),
+        "TabsContent mount guard must clear after frame advance, got: {style}"
+    );
+}

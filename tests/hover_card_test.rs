@@ -941,8 +941,21 @@ mod native_tests {
             *branches_out.borrow()
         );
 
-        // H-5: Open HoverCardContent under active modal pointer lock must emit `pointer-events: auto;`.
-        let style = harness.attr("#hc-rtl-content", "style").unwrap_or_default();
+        // H-5: Open HoverCardContent under active modal pointer lock must emit `pointer-events: auto;`
+        // via namespaced `Some("style")` (reflected in Blitz live `style_attribute`).
+        let style = {
+            let nid = harness.node("#hc-rtl-content");
+            let base = harness.base();
+            let node = base.get_node(nid).unwrap();
+            let mut css = String::new();
+            if let Some(block) = node
+                .element_data()
+                .and_then(|el| el.style_attribute.as_ref())
+            {
+                let _ = block.read_with(&node.guard().read()).to_css(&mut css);
+            }
+            css
+        };
         assert!(
             style.contains("pointer-events: auto;"),
             "H-5: HoverCardContent must emit `pointer-events: auto;` under modal pointer lock, got: {style}"

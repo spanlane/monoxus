@@ -316,7 +316,7 @@ where
         .is_some_and(|s| s.contains("pointer-events:"));
     if !is_open || content.data_state() == &DataState::Closed {
         style_parts.push("pointer-events: none;");
-    } else if runtime.should_force_pointer_events_auto() && !has_pointer_events {
+    } else if !has_pointer_events {
         style_parts.push("pointer-events: auto;");
     }
     let base_style = join_styles(style_parts).unwrap_or_default();
@@ -325,6 +325,7 @@ where
         DataState::Open => "open",
         _ => "closed",
     };
+    let active_dir = crate::foundation::shared::use_active_direction_context().map(|d| d.as_str());
 
     let attrs_with_part = match spec.extra_data_attr {
         Some(part_attr) => merge_attributes_with_part(spec.attributes, part_attr),
@@ -372,12 +373,19 @@ where
         attrs_with_part,
     );
 
+    let has_custom_dir = merged
+        .rest
+        .iter()
+        .any(|a| a.namespace.is_none() && a.name == "dir");
+    let surface_dir = (!has_custom_dir).then_some(active_dir).flatten();
+
     let mut mount_cb = runtime.mount_content();
     let mut keydown_cb = runtime.escape_keydown();
 
     let inner = rsx! {
         div {
             id: "{content_id}",
+            dir: surface_dir,
             role: resolved_role,
             aria_modal: content.aria_modal(),
             aria_labelledby: labelledby.as_deref(),
@@ -410,6 +418,7 @@ where
         rsx! {
             div {
                 id: "{wrapper_id}",
+                dir: active_dir,
                 "data-monoxus-floating-content-wrapper": "",
                 style: "{ws}",
                 {inner}
@@ -591,8 +600,12 @@ pub fn PopoverContent(props: PopoverContentProps) -> Element {
     }
 
     let wrapper_style = runtime.wrapper_style();
-    let css_vars = runtime.content_css_custom_properties();
     let is_measuring = runtime.content_readiness() == FloatingReadiness::Measuring;
+    let css_vars = if is_measuring {
+        String::new()
+    } else {
+        runtime.content_css_custom_properties()
+    };
 
     let title_id = (ctx.title_id)();
     let desc_id = (ctx.description_id)();
@@ -613,27 +626,32 @@ pub fn PopoverContent(props: PopoverContentProps) -> Element {
     let is_closed_state = *content.data_state() == DataState::Closed;
     let is_hidden = !force_mount && runtime.is_hidden();
 
-    let mut style_parts: Vec<&str> = Vec::with_capacity(3);
+    let mut style_parts: Vec<&str> = Vec::with_capacity(4);
     if !css_vars.trim().is_empty() {
         style_parts.push(css_vars.as_str());
+    }
+    #[cfg(not(target_arch = "wasm32"))]
+    if is_measuring {
+        style_parts.push("animation-name: none;");
+        style_parts.push("opacity: 0;");
     }
     let has_pointer_events = style
         .as_deref()
         .is_some_and(|s| s.contains("pointer-events:"));
-    if is_measuring {
-        style_parts.push("animation: none; opacity: 0; pointer-events: none;");
-    } else if !is_open || is_closed_state {
+    if is_measuring || !is_open || is_closed_state {
         style_parts.push("pointer-events: none;");
-    } else if runtime.should_force_pointer_events_auto() && !has_pointer_events {
+    } else if !has_pointer_events {
         style_parts.push("pointer-events: auto;");
     }
     let base_style = join_styles(style_parts);
+    let active_dir = crate::foundation::shared::use_active_direction_context().map(|d| d.as_str());
 
     let mut mount_cb = runtime.mount_content();
     let mut keydown_cb = runtime.escape_keydown();
 
-    let mut wrapper_props = Vec::with_capacity(4);
+    let mut wrapper_props = Vec::with_capacity(5);
     wrapper_props.push(Attribute::new("id", wrapper_id, None, false));
+    push_attr_opt(&mut wrapper_props, "dir", active_dir);
     wrapper_props.push(Attribute::new(
         "data-monoxus-floating-content-wrapper",
         "",
@@ -647,13 +665,19 @@ pub fn PopoverContent(props: PopoverContentProps) -> Element {
         wrapper_props.push(Attribute::new("hidden", true, None, false));
     }
 
-    let mut base = Vec::with_capacity(17);
+    let mut base = Vec::with_capacity(20);
     base.push(Attribute::new("id", content_id, None, false));
+    push_attr_opt(&mut base, "dir", active_dir);
     base.push(Attribute::new("role", resolved_role, None, false));
     base.push(Attribute::new("aria-modal", aria_modal, None, false));
     push_attr_opt(&mut base, "aria-labelledby", labelledby);
     push_attr_opt(&mut base, "aria-describedby", describedby);
     push_attr_opt(&mut base, "style", base_style);
+    #[cfg(target_arch = "wasm32")]
+    if is_measuring {
+        base.push(Attribute::new("animation-name", "none", Some("style"), false));
+        base.push(Attribute::new("opacity", "0", Some("style"), false));
+    }
     base.push(Attribute::new("data-state", data_state, None, false));
     base.push(Attribute::new("data-side", data_side, None, false));
     base.push(Attribute::new("data-align", data_align, None, false));

@@ -91,6 +91,16 @@ pub fn CommandRoot(props: CommandRootProps) -> Element {
     let recompute_request_rev = use_signal(|| 0_u64);
     let search = use_signal(String::new);
     let has_explicit_default = props.default_value.is_some();
+    let has_explicit_initial_value = use_hook(|| {
+        props
+            .value
+            .as_deref()
+            .is_some_and(|v| !v.trim().is_empty())
+            || props
+                .default_value
+                .as_deref()
+                .is_some_and(|v| !v.trim().is_empty())
+    });
     let value_ctl = use_controllable_signal_config(
         ControllableConfig::new(props.value, props.default_value.unwrap_or_default())
             .with_explicit_default(has_explicit_default)
@@ -254,7 +264,7 @@ pub fn CommandRoot(props: CommandRootProps) -> Element {
             let current = ctx_for_init.value.peek().clone();
             if !current.is_empty() {
                 ctx_for_init.has_scrolled_initially.set(true);
-                if !*ctx_for_init.disable_initial_scroll.peek() {
+                if has_explicit_initial_value && !*ctx_for_init.disable_initial_scroll.peek() {
                     ctx_for_init.scroll_selected_into_view(&current);
                 }
             }

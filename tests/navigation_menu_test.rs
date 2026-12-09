@@ -1063,4 +1063,126 @@ mod native_tests {
             "H-4a: Clicking NavigationMenuLink inside NavigationMenuSub must dismiss enclosing NavigationMenuRoot"
         );
     }
+
+    #[test]
+    fn p1_navigation_menu_content_and_viewport_reopen_clears_pointer_events() {
+        let _lock = NATIVE_TEST_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+
+        #[component]
+        fn NavPointerEventsScenario() -> Element {
+            let mut val = use_signal(String::new);
+            let mut vp_val = use_signal(String::new);
+            rsx! {
+                div { style: "padding: 16px;",
+                    button {
+                        id: "p1-nm-toggle-inline",
+                        r#type: "button",
+                        style: "width: 80px; height: 24px;",
+                        onclick: move |_| {
+                            if val().is_empty() {
+                                val.set("one".to_string());
+                            } else {
+                                val.set(String::new());
+                            }
+                        },
+                        "Toggle Inline"
+                    }
+                    button {
+                        id: "p1-nm-toggle-vp",
+                        r#type: "button",
+                        style: "width: 80px; height: 24px;",
+                        onclick: move |_| {
+                            if vp_val().is_empty() {
+                                vp_val.set("vp1".to_string());
+                            } else {
+                                vp_val.set(String::new());
+                            }
+                        },
+                        "Toggle VP"
+                    }
+                    NavigationMenuRoot {
+                        id: "p1-nm-inline-root",
+                        value: Some(val()),
+                        on_value_change: move |next| val.set(next),
+                        NavigationMenuList {
+                            NavigationMenuItem {
+                                value: Some("one".to_string()),
+                                NavigationMenuTrigger { id: "p1-nm-inline-trig", "One" }
+                                NavigationMenuContent {
+                                    id: "p1-nm-inline-content",
+                                    force_mount: true,
+                                    style: "width: 180px; height: 80px;",
+                                    NavigationMenuLink { href: "#a", "Link A" }
+                                }
+                            }
+                        }
+                    }
+                    NavigationMenuRoot {
+                        id: "p1-nm-vp-root",
+                        value: Some(vp_val()),
+                        on_value_change: move |next| vp_val.set(next),
+                        NavigationMenuList {
+                            NavigationMenuItem {
+                                value: Some("vp1".to_string()),
+                                NavigationMenuTrigger { id: "p1-nm-vp-trig", "VP" }
+                                NavigationMenuContent {
+                                    id: "p1-nm-vp-content",
+                                    style: "width: 180px; height: 80px;",
+                                    NavigationMenuLink { href: "#b", "Link B" }
+                                }
+                            }
+                        }
+                        NavigationMenuViewport {
+                            id: "p1-nm-viewport",
+                            force_mount: true,
+                            style: "background: white;",
+                        }
+                    }
+                }
+            }
+        }
+
+        let mut harness = mount_native_scenario(NavPointerEventsScenario);
+        advance_frame_and_pump(&mut harness, 0.02);
+
+        // Initially closed: both inline content and viewport emit pointer-events: none via Some("style")
+        let inline_closed = harness
+            .attr("#p1-nm-inline-content", "style")
+            .unwrap_or_default();
+        assert!(
+            inline_closed.contains("pointer-events: none"),
+            "closed inline NavigationMenuContent must emit pointer-events: none, got: {inline_closed}"
+        );
+        let vp_closed = harness
+            .attr("#p1-nm-viewport", "style")
+            .unwrap_or_default();
+        assert!(
+            vp_closed.contains("pointer-events: none"),
+            "closed NavigationMenuViewport must emit pointer-events: none, got: {vp_closed}"
+        );
+
+        // Open inline menu -> pointer-events: none flips to pointer-events: auto (N-P0-05)
+        click_and_pump(&mut harness, "#p1-nm-toggle-inline");
+        advance_frame_and_pump(&mut harness, 0.02);
+
+        let inline_open = harness
+            .attr("#p1-nm-inline-content", "style")
+            .unwrap_or_default();
+        assert!(
+            inline_open.contains("pointer-events: auto") && !inline_open.contains("pointer-events: none"),
+            "reopened inline NavigationMenuContent must emit pointer-events: auto, got: {inline_open}"
+        );
+
+        // Open viewport menu -> pointer-events: none flips to pointer-events: auto (N-P0-05)
+        click_and_pump(&mut harness, "#p1-nm-toggle-vp");
+        advance_frame_and_pump(&mut harness, 0.02);
+
+        let vp_open = harness
+            .attr("#p1-nm-viewport", "style")
+            .unwrap_or_default();
+        assert!(
+            vp_open.contains("pointer-events: auto") && !vp_open.contains("pointer-events: none"),
+            "reopened NavigationMenuViewport must emit pointer-events: auto, got: {vp_open}"
+        );
+    }
 }

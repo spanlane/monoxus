@@ -212,6 +212,7 @@ pub fn merge_props_with_config(
     }
 
     let mut out = Vec::with_capacity(slots.len());
+    let mut style_props: Vec<Attribute> = Vec::new();
     for slot in slots {
         match slot {
             MergedSlot::Class => {
@@ -256,12 +257,16 @@ pub fn merge_props_with_config(
                     });
                 }
             }
+            MergedSlot::Scalar { attr, .. } if attr.namespace == Some("style") => {
+                style_props.push(attr);
+            }
             MergedSlot::Scalar { attr, .. } => {
                 out.push(attr);
             }
         }
     }
 
+    out.extend(style_props);
     out
 }
 
@@ -1166,5 +1171,36 @@ mod tests {
             &custom_cfg
         ));
         assert!(should_check_default_prevented("onclick", &custom_cfg));
+    }
+
+    #[test]
+    fn merge_props_orders_namespaced_style_after_unnamespaced_style_even_from_user() {
+        use super::merge_props;
+
+        let base = vec![
+            Attribute::new("id", "probe", None, false),
+            Attribute::new("opacity", "0", Some("style"), false),
+            Attribute::new("pointer-events", "none", Some("style"), false),
+        ];
+        let user = vec![Attribute::new("style", "color: red;", None, false)];
+
+        let merged = merge_props(base, user);
+        let style_idx = merged
+            .iter()
+            .position(|a| a.namespace.is_none() && a.name == "style")
+            .expect("merged must include user style attribute");
+        let opacity_idx = merged
+            .iter()
+            .position(|a| a.namespace == Some("style") && a.name == "opacity")
+            .expect("merged must include namespaced opacity");
+        let pe_idx = merged
+            .iter()
+            .position(|a| a.namespace == Some("style") && a.name == "pointer-events")
+            .expect("merged must include namespaced pointer-events");
+
+        assert!(
+            style_idx < opacity_idx && style_idx < pe_idx,
+            "namespaced Some(\"style\") props must always follow un-namespaced \"style\" (style={style_idx}, opacity={opacity_idx}, pointer-events={pe_idx})"
+        );
     }
 }

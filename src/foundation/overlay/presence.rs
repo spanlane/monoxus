@@ -24,6 +24,28 @@ fn extract_inline_style_property(inline_style: &str, property: &str) -> Option<S
     found
 }
 
+fn inline_fill_mode_holds_end(inline_style: &str) -> bool {
+    if let Some(fill) = extract_inline_style_property(inline_style, "animation-fill-mode") {
+        let mut parts = fill.split(',').peekable();
+        return parts.peek().is_some()
+            && parts.all(|part| {
+                let lower = part.trim().to_ascii_lowercase();
+                matches!(lower.as_str(), "forwards" | "both")
+            });
+    }
+    if let Some(anim) = extract_inline_style_property(inline_style, "animation") {
+        let mut layers = anim.split(',').peekable();
+        return layers.peek().is_some()
+            && layers.all(|layer| {
+                layer.split_ascii_whitespace().any(|tok| {
+                    let lower = tok.to_ascii_lowercase();
+                    matches!(lower.as_str(), "forwards" | "both")
+                })
+            });
+    }
+    false
+}
+
 fn restore_element_fill_mode(element_id: &str, prior_value: Option<&str>) {
     if element_id.is_empty() {
         return;
@@ -309,6 +331,13 @@ impl PresenceHandle {
             self.clear_armed_close_cycle();
             self.watcher.clear();
             self.set_transition_status(TransitionStatus::None);
+            if self
+                .fill_mode_restore_frame
+                .try_read()
+                .is_ok_and(|f| f.is_none())
+            {
+                self.schedule_pending_fill_mode_restore();
+            }
             self.notify_complete(false);
         }
         completed
@@ -330,7 +359,10 @@ impl PresenceHandle {
         self.complete_close_cycle(cycle_id)
     }
 
-    fn apply_exit_fill_mode_flash_guard(&self, element_id: &str) {
+    /// Applies `animation-fill-mode: forwards` post-mutation flush when `TransitionStatus::Ending`
+    /// begins (unless inline `animation-fill-mode`/`animation` already holds `forwards`/`both`),
+    /// holding the end-frame across the entire exit cycle until completion, reopen, or drop.
+    fn arm_exit_start_fill_mode_guard(&self, element_id: &str) {
         if element_id.is_empty() {
             return;
         }
@@ -341,27 +373,45 @@ impl PresenceHandle {
             return;
         };
 
-        // Preserve any original inline `animation-fill-mode` prior to applying the 1-frame
-        // `forwards` flash guard so retained (`force_mount`) or reopened nodes are restored cleanly.
+        let raw_style = el.get_attribute("style");
+        if raw_style.as_deref().is_some_and(inline_fill_mode_holds_end) {
+            return;
+        }
+
+        // Cancel any pending restore from an earlier cycle so it cannot race with this exit.
+        let mut gen_slot = self.fill_mode_guard_gen;
+        let _ = gen_slot.try_write().map(|mut g| *g = g.wrapping_add(1));
+        let mut frame_slot = self.fill_mode_restore_frame;
+        let _ = frame_slot.try_write().map(|mut w| w.take());
+
+        // Preserve any original inline `animation-fill-mode` prior to applying the `forwards`
+        // guard so retained (`force_mount`/`keep_mounted`) or reopened nodes restore cleanly.
         let mut pending_slot = self.pending_fill_mode_restore;
-        let existing_prior = pending_slot.try_read().ok().and_then(|existing| {
-            let (saved_id, saved_val) = existing.as_ref()?;
-            (saved_id == element_id).then(|| saved_val.clone())
-        });
-        let prior_value = match existing_prior {
-            Some(val) => val,
-            None => {
-                let captured = el
-                    .get_attribute("style")
-                    .and_then(|s| extract_inline_style_property(&s, "animation-fill-mode"));
-                if let Ok(mut w) = pending_slot.try_write() {
-                    *w = Some((element_id.to_owned(), captured.clone()));
-                }
-                captured
+        let already_saved_for_id = pending_slot
+            .try_read()
+            .ok()
+            .and_then(|existing| existing.as_ref().map(|(saved_id, _)| saved_id == element_id))
+            .unwrap_or(false);
+        if !already_saved_for_id {
+            let captured = raw_style
+                .as_deref()
+                .and_then(|s| extract_inline_style_property(s, "animation-fill-mode"));
+            if let Ok(mut w) = pending_slot.try_write() {
+                *w = Some((element_id.to_owned(), captured));
             }
-        };
+        }
 
         let _ = el.set_style_property("animation-fill-mode", "forwards");
+    }
+
+    fn schedule_pending_fill_mode_restore(&self) {
+        let has_pending = self
+            .pending_fill_mode_restore
+            .try_read()
+            .is_ok_and(|p| p.is_some());
+        if !has_pending {
+            return;
+        }
 
         let mut gen_slot = self.fill_mode_guard_gen;
         let expected_gen = gen_slot
@@ -372,13 +422,12 @@ impl PresenceHandle {
             })
             .unwrap_or(0);
 
-        let restore_id = element_id.to_owned();
         let handle = *self;
         let mut frame_slot = self.fill_mode_restore_frame;
         let _ = frame_slot.try_write().map(|mut w| w.take());
         // Schedule via `oxidase::frame::request_next_frame` (not `dioxus::spawn`) so exit
         // completion works safely even when invoked outside an active Dioxus runtime scope.
-        if let Ok(guard) = oxidase::frame::request_next_frame(move |_| {
+        match oxidase::frame::request_next_frame(move |_| {
             let gen_matches = handle
                 .fill_mode_guard_gen
                 .try_read()
@@ -390,15 +439,24 @@ impl PresenceHandle {
             let pending = slot.try_write().ok().and_then(|mut w| w.take());
             if let Some((saved_id, saved_val)) = pending {
                 restore_element_fill_mode(&saved_id, saved_val.as_deref());
-            } else {
-                restore_element_fill_mode(&restore_id, prior_value.as_deref());
             }
             let mut frame_done = handle.fill_mode_restore_frame;
             let _ = frame_done.try_write().map(|mut w| w.take());
-        }) && let Ok(mut w) = frame_slot.try_write()
-        {
-            *w = Some(guard);
+        }) {
+            Ok(guard) => {
+                if let Ok(mut w) = frame_slot.try_write() {
+                    *w = Some(guard);
+                }
+            }
+            Err(_) => {
+                self.restore_pending_fill_mode();
+            }
         }
+    }
+
+    fn apply_exit_fill_mode_flash_guard(&self, element_id: &str) {
+        self.arm_exit_start_fill_mode_guard(element_id);
+        self.schedule_pending_fill_mode_restore();
     }
 
     fn restore_pending_fill_mode(&self) {
@@ -788,13 +846,22 @@ pub fn use_presence_with_options(
         handle.sync(desired_present, element_id);
     }
 
-    // For `defer_ending_state`, arm the exit watcher strictly AFTER `TransitionStatus::Ending`
-    // (`data-ending-style=""`) has committed to the DOM so Frame 0 never trips premature
-    // `NoAnimation` and `start_presence_monitor` captures the active Dioxus runtime.
+    // Post-mutation flush on `TransitionStatus::Ending`:
+    // 1. Apply `animation-fill-mode: forwards` exit-start guard (`P1-DEC-05b`) so finished
+    //    exit animations hold their end-frame without 1-frame snap-back flash before unmount.
+    // 2. For `defer_ending_state`, arm the exit watcher strictly AFTER `data-ending-style=""`
+    //    has committed to the DOM so Frame 0 never trips premature `NoAnimation`.
     use_effect(move || {
         let status = *transition_status.read();
         if status != TransitionStatus::Ending {
             return;
+        }
+        let cid = element_id_slot
+            .try_read()
+            .map(|g| g.clone())
+            .unwrap_or_default();
+        if !cid.is_empty() {
+            handle.arm_exit_start_fill_mode_guard(&cid);
         }
         let Some((cycle_id, is_deferred)) = controller
             .try_peek()
@@ -813,10 +880,6 @@ pub fn use_presence_with_options(
             return;
         }
         handle.set_armed_close_cycle(Some(cycle_id));
-        let cid = element_id_slot
-            .try_read()
-            .map(|g| g.clone())
-            .unwrap_or_default();
         handle.arm_exit_watcher(&cid, cycle_id);
     });
 
@@ -843,7 +906,7 @@ pub fn use_presence_with_options(
 
 #[cfg(test)]
 mod tests {
-    use super::{TransitionStatus, extract_inline_style_property};
+    use super::{TransitionStatus, extract_inline_style_property, inline_fill_mode_holds_end};
 
     #[test]
     fn transition_status_default_and_accessors() {
@@ -908,5 +971,32 @@ mod tests {
             ),
             Some("forwards".to_owned())
         );
+    }
+
+    #[test]
+    fn inline_fill_mode_holds_end_detects_forwards_and_both() {
+        assert!(!inline_fill_mode_holds_end(""));
+        assert!(!inline_fill_mode_holds_end("opacity: 1;"));
+        assert!(!inline_fill_mode_holds_end("animation-fill-mode: none;"));
+        assert!(!inline_fill_mode_holds_end(
+            "animation-fill-mode: backwards;"
+        ));
+        assert!(inline_fill_mode_holds_end("animation-fill-mode: forwards;"));
+        assert!(inline_fill_mode_holds_end("animation-fill-mode: BOTH;"));
+        assert!(inline_fill_mode_holds_end(
+            "animation-fill-mode: forwards, both;"
+        ));
+        assert!(!inline_fill_mode_holds_end(
+            "animation-fill-mode: forwards, none;"
+        ));
+        assert!(inline_fill_mode_holds_end(
+            "animation: exit 200ms 50ms both;"
+        ));
+        assert!(inline_fill_mode_holds_end(
+            "animation: fade 150ms forwards, slide 150ms both;"
+        ));
+        assert!(!inline_fill_mode_holds_end(
+            "animation: fade 150ms forwards, slide 150ms linear;"
+        ));
     }
 }

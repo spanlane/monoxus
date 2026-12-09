@@ -32,7 +32,7 @@ pub fn SliderThumbLabel(props: SliderThumbLabelProps) -> Element {
     let attrs = ctx.0.thumb_label_attrs(props.index, props.position);
     let label_id = props.id.unwrap_or_else(|| attrs.id().to_string());
 
-    let base_style = attrs.style();
+    let base_style = super::format_slider_positioning_style(attrs.style(), false);
     let mut base = Vec::with_capacity(8);
     base.push(Attribute::new("id", label_id, None, false));
     if !base_style.is_empty() {

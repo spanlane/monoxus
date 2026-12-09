@@ -224,3 +224,88 @@ fn fm_w1_guard_presence_handle_restores_animation_fill_mode_and_syncs_retain_mou
         "M-3: Flipping retain_mount from true to false post-mount must immediately unmount Suspended presence"
     );
 }
+
+#[test]
+fn p1_dec_05b_presence_exit_start_forwards_guard_holds_during_ending_and_restores_on_reopen() {
+    let _lock = NATIVE_TEST_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+
+    fn exit_start_guard_scenario() -> Element {
+        let mut open = use_signal(|| true);
+        let pres_plain = use_presence(open(), "p1-exit-plain", true, None);
+        let pres_both = use_presence(open(), "p1-exit-both", true, None);
+
+        rsx! {
+            style {
+                "@keyframes p1-exit-fade {{ from {{ opacity: 1; }} to {{ opacity: 0; }} }}
+                 .p1-exiting {{ animation: p1-exit-fade 0.3s linear; }}"
+            }
+            button {
+                id: "p1-close-btn",
+                onclick: move |_| open.set(false),
+                "Close"
+            }
+            button {
+                id: "p1-reopen-btn",
+                onclick: move |_| open.set(true),
+                "Reopen"
+            }
+            div {
+                id: "p1-exit-plain",
+                class: if pres_plain.state() == PresenceState::Suspended { "p1-exiting" } else { "" },
+                style: "opacity: 1;",
+                "Plain"
+            }
+            div {
+                id: "p1-exit-both",
+                class: if pres_both.state() == PresenceState::Suspended { "p1-exiting" } else { "" },
+                style: "opacity: 1; animation-fill-mode: both;",
+                "Both"
+            }
+        }
+    }
+
+    let style_css =
+        |harness: &blitz_test_harness::Harness<dioxus_native_dom::DioxusDocument>, sel: &str| {
+            let nid = harness.node(sel);
+            let base = harness.base();
+            let node = base.get_node(nid).unwrap();
+            let mut css = String::new();
+            if let Some(block) = node
+                .element_data()
+                .and_then(|el| el.style_attribute.as_ref())
+            {
+                let _ = block.read_with(&node.guard().read()).to_css(&mut css);
+            }
+            css.to_ascii_lowercase()
+        };
+
+    let mut harness = mount_native_scenario(exit_start_guard_scenario);
+
+    // 1. Trigger exit -> while still Suspended (well before 0.3s animation finishes),
+    //    `use_effect` post-mutation flush must already have applied `animation-fill-mode: forwards`
+    //    on `#p1-exit-plain`, while preserving `both` (no downgrade) on `#p1-exit-both`.
+    click_and_pump(&mut harness, "#p1-close-btn");
+    advance_frame_and_pump(&mut harness, 0.05);
+
+    let plain_ending = style_css(&harness, "#p1-exit-plain");
+    assert!(
+        plain_ending.contains("animation-fill-mode: forwards"),
+        "P1-DEC-05b: PresenceHandle must apply animation-fill-mode: forwards at Ending start, got: {plain_ending}"
+    );
+    let both_ending = style_css(&harness, "#p1-exit-both");
+    assert!(
+        both_ending.contains("animation-fill-mode: both")
+            && !both_ending.contains("animation-fill-mode: forwards"),
+        "P1-DEC-05b: PresenceHandle must not downgrade inline animation-fill-mode: both to forwards, got: {both_ending}"
+    );
+
+    // 2. Reopen mid-exit -> `sync(true)` immediately clears the temporary `forwards` guard.
+    click_and_pump(&mut harness, "#p1-reopen-btn");
+    advance_frame_and_pump(&mut harness, 0.02);
+
+    let plain_reopened = style_css(&harness, "#p1-exit-plain");
+    assert!(
+        !plain_reopened.contains("animation-fill-mode: forwards"),
+        "P1-DEC-05b: Reopening mid-exit must clear animation-fill-mode: forwards immediately, got: {plain_reopened}"
+    );
+}

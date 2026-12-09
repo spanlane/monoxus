@@ -8,11 +8,14 @@ use crate::foundation::{
     keyboard::{is_escape_key, is_ime_composing_key},
     overlay::{
         DismissBehavior, FloatingReadiness, OverlayBranchContext, PlacementAlign, PlacementSide,
-        PresenceState, StickyStrategy, is_modal_pointer_lock_active, is_overlay_escape_consumed,
+        PresenceState, StickyStrategy, is_overlay_escape_consumed,
         is_topmost_overlay_layer, mark_overlay_escape_consumed, use_overlay_branch_provider,
         use_register_parent_overlay_branches,
     },
-    shared::{EscapeKeyDownEvent, PointerDownOutsideEvent, PreventableEvent},
+    shared::{
+        Direction, EscapeKeyDownEvent, PointerDownOutsideEvent, PreventableEvent,
+        use_direction_context,
+    },
     state::sync_signal,
 };
 
@@ -47,6 +50,13 @@ pub(crate) struct SelectSurfaceSpec {
 /// `Dioxus #3717`, `B7` overlay branch & LIFO layer registration).
 pub(crate) fn render_select_surface(spec: SelectSurfaceSpec) -> Element {
     let ctx = spec.ctx;
+    let context_dir = use_direction_context(None);
+    let runtime_dir = *ctx.runtime.state.dir.read();
+    let effective_dir = if runtime_dir != Direction::Ltr {
+        runtime_dir
+    } else {
+        context_dir
+    };
     ctx.runtime.set_is_static_content(!spec.is_floating);
 
     let is_open = ctx.runtime.is_open();
@@ -234,29 +244,28 @@ pub(crate) fn render_select_surface(spec: SelectSurfaceSpec) -> Element {
 
         let pointer_events_style = if !is_open {
             "pointer-events: none;"
-        } else if is_modal_pointer_lock_active() {
-            "pointer-events: auto;"
         } else {
-            ""
+            "pointer-events: auto;"
         };
-        let force_mount_style = if !is_open && !is_suspended && spec.force_mount {
+        let display_style = if !is_open && !is_suspended && spec.force_mount {
             "display: none;"
         } else {
-            ""
+            "display: flex;"
         };
         let base_style = join_styles([
-            "display: flex; flex-direction: column; box-sizing: border-box; outline: none;",
-            force_mount_style,
+            display_style,
+            "flex-direction: column; box-sizing: border-box; outline: none;",
             pointer_events_style,
         ]);
 
         let focus_in_rt = ctx.runtime.clone();
         let focus_out_rt = ctx.runtime.clone();
 
-        let mut base = Vec::with_capacity(14);
+        let mut base = Vec::with_capacity(15);
         base.push(Attribute::new("id", content_id, None, false));
         base.push(Attribute::new("role", role_str, None, false));
         base.push(Attribute::new("tabindex", tabindex_str, None, false));
+        base.push(Attribute::new("dir", effective_dir.as_str(), None, false));
         push_attr_opt(&mut base, "aria-activedescendant", aria_activedescendant);
         push_attr_opt(&mut base, "style", base_style);
         base.push(Attribute::new(
@@ -356,10 +365,10 @@ pub(crate) fn render_select_surface(spec: SelectSurfaceSpec) -> Element {
         (w_pos_style, w_style, "false")
     };
 
-    let force_mount_style = if !is_open && !is_suspended && spec.force_mount {
+    let display_style = if !is_open && !is_suspended && spec.force_mount {
         "display: none;"
     } else {
-        ""
+        "display: flex;"
     };
     let arrow_pad_style = format!(
         "--monoxus-select-arrow-padding: {}px; --bits-select-arrow-padding: {}px;",
@@ -367,18 +376,16 @@ pub(crate) fn render_select_surface(spec: SelectSurfaceSpec) -> Element {
     );
     let pointer_events_style = if !is_open {
         "pointer-events: none;"
-    } else if spec.prevent_scroll || is_modal_pointer_lock_active() {
-        "pointer-events: auto;"
     } else {
-        ""
+        "pointer-events: auto;"
     };
 
     let base_inner_style = join_styles([
-        "display: flex; flex-direction: column; box-sizing: border-box;",
+        display_style,
+        "flex-direction: column; box-sizing: border-box;",
         width_style.as_str(),
         css_vars.as_str(),
         arrow_pad_style.as_str(),
-        force_mount_style,
         pointer_events_style,
     ]);
 
@@ -413,10 +420,11 @@ pub(crate) fn render_select_surface(spec: SelectSurfaceSpec) -> Element {
     let focus_in_rt = ctx.runtime.clone();
     let focus_out_rt = ctx.runtime.clone();
 
-    let mut base = Vec::with_capacity(21);
+    let mut base = Vec::with_capacity(22);
     base.push(Attribute::new("id", content_id, None, false));
     base.push(Attribute::new("role", role_str, None, false));
     base.push(Attribute::new("tabindex", tabindex_str, None, false));
+    base.push(Attribute::new("dir", effective_dir.as_str(), None, false));
     push_attr_opt(&mut base, "aria-activedescendant", aria_activedescendant);
     push_attr_opt(&mut base, "style", base_inner_style);
     base.push(Attribute::new(

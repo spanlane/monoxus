@@ -533,13 +533,129 @@ mod native_stage2a_tests {
             *branches.borrow()
         );
 
-        // H-5: Open TooltipContent under modal pointer lock must emit `pointer-events: auto;`.
-        let style = harness
-            .attr("#tip-modal-content", "style")
-            .unwrap_or_default();
+        // H-5: Open TooltipContent under modal pointer lock must emit `pointer-events: auto;`
+        // via namespaced `Some("style")` (reflected in Blitz live `style_attribute`).
+        let style = {
+            let nid = harness.node("#tip-modal-content");
+            let base = harness.base();
+            let node = base.get_node(nid).unwrap();
+            let mut css = String::new();
+            if let Some(block) = node
+                .element_data()
+                .and_then(|el| el.style_attribute.as_ref())
+            {
+                let _ = block.read_with(&node.guard().read()).to_css(&mut css);
+            }
+            css
+        };
         assert!(
             style.contains("pointer-events: auto;"),
             "H-5: TooltipContent must emit `pointer-events: auto;` under modal pointer lock, got: {style}"
+        );
+    }
+
+    #[component]
+    fn RadixTwoElementArrowScenario() -> Element {
+        use monoxus::foundation::overlay::PlacementSide;
+        use monoxus::tooltip::{
+            TooltipArrow, TooltipContent, TooltipPortal, TooltipProvider, TooltipRoot,
+            TooltipTrigger,
+        };
+
+        rsx! {
+            div { style: "padding: 160px;",
+                TooltipProvider {
+                    delay_duration: 0,
+                    TooltipRoot {
+                        id: "p1-arrow-tt",
+                        default_open: true,
+                        TooltipTrigger {
+                            id: "p1-arrow-trigger",
+                            style: "width: 80px; height: 28px;",
+                            "Hover"
+                        }
+                        TooltipPortal {
+                            TooltipContent {
+                                id: "p1-arrow-content",
+                                side: PlacementSide::Top,
+                                side_offset: 0.0,
+                                style: "width: 120px; height: 32px;",
+                                TooltipArrow {
+                                    id: "p1-arrow-el",
+                                    class: "custom-arrow-cls",
+                                    width: 10.0,
+                                    height: 5.0,
+                                }
+                                "Tip"
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn p1_dec_02a_tooltip_arrow_renders_radix_two_element_structure_without_polygon_fill() {
+        let _lock = NATIVE_TEST_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+        let mut harness = mount_native_scenario(RadixTwoElementArrowScenario);
+        advance_frame_and_pump(&mut harness, 0.02);
+        advance_frame_and_pump(&mut harness, 0.02);
+
+        let outer_id = harness.node("#p1-arrow-el");
+        let base = harness.base();
+        let outer = base.get_node(outer_id).unwrap();
+        assert_eq!(
+            &*outer.element_data().unwrap().name.local,
+            "span",
+            "Outer arrow wrapper must be a <span> carrying id/data-*/aria-hidden"
+        );
+        assert_eq!(outer.attr("aria-hidden".into()), Some("true"));
+        assert_eq!(outer.attr("data-side".into()), Some("top"));
+        assert_eq!(outer.attr("data-align".into()), Some("center"));
+        let outer_style = outer.attr("style".into()).unwrap_or_default();
+        assert!(
+            outer_style.contains("bottom: 0;") && outer_style.contains("translateY(100%)"),
+            "Top-side outer arrow <span> must anchor to bottom edge with translateY(100%), got: {outer_style}"
+        );
+
+        let svg_id = outer
+            .children
+            .iter()
+            .copied()
+            .find(|&cid| {
+                base.get_node(cid)
+                    .and_then(|n| n.element_data())
+                    .is_some_and(|el| &*el.name.local == "svg")
+            })
+            .expect("Outer arrow <span> must contain inner <svg>");
+        let svg = base.get_node(svg_id).unwrap();
+        assert_eq!(svg.attr("class".into()), Some("custom-arrow-cls"));
+        assert_eq!(svg.attr("viewBox".into()), Some("0 0 30 10"));
+        assert_eq!(svg.attr("preserveAspectRatio".into()), Some("none"));
+        assert!(
+            svg.attr("style".into())
+                .unwrap_or_default()
+                .contains("display: block;"),
+            "Inner arrow <svg> must include display: block;"
+        );
+
+        let poly_id = svg
+            .children
+            .iter()
+            .copied()
+            .find(|&cid| {
+                base.get_node(cid)
+                    .and_then(|n| n.element_data())
+                    .is_some_and(|el| &*el.name.local == "polygon")
+            })
+            .expect("Inner arrow <svg> must contain <polygon>");
+        let poly = base.get_node(poly_id).unwrap();
+        assert_eq!(poly.attr("points".into()), Some("0,0 30,0 15,10"));
+        assert_eq!(
+            poly.attr("fill".into()),
+            None,
+            "Arrow <polygon> must NOT carry fill=\"currentColor\" presentation attribute"
         );
     }
 }

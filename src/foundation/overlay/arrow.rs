@@ -5,7 +5,7 @@ use crate::foundation::compose::{
 };
 
 use super::floating::{
-    FloatingArrowPosition, PlacementAlign, PlacementSide, compute_arrow_inline_style,
+    FloatingArrowPosition, PlacementAlign, PlacementSide, compute_arrow_wrapper_style,
 };
 
 /// Plain Rust specification for [`render_floating_arrow`] (zero internal `#[component]` overhead,
@@ -19,6 +19,8 @@ pub(crate) struct FloatingArrowSpec {
     pub width: f32,
     pub height: f32,
     pub arrow_padding: f32,
+    /// Retained for internal call-site compatibility; all floating arrows anchor uniformly
+    /// to the outer content edge via [`compute_arrow_wrapper_style`].
     pub edge_offset: bool,
     pub class: Option<String>,
     pub style: Option<String>,
@@ -28,26 +30,35 @@ pub(crate) struct FloatingArrowSpec {
 }
 
 /// Plain Rust render helper for floating overlay arrows (`PopoverArrow`, `TooltipArrow`,
-/// `HoverCardArrow`, `MenuArrow`, `SelectArrow`, `ComboboxArrow`) using
-/// [`compute_arrow_inline_style`] and [`merge_global_attributes`].
+/// `HoverCardArrow`, `MenuArrow`, `SelectArrow`, `ComboboxArrow`) using Radix Popper's
+/// two-element structure:
+/// - outer `<span>` carries `id`, `data-state`, `data-side`, `data-align`, `aria-hidden="true"`,
+///   and 4-side edge-anchor positioning/rotation via [`compute_arrow_wrapper_style`];
+/// - inner `<svg>` (or `<div>` when custom `children` are provided) receives consumer `class`,
+///   `style` (with `display: block;`), `part_attr`, `viewBox="0 0 30 10"`, and a downward-pointing
+///   `<polygon points="0,0 30,0 15,10" />` with no `fill` presentation attribute.
 pub(crate) fn render_floating_arrow(spec: FloatingArrowSpec) -> Element {
+    let _ = (spec.arrow_padding, spec.edge_offset);
     if spec.arrow.is_some_and(|pos| pos.hidden()) {
         return rsx! {};
     }
 
-    let pos_style = compute_arrow_inline_style(
+    let wrapper_style = compute_arrow_wrapper_style(
         spec.side,
         spec.arrow.map(|pos| (pos.x(), pos.y())),
-        spec.width,
-        spec.height,
-        spec.arrow_padding,
-        spec.edge_offset,
+        false,
     );
 
-    let combined_base_style = match spec.style.as_deref() {
-        Some(custom) => join_styles([pos_style.as_str(), custom]),
-        None => Some(pos_style),
+    let inner_base_style = match spec.style.as_deref() {
+        Some(custom) => join_styles(["display: block;", custom]),
+        None => Some(String::from("display: block;")),
     };
+
+    let outer_part_attrs: Vec<Attribute> = spec
+        .part_attr
+        .into_iter()
+        .map(|part_attr| Attribute::new(part_attr, "", None, false))
+        .collect();
 
     let attrs_with_part = match spec.part_attr {
         Some(part_attr) => merge_attributes_with_part(spec.attributes, part_attr),
@@ -56,7 +67,7 @@ pub(crate) fn render_floating_arrow(spec: FloatingArrowSpec) -> Element {
 
     let merged = merge_global_attributes(
         spec.class.as_deref(),
-        combined_base_style.as_deref(),
+        inner_base_style.as_deref(),
         attrs_with_part,
     );
 
@@ -65,36 +76,44 @@ pub(crate) fn render_floating_arrow(spec: FloatingArrowSpec) -> Element {
 
     if let Some(children) = spec.children {
         return rsx! {
-            div {
+            span {
                 id: "{spec.id}",
-                class: merged.class.as_deref(),
-                style: merged.style.as_deref(),
+                style: "{wrapper_style}",
                 "data-state": spec.data_state,
                 "data-side": side_str,
                 "data-align": align_str,
                 "aria-hidden": "true",
-                ..merged.rest,
-                {children}
+                ..outer_part_attrs,
+                div {
+                    class: merged.class.as_deref(),
+                    style: merged.style.as_deref(),
+                    ..merged.rest,
+                    {children}
+                }
             }
         };
     }
 
     rsx! {
-        svg {
+        span {
             id: "{spec.id}",
-            class: merged.class.as_deref(),
-            style: merged.style.as_deref(),
-            width: "{spec.width}",
-            height: "{spec.height}",
-            view_box: "0 0 {spec.width} {spec.height}",
+            style: "{wrapper_style}",
             "data-state": spec.data_state,
             "data-side": side_str,
             "data-align": align_str,
             "aria-hidden": "true",
-            ..merged.rest,
-            polygon {
-                points: "0,{spec.height} {spec.width / 2.0},0 {spec.width},{spec.height}",
-                fill: "currentColor",
+            ..outer_part_attrs,
+            svg {
+                class: merged.class.as_deref(),
+                style: merged.style.as_deref(),
+                width: "{spec.width}",
+                height: "{spec.height}",
+                view_box: "0 0 30 10",
+                preserve_aspect_ratio: "none",
+                ..merged.rest,
+                polygon {
+                    points: "0,0 30,0 15,10",
+                }
             }
         }
     }

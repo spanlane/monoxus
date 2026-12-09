@@ -10,7 +10,7 @@ use crate::foundation::{
     },
     overlay::{
         DismissBehavior, OverlayBranchContext, PlacementAlign, PlacementSide, StickyStrategy,
-        is_modal_pointer_lock_active, use_register_parent_overlay_branches,
+        use_register_parent_overlay_branches,
     },
     shared::{EscapeKeyDownEvent, InteractOutsideEvent, PointerDownOutsideEvent},
     state::DataState,
@@ -179,10 +179,11 @@ pub fn TooltipContent(props: TooltipContentProps) -> Element {
         .is_some_and(|s| s.contains("pointer-events:"));
     if !is_open || content.data_state() == &DataState::Closed {
         style_parts.push("pointer-events: none;");
-    } else if is_modal_pointer_lock_active() && !has_pointer_events {
+    } else if !has_pointer_events {
         style_parts.push("pointer-events: auto;");
     }
     let base_style = join_styles(style_parts);
+    let active_dir = crate::foundation::shared::use_active_direction_context().map(|d| d.as_str());
 
     let outer_div_id = visible_surface_id.unwrap_or_else(|| content_id.clone());
     let is_hidden = runtime.is_presence_hidden() && !props.force_mount;
@@ -192,8 +193,9 @@ pub fn TooltipContent(props: TooltipContentProps) -> Element {
     let mut on_mouse_leave = runtime.content_pointer_leave();
     let mut on_key_down = runtime.escape_keydown();
 
-    let mut base = Vec::with_capacity(16);
+    let mut base = Vec::with_capacity(17);
     base.push(Attribute::new("id", outer_div_id, None, false));
+    push_attr_opt(&mut base, "dir", active_dir);
     if props.aria_label.is_some() {
         base.push(Attribute::new("aria-hidden", "true", None, false));
     } else {
@@ -276,11 +278,16 @@ pub fn TooltipContent(props: TooltipContentProps) -> Element {
     let user = collect_user_attrs(props.class, props.style, props.attributes);
     let merged = merge_props(base, user);
 
-    let wrapper_props = vec![
-        Attribute::new("id", wrapper_id, None, false),
-        Attribute::new("data-monoxus-floating-content-wrapper", "", None, false),
-        Attribute::new("style", wrapper_style, None, false),
-    ];
+    let mut wrapper_props = Vec::with_capacity(4);
+    wrapper_props.push(Attribute::new("id", wrapper_id, None, false));
+    push_attr_opt(&mut wrapper_props, "dir", active_dir);
+    wrapper_props.push(Attribute::new(
+        "data-monoxus-floating-content-wrapper",
+        "",
+        None,
+        false,
+    ));
+    wrapper_props.push(Attribute::new("style", wrapper_style, None, false));
 
     if let Some(child) = props.child {
         return child.call(FloatingContentChildProps::new(wrapper_props, merged));

@@ -721,8 +721,8 @@ fn native_combobox_preserves_input_focus_across_trigger_item_and_escape() {
     // 4B D-6: aria-controls omitted while closed and unmounted
     assert_eq!(harness.attr("#native-cbx-input", "aria-controls"), None);
 
-    // Click input to focus it
-    click_and_pump(&mut harness, "#native-cbx-input");
+    // Focus input (without click) -> stays closed
+    focus_node(&mut harness, "#native-cbx-input");
     assert_eq!(
         harness
             .attr("#native-cbx-input", "aria-expanded")
@@ -1246,8 +1246,8 @@ fn fm_cbx_4_pending_last_clears_and_unregister_cleans_highlight() {
 
     let mut harness = mount_native_scenario(PendingLastAndUnregisterScenario);
 
-    // Focus input and open closed menu via ArrowUp -> highlights last item ("b")
-    click_and_pump(&mut harness, "#fm4-input");
+    // Focus input (without click) and open closed menu via ArrowUp -> highlights last item ("b")
+    focus_node(&mut harness, "#fm4-input");
     send_key_and_pump(&mut harness, Key::Named(NamedKey::ArrowUp), Code::ArrowUp);
     assert_eq!(
         harness.attr("#fm4-input", "aria-expanded").as_deref(),
@@ -1388,7 +1388,7 @@ fn fm_cbx_6_and_7_drag_threshold_and_closed_backspace_open() {
     let mut harness = mount_native_scenario(DragAndBackspaceScenario);
 
     // Closed Backspace with non-empty input ("Alpha") opens menu
-    click_and_pump(&mut harness, "#fm6-input");
+    focus_node(&mut harness, "#fm6-input");
     assert_eq!(
         harness.attr("#fm6-input", "aria-expanded").as_deref(),
         Some("false")
@@ -2838,5 +2838,337 @@ fn fm_cbx_u1_highlight_item_on_hover_false_and_empty_as_child() {
     assert_eq!(
         harness.attr("#u1-emp-child-node", "data-empty").as_deref(),
         Some("")
+    );
+}
+
+#[cfg(feature = "native")]
+#[test]
+fn p1_combobox_input_click_opens_repeat_stays_open_and_opt_out_stays_closed() {
+    use common::native_fixture::*;
+
+    let _guard = NATIVE_TEST_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+
+    #[component]
+    fn InputClickOpenScenario() -> Element {
+        rsx! {
+            div { style: "padding: 16px; display: flex; flex-direction: column; gap: 16px;",
+                ComboboxRoot {
+                    id: Some("p1-click-default".to_string()),
+                    ComboboxInput {
+                        id: Some("p1-click-default-input".to_string()),
+                        style: Some("width: 180px; height: 32px;".to_string()),
+                    }
+                    ComboboxContentStatic {
+                        id: Some("p1-click-default-content".to_string()),
+                        ComboboxViewport {
+                            ComboboxItem {
+                                id: Some("p1-click-opt-a".to_string()),
+                                value: "a".to_string(),
+                                "Alpha"
+                            }
+                        }
+                    }
+                }
+                ComboboxRoot {
+                    id: Some("p1-click-disabled".to_string()),
+                    open_on_input_click: false,
+                    ComboboxInput {
+                        id: Some("p1-click-disabled-input".to_string()),
+                        style: Some("width: 180px; height: 32px;".to_string()),
+                    }
+                    ComboboxContentStatic {
+                        id: Some("p1-click-disabled-content".to_string()),
+                        ComboboxViewport {
+                            ComboboxItem {
+                                id: Some("p1-click-dis-opt-a".to_string()),
+                                value: "a".to_string(),
+                                "Alpha"
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    let mut harness = mount_native_scenario(InputClickOpenScenario);
+
+    // Focus alone (Tab/programmatic) must keep default combobox closed
+    focus_node(&mut harness, "#p1-click-default-input");
+    assert_eq!(
+        harness
+            .attr("#p1-click-default-input", "aria-expanded")
+            .as_deref(),
+        Some("false")
+    );
+
+    // First click on ComboboxInput opens when closed (open_on_input_click: true default)
+    click_and_pump(&mut harness, "#p1-click-default-input");
+    assert_eq!(
+        harness
+            .attr("#p1-click-default-input", "aria-expanded")
+            .as_deref(),
+        Some("true")
+    );
+    assert!(harness.query("#p1-click-default-content").is_some());
+
+    // Repeat click on ComboboxInput keeps popup open (never toggles closed)
+    click_and_pump(&mut harness, "#p1-click-default-input");
+    assert_eq!(
+        harness
+            .attr("#p1-click-default-input", "aria-expanded")
+            .as_deref(),
+        Some("true")
+    );
+    assert!(harness.query("#p1-click-default-content").is_some());
+
+    // Explicit open_on_input_click: false keeps popup closed on click
+    click_and_pump(&mut harness, "#p1-click-disabled-input");
+    assert_eq!(
+        harness
+            .attr("#p1-click-disabled-input", "aria-expanded")
+            .as_deref(),
+        Some("false")
+    );
+    assert!(harness.query("#p1-click-disabled-content").is_none());
+}
+
+#[cfg(feature = "native")]
+#[test]
+fn p1_combobox_popup_anchor_fallback_no_inline_min_width_and_rtl_dir() {
+    use common::native_fixture::*;
+    use monoxus::foundation::shared::{Direction, DirectionProvider};
+
+    let _guard = NATIVE_TEST_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+
+    #[component]
+    fn PopupAndRtlScenario() -> Element {
+        rsx! {
+            DirectionProvider {
+                dir: Direction::Rtl,
+                div { style: "padding: 40px;",
+                    ComboboxRoot {
+                        id: Some("p1-popup-cbx".to_string()),
+                        ComboboxTrigger {
+                            id: Some("p1-popup-trigger".to_string()),
+                            style: Some("box-sizing: border-box; width: 140px; height: 32px;".to_string()),
+                            "Select"
+                        }
+                        ComboboxContent {
+                            id: Some("p1-popup-content".to_string()),
+                            same_width: false,
+                            style: Some("width: 220px; background: white;".to_string()),
+                            ComboboxInput {
+                                id: Some("p1-popup-inner-input".to_string()),
+                                style: Some("width: 180px; height: 28px;".to_string()),
+                            }
+                            ComboboxViewport {
+                                ComboboxItem {
+                                    id: Some("p1-popup-opt-a".to_string()),
+                                    value: "a".to_string(),
+                                    "Alpha"
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    let mut harness = mount_native_scenario(PopupAndRtlScenario);
+    click_and_pump(&mut harness, "#p1-popup-trigger");
+    advance_frame_and_pump(&mut harness, 0.02);
+
+    assert!(harness.query("#p1-popup-content").is_some());
+    assert_eq!(
+        harness.attr("#p1-popup-content", "dir").as_deref(),
+        Some("rtl"),
+        "ComboboxContent must inherit dir='rtl' from DirectionProvider"
+    );
+
+    let content_style = harness
+        .attr("#p1-popup-content", "style")
+        .unwrap_or_default();
+    assert!(
+        !content_style.contains("min-width:"),
+        "same_width=false must not emit inline min-width on ComboboxContent, got: {content_style}"
+    );
+    assert!(
+        content_style.contains("--monoxus-combobox-anchor-width: 140px;"),
+        "combobox-popup must anchor to trigger_id (140px), not inner input (180px); got: {content_style}"
+    );
+}
+
+#[cfg(feature = "native")]
+#[test]
+fn p1_combobox_chips_clear_boundaries_backspace_pop_and_group_filter_clear() {
+    use common::native_fixture::*;
+    use monoxus::combobox::use_combobox_context;
+
+    let _guard = NATIVE_TEST_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+
+    #[component]
+    fn ClearBoundaryRegistrar() -> Element {
+        let ctx = use_combobox_context();
+        ctx.runtime.set_clear_id(Some("p1-cbx-clear-btn".to_string()));
+        ctx.runtime.register_dismiss_boundary("p1-filter-zzz");
+        ctx.runtime.register_dismiss_boundary("p1-filter-clear");
+        rsx! {
+            button {
+                id: "p1-cbx-clear-btn",
+                r#type: "button",
+                style: "width: 24px; height: 24px;",
+                onclick: move |_| {
+                    ctx.runtime.set_input_value(String::new(), true);
+                },
+                "X"
+            }
+        }
+    }
+
+    #[component]
+    fn ChipsBackspaceAndGroupScenario() -> Element {
+        let mut selected = use_signal(|| vec!["apple".to_string(), "banana".to_string()]);
+        let mut query = use_signal(String::new);
+        rsx! {
+            div { style: "padding: 20px;",
+                div { id: "p1-selected-out", "{selected():?}" }
+                button {
+                    id: "p1-filter-zzz",
+                    r#type: "button",
+                    style: "width: 80px; height: 24px;",
+                    onclick: move |_| query.set("zzz".to_string()),
+                    "Filter"
+                }
+                button {
+                    id: "p1-filter-clear",
+                    r#type: "button",
+                    style: "width: 80px; height: 24px;",
+                    onclick: move |_| query.set(String::new()),
+                    "Reset"
+                }
+                ComboboxRoot {
+                    id: Some("p1-chips-cbx".to_string()),
+                    mode: ComboboxMode::Multiple,
+                    values: Some(selected()),
+                    on_values_change: move |next: Vec<String>| selected.set(next),
+                    input_value: Some(query()),
+                    on_input_value_change: move |next: String| query.set(next),
+                    default_open: true,
+                    div {
+                        id: "p1-chips-anchor",
+                        style: "display: flex; align-items: center; width: 260px; height: 36px;",
+                        span {
+                            id: "p1-chip-pill",
+                            style: "width: 50px; height: 24px; display: inline-block;",
+                            "Apple"
+                        }
+                        ComboboxInput {
+                            id: Some("p1-chips-input".to_string()),
+                            style: Some("width: 120px; height: 28px;".to_string()),
+                        }
+                        ClearBoundaryRegistrar {}
+                    }
+                    ComboboxContent {
+                        id: Some("p1-chips-content".to_string()),
+                        custom_anchor: Some("p1-chips-anchor".to_string()),
+                        style: Some("width: 260px; background: white;".to_string()),
+                        ComboboxViewport {
+                            ComboboxGroup {
+                                id: Some("p1-fruits-group".to_string()),
+                                ComboboxItem {
+                                    id: Some("p1-opt-apple".to_string()),
+                                    value: "apple".to_string(),
+                                    label: Some("Apple".to_string()),
+                                    "Apple"
+                                }
+                                ComboboxItem {
+                                    id: Some("p1-opt-banana".to_string()),
+                                    value: "banana".to_string(),
+                                    label: Some("Banana".to_string()),
+                                    "Banana"
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    let mut harness = mount_native_scenario(ChipsBackspaceAndGroupScenario);
+    advance_frame_and_pump(&mut harness, 0.02);
+
+    assert!(harness.query("#p1-chips-content").is_some());
+
+    // Clicking inside ComboboxChips (custom_anchor) must NOT outside-dismiss the popup
+    click_and_pump(&mut harness, "#p1-chip-pill");
+    advance_frame_and_pump(&mut harness, 0.02);
+    assert!(
+        harness.query("#p1-chips-content").is_some(),
+        "clicking ComboboxChips (custom_anchor) must not trigger outside-dismiss"
+    );
+
+    // Clicking ComboboxClear (registered clear_id) must NOT outside-dismiss the popup
+    click_and_pump(&mut harness, "#p1-cbx-clear-btn");
+    advance_frame_and_pump(&mut harness, 0.02);
+    assert!(
+        harness.query("#p1-chips-content").is_some(),
+        "clicking ComboboxClear must not trigger outside-dismiss"
+    );
+
+    // Backspace on empty input in Multiple mode pops the last selected chip ("banana")
+    focus_node(&mut harness, "#p1-chips-input");
+    send_key_and_pump(
+        &mut harness,
+        Key::Named(NamedKey::Backspace),
+        Code::Backspace,
+    );
+    assert_eq!(harness.text_content("#p1-selected-out"), "[\"apple\"]");
+
+    // Second Backspace pops "apple"
+    send_key_and_pump(
+        &mut harness,
+        Key::Named(NamedKey::Backspace),
+        Code::Backspace,
+    );
+    assert_eq!(harness.text_content("#p1-selected-out"), "[]");
+
+    // N-P0-04: Filter hiding group sets display: none via Some("style") (inspected via live Stylo style_attribute);
+    // clearing filter removes display: none cleanly without unmounting popup.
+    let read_inline_css =
+        |h: &blitz_test_harness::Harness<dioxus_native_dom::DioxusDocument>, selector: &str| {
+            let nid = h.node(selector);
+            let base = h.base();
+            let node = base.get_node(nid).unwrap();
+            let mut css = String::new();
+            if let Some(block) = node
+                .element_data()
+                .and_then(|el| el.style_attribute.as_ref())
+            {
+                let _ = block.read_with(&node.guard().read()).to_css(&mut css);
+            }
+            css
+        };
+
+    click_and_pump(&mut harness, "#p1-filter-zzz");
+    advance_frame_and_pump(&mut harness, 0.02);
+    assert!(harness.query("#p1-chips-content").is_some());
+    assert!(harness.attr("#p1-fruits-group", "hidden").is_some());
+    let hidden_group_style = read_inline_css(&harness, "#p1-fruits-group");
+    assert!(
+        hidden_group_style.contains("display: none"),
+        "empty ComboboxGroup must apply display: none via live style_attribute, got: {hidden_group_style}"
+    );
+
+    click_and_pump(&mut harness, "#p1-filter-clear");
+    advance_frame_and_pump(&mut harness, 0.02);
+    assert!(harness.query("#p1-chips-content").is_some());
+    assert_eq!(harness.attr("#p1-fruits-group", "hidden"), None);
+    let visible_group_style = read_inline_css(&harness, "#p1-fruits-group");
+    assert!(
+        !visible_group_style.contains("display: none"),
+        "clearing filter must remove display: none from ComboboxGroup, got: {visible_group_style}"
     );
 }

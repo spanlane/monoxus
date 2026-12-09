@@ -190,10 +190,17 @@ pub fn compute_virtual_overlay_position(
     let mut middlewares: Vec<Box<dyn oxidase_floating_ui::types::Middleware<String, ()>>> =
         Vec::new();
 
+    let arrow_height = config
+        .arrow_id
+        .and_then(|aid| platform.get_dimensions(aid).ok())
+        .map(|dims| dims.height)
+        .filter(|h| h.is_finite() && *h > 0.0)
+        .unwrap_or(0.0);
+
     middlewares.push(Box::new(oxidase_floating_ui::middleware::Offset::new(
         oxidase_floating_ui::middleware::OffsetOptions::Values(
             oxidase_floating_ui::middleware::OffsetOptionsValues::default()
-                .main_axis(config.side_offset as f64)
+                .main_axis(config.side_offset as f64 + arrow_height)
                 .alignment_axis(config.align_offset as f64),
         ),
     )));
@@ -910,8 +917,6 @@ pub fn use_floating_layer(
                 return;
             }
 
-            handle.refresh();
-
             let anchor_ids: Vec<String> = match &cur_spec.virtual_anchor {
                 Some((_, _, _, _, Some(ctx_id))) if !ctx_id.is_empty() => vec![ctx_id.clone()],
                 Some(_) => Vec::new(),
@@ -921,6 +926,8 @@ pub fn use_floating_layer(
             let content_id = cur_spec.effective_measurement_id().to_owned();
             let scroll_policy = cur_spec.scroll_policy;
 
+            // Arm the auto-update watcher BEFORE calling `refresh()` so the generation bump
+            // inside `arm_with` does not cancel `refresh()`'s deferred `next_frame()` fallback.
             handle.watcher.arm_with(move |expected_gen| {
                 let anchor_refs: Vec<&str> = anchor_ids.iter().map(String::as_str).collect();
                 start_floating_auto_update_monitor(&anchor_refs, &content_id, move |event| {
@@ -955,6 +962,8 @@ pub fn use_floating_layer(
                     }
                 })
             });
+
+            handle.refresh();
         },
     ));
 
@@ -1221,6 +1230,121 @@ mod tests {
                 (end_rtl.geometry().transform_origin_x() - 0.0).abs() < 1.0,
                 "Expected RTL End transform_origin_x ~ 0.0, got {}",
                 end_rtl.geometry().transform_origin_x()
+            );
+        });
+    }
+
+    #[cfg(feature = "native")]
+    #[test]
+    fn native_overlay_position_includes_arrow_height_in_offset() {
+        use blitz_dom::{Attribute, BaseDocument, DocumentConfig, LocalName, QualName, ns};
+        use oxidase::dom::Document;
+        use std::cell::RefCell;
+        use std::rc::Rc;
+
+        let qname = |tag: &'static str| QualName::new(None, ns!(html), LocalName::from(tag));
+        let attr = |name: &'static str, val: &str| Attribute {
+            name: QualName::new(None, ns!(), LocalName::from(name)),
+            value: val.to_string(),
+        };
+
+        let mut base_doc_raw = BaseDocument::new(DocumentConfig::default());
+        {
+            let mut vp = base_doc_raw.viewport_mut();
+            vp.window_size = (800, 600);
+            vp.hidpi_scale = 1.0;
+        }
+        let base_doc = Rc::new(RefCell::new(base_doc_raw));
+        let doc = Document::from_base(base_doc.clone());
+
+        {
+            let mut base = base_doc.borrow_mut();
+            let root_id = base.root_node().id;
+            let mut mutator = base.mutate();
+            let html = mutator.create_element(qname("html"), vec![]);
+            let body = mutator
+                .create_element(qname("body"), vec![attr("style", "margin: 0; padding: 0;")]);
+            let anchor = mutator.create_element(
+                qname("div"),
+                vec![
+                    attr("id", "arrow-off-anchor"),
+                    attr(
+                        "style",
+                        "position: fixed; left: 200px; top: 200px; width: 80px; height: 30px; display: block;",
+                    ),
+                ],
+            );
+            let content = mutator.create_element(
+                qname("div"),
+                vec![
+                    attr("id", "arrow-off-content"),
+                    attr(
+                        "style",
+                        "position: fixed; width: 120px; height: 40px; display: block;",
+                    ),
+                ],
+            );
+            let arrow = mutator.create_element(
+                qname("span"),
+                vec![
+                    attr("id", "arrow-off-arrow"),
+                    attr(
+                        "style",
+                        "position: absolute; width: 10px; height: 8px; display: block;",
+                    ),
+                ],
+            );
+            mutator.append_children(content, &[arrow]);
+            mutator.append_children(body, &[anchor, content]);
+            mutator.append_children(html, &[body]);
+            mutator.append_children(root_id, &[html]);
+        }
+        doc.resolve(0.0);
+
+        Document::with_current(doc, || {
+            let without_arrow = compute_overlay_position(&OverlayPositionConfig {
+                anchor_id: "arrow-off-anchor",
+                content_id: "arrow-off-content",
+                arrow_id: None,
+                boundary_id: None,
+                side: PlacementSide::Top,
+                align: PlacementAlign::Center,
+                side_offset: 4.0,
+                align_offset: 0.0,
+                avoid_collisions: false,
+                collision_padding: 0.0,
+                arrow_padding: 0.0,
+                hide_when_detached: false,
+                sticky: false,
+                namespace: Some("tooltip"),
+            })
+            .expect("placement without arrow must succeed");
+
+            let with_arrow = compute_overlay_position(&OverlayPositionConfig {
+                anchor_id: "arrow-off-anchor",
+                content_id: "arrow-off-content",
+                arrow_id: Some("arrow-off-arrow"),
+                boundary_id: None,
+                side: PlacementSide::Top,
+                align: PlacementAlign::Center,
+                side_offset: 4.0,
+                align_offset: 0.0,
+                avoid_collisions: false,
+                collision_padding: 0.0,
+                arrow_padding: 0.0,
+                hide_when_detached: false,
+                sticky: false,
+                namespace: Some("tooltip"),
+            })
+            .expect("placement with arrow must succeed");
+
+            // Top side: anchor.top=200, content.height=40, side_offset=4 -> y=156 without arrow;
+            // with arrow.height=8 -> y=148 (8px further away from anchor).
+            assert!(
+                (without_arrow.geometry().y() - with_arrow.geometry().y() - 8.0).abs() < 1.0,
+                "Offset middleware must add arrow_height (8px) on mainAxis: without_y={}, with_y={}",
+                without_arrow.geometry().y(),
+                with_arrow.geometry().y()
             );
         });
     }

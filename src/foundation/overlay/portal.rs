@@ -41,6 +41,7 @@ pub(crate) fn render_overlay_portal(spec: OverlayPortalSpec) -> Element {
     let teleported_attr =
         spec.emit_status_attrs
             .then_some(if is_teleported { "true" } else { "false" });
+    let active_dir = crate::foundation::shared::use_active_direction_context().map(|d| d.as_str());
 
     rsx! {
         div {
@@ -49,6 +50,7 @@ pub(crate) fn render_overlay_portal(spec: OverlayPortalSpec) -> Element {
             if effective_render {
                 div {
                     id: "{spec.portal_id}",
+                    dir: active_dir,
                     style: "display: contents;",
                     "data-portal-host": "{host_attr}",
                     "data-portal-disabled": disabled_attr,

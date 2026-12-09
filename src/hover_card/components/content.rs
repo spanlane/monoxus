@@ -10,8 +10,7 @@ use crate::foundation::{
     },
     overlay::{
         DismissBehavior, OverlayBranchContext, PlacementAlign, PlacementSide, StickyStrategy,
-        is_modal_pointer_lock_active, use_overlay_branch_provider,
-        use_register_parent_overlay_branches,
+        use_overlay_branch_provider, use_register_parent_overlay_branches,
     },
     shared::{Direction, EscapeKeyDownEvent, InteractOutsideEvent, PointerDownOutsideEvent},
     state::DataState,
@@ -202,8 +201,12 @@ pub(crate) fn render_hover_card_surface(spec: HoverCardSurfaceSpec) -> Element {
         .style
         .as_deref()
         .is_some_and(|s| s.contains("user-select:"));
-    if runtime.is_contain_selection() && !has_user_select {
-        style_parts.push("user-select: text;");
+    if !has_user_select {
+        if runtime.is_contain_selection() {
+            style_parts.push("user-select: text;");
+        } else {
+            style_parts.push("user-select: auto;");
+        }
     }
     let has_pointer_events = spec
         .style
@@ -211,7 +214,7 @@ pub(crate) fn render_hover_card_surface(spec: HoverCardSurfaceSpec) -> Element {
         .is_some_and(|s| s.contains("pointer-events:"));
     if !is_open || data_state == DataState::Closed {
         style_parts.push("pointer-events: none;");
-    } else if is_modal_pointer_lock_active() && !has_pointer_events {
+    } else if !has_pointer_events {
         style_parts.push("pointer-events: auto;");
     }
     let base_style = join_styles(style_parts);

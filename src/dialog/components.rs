@@ -684,9 +684,11 @@ pub fn DialogOverlay(props: DialogOverlayProps) -> Element {
     let runtime = ctx.runtime.read().clone();
     runtime.set_overlay_keep_mounted(keep_mounted);
 
+    let is_modal = runtime.lifecycle().mode().is_modal();
     let is_nested = runtime.is_nested_reactive();
-    let should_render =
-        (force_render || !is_nested) && (force_mount || runtime.should_render_overlay());
+    let should_render = is_modal
+        && (force_render || !is_nested)
+        && (force_mount || runtime.should_render_overlay());
     if !should_render {
         return rsx! {};
     }
@@ -705,13 +707,12 @@ pub fn DialogOverlay(props: DialogOverlayProps) -> Element {
     let runtime_for_click = runtime.clone();
     let mut mount_cb = runtime.mount_overlay();
 
+    let has_pointer_events = style
+        .as_deref()
+        .is_some_and(|s| s.contains("pointer-events:"));
     let base_pointer_style: Option<&'static str> = if !is_open || is_closed_state {
         Some("pointer-events: none;")
-    } else if runtime.should_force_pointer_events_auto()
-        && !style
-            .as_deref()
-            .is_some_and(|s| s.contains("pointer-events:"))
-    {
+    } else if !has_pointer_events {
         Some("pointer-events: auto;")
     } else {
         None
@@ -992,30 +993,26 @@ pub fn DialogContent(props: DialogContentProps) -> Element {
     let data_state = content.data_state().as_str();
     let is_closed_state = *content.data_state() == DataState::Closed;
 
-    let base_pointer_style: Option<&'static str> = if !is_open || is_closed_state {
-        Some("pointer-events: none;")
-    } else if runtime.should_force_pointer_events_auto()
-        && !style
-            .as_deref()
-            .is_some_and(|s| s.contains("pointer-events:"))
-    {
-        Some("pointer-events: auto;")
-    } else {
-        None
-    };
-
+    let has_pointer_events = style
+        .as_deref()
+        .is_some_and(|s| s.contains("pointer-events:"));
     let is_nested = runtime.is_nested_reactive();
     let nested_open_count = runtime.nested_open_count_reactive();
-    let base_style = match base_pointer_style {
-        Some(ptr) => format!("{ptr} --nested-dialogs: {nested_open_count};"),
-        None => format!("--nested-dialogs: {nested_open_count};"),
+    let base_style = if !is_open || is_closed_state {
+        format!("pointer-events: none; --nested-dialogs: {nested_open_count};")
+    } else if !has_pointer_events {
+        format!("pointer-events: auto; --nested-dialogs: {nested_open_count};")
+    } else {
+        format!("--nested-dialogs: {nested_open_count};")
     };
+    let active_dir = crate::foundation::shared::use_active_direction_context().map(|d| d.as_str());
 
     let runtime_for_key = runtime.clone();
     let mut mount_cb = runtime.mount_content();
 
-    let mut base = Vec::with_capacity(18);
+    let mut base = Vec::with_capacity(19);
     base.push(Attribute::new("id", content_id, None, false));
+    push_attr_opt(&mut base, "dir", active_dir);
     base.push(Attribute::new("style", base_style, None, false));
     base.push(Attribute::new("role", role, None, false));
     base.push(Attribute::new("aria-modal", aria_modal, None, false));

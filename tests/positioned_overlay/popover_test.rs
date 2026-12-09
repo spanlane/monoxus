@@ -641,4 +641,124 @@ mod native_stage2a_tests {
         );
         assert_relative_above(&harness, "#pop-sticky-trigger", "#pop-sticky-content", 2.0);
     }
+
+    #[component]
+    fn PopoverCustomAnchorLifecycleScenario() -> Element {
+        use monoxus::{
+            foundation::overlay::{DismissBehavior, PlacementAlign, PlacementSide},
+            popover::{
+                PopoverAnchor, PopoverContent, PopoverPortal, PopoverRoot, PopoverTrigger,
+            },
+        };
+
+        let mut show_anchor = use_signal(|| true);
+
+        rsx! {
+            div { style: "position: relative; width: 600px; height: 400px;",
+                button {
+                    id: "toggle-custom-anchor",
+                    r#type: "button",
+                    style: "position: fixed; left: 20px; top: 10px; width: 140px; height: 28px;",
+                    onclick: move |_| show_anchor.set(false),
+                    "Unmount Anchor"
+                }
+                PopoverRoot {
+                    id: "custom-anchor-pop",
+                    default_open: true,
+                    modal: false,
+                    PopoverTrigger {
+                        id: "custom-anchor-trigger",
+                        style: "position: fixed; left: 20px; top: 80px; width: 80px; height: 30px;",
+                        "Trigger"
+                    }
+                    if show_anchor() {
+                        PopoverAnchor {
+                            id: "my-custom-pop-anchor",
+                            style: "position: fixed; left: 360px; top: 80px; width: 80px; height: 30px;",
+                            "Anchor"
+                        }
+                    }
+                    PopoverPortal {
+                        PopoverContent {
+                            id: "custom-anchor-content",
+                            side: Some(PlacementSide::Bottom),
+                            align: Some(PlacementAlign::Start),
+                            avoid_collisions: Some(false),
+                            interact_outside_behavior: Some(DismissBehavior::Ignore),
+                            style: "width: 120px; height: 50px;",
+                            "Anchored Content"
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn p1_dec_01_and_11e_popover_measuring_clears_and_anchor_custom_id_unmount_falls_back_to_trigger() {
+        let _lock = NATIVE_TEST_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+        let style_css =
+            |harness: &blitz_test_harness::Harness<dioxus_native_dom::DioxusDocument>, sel: &str| {
+                let nid = harness.node(sel);
+                let base = harness.base();
+                let node = base.get_node(nid).unwrap();
+                let mut css = String::new();
+                if let Some(block) = node
+                    .element_data()
+                    .and_then(|el| el.style_attribute.as_ref())
+                {
+                    let _ = block.read_with(&node.guard().read()).to_css(&mut css);
+                }
+                css
+            };
+
+        let mut harness = mount_native_scenario(PopoverCustomAnchorLifecycleScenario);
+
+        // P1-DEC-01 (Frame 0 — Measuring): `opacity: 0` & `animation-name: none` are active in
+        // Stylo `style_attribute` on Frame 0 and cleanly removed on Frame 1.
+        let frame0_css = style_css(&harness, "#custom-anchor-content");
+        assert!(
+            frame0_css.contains("opacity: 0") && frame0_css.contains("animation-name: none"),
+            "P1-DEC-01: Frame-0 Measuring PopoverContent must set opacity: 0 and animation-name: none in Stylo style_attribute, got: {frame0_css}"
+        );
+
+        // Advance frame -> `use_floating_layer`'s deferred `next_frame()` resolves layout and flips Ready.
+        advance_frame_and_pump(&mut harness, 0.02);
+        advance_frame_and_pump(&mut harness, 0.02);
+
+        // P1-DEC-01 (Frame 1 — Ready): namespaced measuring styles are cleared and pointer-events is auto.
+        let ready_css = style_css(&harness, "#custom-anchor-content");
+        assert!(
+            !ready_css.contains("opacity: 0")
+                && !ready_css.contains("animation-name: none")
+                && !ready_css.contains("pointer-events: none")
+                && ready_css.contains("pointer-events: auto"),
+            "P1-DEC-01: Ready PopoverContent must clear measuring styles and emit pointer-events: auto, got: {ready_css}"
+        );
+
+        // P1-DEC-11e (1): Custom `id` passed to PopoverAnchor is registered and used for placement.
+        let anchored_rect = harness.layout_rect("#custom-anchor-content");
+        assert!(
+            anchored_rect.x >= 320.0,
+            "P1-DEC-11e: PopoverContent must anchor to #my-custom-pop-anchor (x~360), got x={}",
+            anchored_rect.x
+        );
+
+        // P1-DEC-11e (2): Unmounting PopoverAnchor clears anchor_id & anchor_handle and falls back to trigger.
+        click_and_pump(&mut harness, "#toggle-custom-anchor");
+        advance_frame_and_pump(&mut harness, 0.02);
+        advance_frame_and_pump(&mut harness, 0.02);
+        assert!(harness.query("#my-custom-pop-anchor").is_none());
+        assert!(
+            harness.query("#custom-anchor-content").is_some(),
+            "PopoverContent must remain mounted while testing anchor unmount fallback"
+        );
+
+        let fallback_rect = harness.layout_rect("#custom-anchor-content");
+        assert!(
+            fallback_rect.x <= 80.0,
+            "P1-DEC-11e: After PopoverAnchor unmounts, PopoverContent must fall back to trigger (x~20), got x={}",
+            fallback_rect.x
+        );
+    }
 }

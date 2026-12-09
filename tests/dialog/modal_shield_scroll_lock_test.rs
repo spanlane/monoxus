@@ -167,9 +167,21 @@ mod native_tests {
             assert_eq!(live_node.attr("inert".into()), None);
 
             // Modal content & overlay carry first-frame pointer-events: auto and are not inert
+            let node_style_css = |node: &blitz_dom::Node| -> String {
+                if let Some(block) = node
+                    .element_data()
+                    .and_then(|el| el.style_attribute.as_ref())
+                {
+                    let mut css = String::new();
+                    let _ = block.read_with(&node.guard().read()).to_css(&mut css);
+                    css
+                } else {
+                    node.attr("style".into()).unwrap_or_default().to_string()
+                }
+            };
             let content_node = base.get_node(content_node_id).unwrap();
             assert_eq!(content_node.attr("inert".into()), None);
-            let content_style = content_node.attr("style".into()).unwrap_or_default();
+            let content_style = node_style_css(content_node);
             assert!(
                 content_style.contains("pointer-events: auto"),
                 "Expected pointer-events: auto on open DialogContent, got: {content_style}"
@@ -177,7 +189,7 @@ mod native_tests {
 
             let overlay_node = base.get_node(overlay_node_id).unwrap();
             assert_eq!(overlay_node.attr("inert".into()), None);
-            let overlay_style = overlay_node.attr("style".into()).unwrap_or_default();
+            let overlay_style = node_style_css(overlay_node);
             assert!(
                 overlay_style.contains("pointer-events: auto"),
                 "Expected pointer-events: auto on open DialogOverlay, got: {overlay_style}"
@@ -486,11 +498,17 @@ mod native_tests {
                 None
             );
 
-            let pop_style = base
-                .get_node(pop_cid)
-                .unwrap()
-                .attr("style".into())
-                .unwrap_or_default();
+            let pop_node = base.get_node(pop_cid).unwrap();
+            let pop_style = if let Some(block) = pop_node
+                .element_data()
+                .and_then(|el| el.style_attribute.as_ref())
+            {
+                let mut css = String::new();
+                let _ = block.read_with(&pop_node.guard().read()).to_css(&mut css);
+                css
+            } else {
+                pop_node.attr("style".into()).unwrap_or_default().to_string()
+            };
             assert!(
                 pop_style.contains("pointer-events: auto"),
                 "Expected pointer-events: auto on modal PopoverContent, got: {pop_style}"
@@ -516,11 +534,17 @@ mod native_tests {
         {
             let sel_cid = harness.node("#shield-test-select-content");
             let base = harness.base();
-            let sel_style = base
-                .get_node(sel_cid)
-                .unwrap()
-                .attr("style".into())
-                .unwrap_or_default();
+            let sel_node = base.get_node(sel_cid).unwrap();
+            let sel_style = if let Some(block) = sel_node
+                .element_data()
+                .and_then(|el| el.style_attribute.as_ref())
+            {
+                let mut css = String::new();
+                let _ = block.read_with(&sel_node.guard().read()).to_css(&mut css);
+                css
+            } else {
+                sel_node.attr("style".into()).unwrap_or_default().to_string()
+            };
             assert!(
                 sel_style.contains("pointer-events: auto"),
                 "Expected pointer-events: auto on prevent_scroll SelectContent, got: {sel_style}"
@@ -630,20 +654,27 @@ mod native_tests {
         // 1. Open Dialog -> frame-0 render immediately carries pointer-events: auto (`radix#4105`)
         click_and_pump(&mut harness, "#lifo-dialog-trigger");
         {
-            let content_style = harness
-                .base()
-                .get_node(harness.node("#lifo-dialog-content"))
-                .unwrap()
-                .attr("style".into())
-                .unwrap_or_default()
-                .to_string();
-            let overlay_style = harness
-                .base()
-                .get_node(harness.node("#lifo-dialog-overlay"))
-                .unwrap()
-                .attr("style".into())
-                .unwrap_or_default()
-                .to_string();
+            let base = harness.base();
+            let node_style_css = |node: &blitz_dom::Node| -> String {
+                if let Some(block) = node
+                    .element_data()
+                    .and_then(|el| el.style_attribute.as_ref())
+                {
+                    let mut css = String::new();
+                    let _ = block.read_with(&node.guard().read()).to_css(&mut css);
+                    css
+                } else {
+                    node.attr("style".into()).unwrap_or_default().to_string()
+                }
+            };
+            let content_style = node_style_css(
+                base.get_node(harness.node("#lifo-dialog-content"))
+                    .unwrap(),
+            );
+            let overlay_style = node_style_css(
+                base.get_node(harness.node("#lifo-dialog-overlay"))
+                    .unwrap(),
+            );
             assert!(
                 content_style.contains("pointer-events: auto"),
                 "DialogContent must emit pointer-events: auto on frame 0, got: {content_style}"

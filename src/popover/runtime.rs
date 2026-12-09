@@ -63,6 +63,7 @@ struct PopoverRuntimeState {
     last_dismiss_was_outside_pointer: CopyValue<bool>,
     handle_trigger_id: Signal<Option<String>>,
     trigger_id: Signal<Option<String>>,
+    anchor_id: Signal<Option<String>>,
     content_id: Signal<Option<String>>,
     wrapper_id_override: Signal<Option<String>>,
     escape_guards: Signal<Vec<(String, OverlayEscapeGuardFn)>>,
@@ -161,6 +162,7 @@ fn use_popover_runtime_inner(
     let mut handle_trigger_id = use_signal(|| handle_active_trigger_id.clone());
     sync_signal(&mut handle_trigger_id, handle_active_trigger_id.clone());
     let trigger_id = use_signal(|| None::<String>);
+    let anchor_id = use_signal(|| None::<String>);
     let content_id = use_signal(|| None::<String>);
     let wrapper_id_override = use_signal(|| None::<String>);
     let escape_guards = use_signal(Vec::<(String, OverlayEscapeGuardFn)>::new);
@@ -211,8 +213,11 @@ fn use_popover_runtime_inner(
         .read()
         .clone()
         .filter(|id| !id.is_empty());
-    let effective_anchor_id = if let Some(anchor_id) = custom_anchor {
-        anchor_id
+    let effective_anchor_id = if let Some(custom_id) = custom_anchor {
+        custom_id
+    } else if let Some(registered_anchor_id) = anchor_id.read().clone().filter(|id| !id.is_empty())
+    {
+        registered_anchor_id
     } else if anchor_handle.read().is_some() {
         popover.relationships().anchor_id().to_owned()
     } else {
@@ -493,6 +498,7 @@ fn use_popover_runtime_inner(
         last_dismiss_was_outside_pointer,
         handle_trigger_id,
         trigger_id,
+        anchor_id,
         content_id,
         wrapper_id_override,
         escape_guards,
@@ -826,6 +832,44 @@ impl PopoverRuntime {
             && let Ok(mut current) = trigger_id.try_write()
         {
             *current = None;
+        }
+    }
+
+    pub fn register_anchor_id(&self, id: impl Into<String>) {
+        let id = id.into();
+        if id.is_empty() {
+            return;
+        }
+        let mut anchor_id = self.state.anchor_id;
+        sync_signal(&mut anchor_id, Some(id));
+    }
+
+    pub fn unregister_anchor_id(&self, id: &str) {
+        let mut anchor_id = self.state.anchor_id;
+        if anchor_id
+            .try_peek()
+            .is_ok_and(|a| a.as_deref() == Some(id))
+            && let Ok(mut current) = anchor_id.try_write()
+        {
+            *current = None;
+        }
+    }
+
+    pub fn clear_anchor_handle(&self) {
+        let mut anchor_handle = self.state.anchor_handle;
+        if anchor_handle.try_peek().is_ok_and(|a| a.is_some())
+            && let Ok(mut w) = anchor_handle.try_write()
+        {
+            *w = None;
+        }
+        if let Some(trigger) = self
+            .state
+            .trigger_handle
+            .try_peek()
+            .ok()
+            .and_then(|t| t.clone())
+        {
+            self.state.floating.capture_anchor(trigger);
         }
     }
 

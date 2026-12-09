@@ -73,6 +73,7 @@ pub struct ComboboxRuntimeState {
     pub filter_mode: Signal<ComboboxFilterMode>,
     pub auto_highlight: Signal<ComboboxAutoHighlight>,
     pub highlight_item_on_hover: Signal<bool>,
+    pub open_on_input_click: Signal<bool>,
     pub query_freeze: Signal<ComboboxQueryFreeze>,
     pub name: Signal<Option<String>>,
     pub form: Signal<Option<String>>,
@@ -112,6 +113,11 @@ pub struct ComboboxRuntimeState {
     pub content_id: Signal<String>,
     pub viewport_id: Signal<String>,
     pub arrow_id: Signal<Option<String>>,
+    pub clear_id: Signal<Option<String>>,
+    pub extra_boundaries: Signal<Vec<String>>,
+    pub input_in_content: Signal<bool>,
+    pub input_mounted_outside: Signal<bool>,
+    pub trigger_mounted: Signal<bool>,
 
     pub preferred_side: Signal<PlacementSide>,
     pub preferred_align: Signal<PlacementAlign>,
@@ -170,6 +176,7 @@ impl ComboboxRuntime {
             .with_filter_mode(self.filter_mode_untracked())
             .with_auto_highlight(self.auto_highlight_untracked())
             .with_highlight_item_on_hover(self.highlight_item_on_hover_untracked())
+            .with_open_on_input_click(self.open_on_input_click_untracked())
             .with_name(self.name_untracked())
             .with_form(self.form_untracked())
             .with_portal_host(PortalHost::default())
@@ -302,6 +309,76 @@ impl ComboboxRuntime {
     pub fn set_clear_on_deselect(&self, clear: bool) {
         let mut sig = self.state.clear_on_deselect;
         sync_signal(&mut sig, clear);
+    }
+
+    pub fn open_on_input_click(&self) -> bool {
+        *self.state.open_on_input_click.read()
+    }
+
+    pub fn open_on_input_click_untracked(&self) -> bool {
+        self.state
+            .open_on_input_click
+            .try_peek()
+            .map(|g| *g)
+            .unwrap_or(true)
+    }
+
+    pub fn handle_input_click(&self) {
+        if self.is_disabled_untracked() || !self.open_on_input_click_untracked() {
+            return;
+        }
+        if !self.is_open_untracked() {
+            self.open_menu();
+        }
+    }
+
+    pub fn set_input_in_content(&self, in_content: bool) {
+        let mut sig = self.state.input_in_content;
+        sync_signal(&mut sig, in_content);
+    }
+
+    pub fn set_input_mounted_outside(&self, mounted: bool) {
+        let mut sig = self.state.input_mounted_outside;
+        sync_signal(&mut sig, mounted);
+    }
+
+    pub fn set_trigger_mounted(&self, mounted: bool) {
+        let mut sig = self.state.trigger_mounted;
+        sync_signal(&mut sig, mounted);
+    }
+
+    pub fn set_clear_id(&self, id: Option<String>) {
+        let mut sig = self.state.clear_id;
+        sync_signal(&mut sig, id);
+    }
+
+    pub fn register_dismiss_boundary(&self, id: impl Into<String>) {
+        let id = id.into();
+        if id.is_empty() {
+            return;
+        }
+        let mut sig = self.state.extra_boundaries;
+        let already = sig
+            .try_peek()
+            .is_ok_and(|cur| cur.iter().any(|existing| existing == &id));
+        if !already
+            && let Ok(mut w) = sig.try_write()
+            && !w.iter().any(|existing| existing == &id)
+        {
+            w.push(id.clone());
+        }
+        self.state.dismiss.register_branch(id);
+    }
+
+    pub fn unregister_dismiss_boundary(&self, id: &str) {
+        if id.is_empty() {
+            return;
+        }
+        let mut sig = self.state.extra_boundaries;
+        if let Ok(mut w) = sig.try_write() {
+            w.retain(|existing| existing != id);
+        }
+        self.state.dismiss.unregister_branch(id);
     }
 
     pub fn should_filter(&self) -> bool {
@@ -731,7 +808,47 @@ impl ComboboxRuntime {
     }
 
     pub fn capture_input_mount(&self, handle: MountedHandle) {
-        self.state.floating.capture_anchor(handle);
+        let in_content = self
+            .state
+            .input_in_content
+            .try_peek()
+            .map(|g| *g)
+            .unwrap_or(false);
+        let has_custom_anchor = self
+            .state
+            .custom_anchor
+            .try_peek()
+            .ok()
+            .and_then(|g| g.clone())
+            .is_some();
+        if !in_content && !has_custom_anchor {
+            self.state.floating.capture_anchor(handle);
+        }
+    }
+
+    pub fn capture_trigger_mount(&self, handle: MountedHandle) {
+        let has_custom_anchor = self
+            .state
+            .custom_anchor
+            .try_peek()
+            .ok()
+            .and_then(|g| g.clone())
+            .is_some();
+        let use_trigger_anchor = self
+            .state
+            .input_in_content
+            .try_peek()
+            .map(|g| *g)
+            .unwrap_or(false)
+            || !self
+                .state
+                .input_mounted_outside
+                .try_peek()
+                .map(|g| *g)
+                .unwrap_or(false);
+        if !has_custom_anchor && use_trigger_anchor {
+            self.state.floating.capture_anchor(handle);
+        }
     }
 
     pub fn capture_content_mount(&self, handle: MountedHandle) {
@@ -1487,6 +1604,22 @@ impl ComboboxRuntime {
             ComboboxMode::Multiple => self.values_untracked().first().cloned(),
         };
         let input_non_empty = !self.input_value_untracked().is_empty();
+
+        // Backspace on an empty input in Multiple mode pops the last selected chip/value.
+        if nav_key == ComboboxNavKey::Backspace
+            && !input_non_empty
+            && self.mode_untracked() == ComboboxMode::Multiple
+        {
+            let mut next_values = self.values_untracked();
+            if next_values.pop().is_some() {
+                evt.prevent_default();
+                let _ = self.set_values_with_context(
+                    next_values,
+                    ChangeContext::new(ChangeReason::Selection, ChangeSource::Keyboard),
+                );
+                return;
+            }
+        }
         let should_filter = self.should_filter_untracked();
         let filter_mode = self.filter_mode_untracked();
         let filter_query = self.effective_filter_query_untracked();

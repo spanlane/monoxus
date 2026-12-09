@@ -157,13 +157,26 @@ pub fn NavigationMenuViewport(props: NavigationMenuViewportProps) -> Element {
     };
 
     let base_style = {
-        let s = vp_attrs.style();
-        (!s.trim().is_empty()).then(|| s.to_owned())
+        let raw = vp_attrs.style().trim();
+        let vars_only = raw
+            .strip_prefix("pointer-events: none;")
+            .map(str::trim)
+            .unwrap_or(raw);
+        let pe = if !is_open && ctx.is_root_menu {
+            "pointer-events: none;"
+        } else {
+            "pointer-events: auto;"
+        };
+        if vars_only.is_empty() {
+            pe.to_owned()
+        } else {
+            format!("{pe} {vars_only}")
+        }
     };
 
     let mut base = Vec::with_capacity(10);
     base.push(Attribute::new("id", vp_attrs.id().to_owned(), None, false));
-    push_attr_opt(&mut base, "style", base_style);
+    base.push(Attribute::new("style", base_style, None, false));
     base.push(Attribute::new(
         "data-state",
         vp_attrs.data_state().as_str(),

@@ -553,4 +553,70 @@ mod native_tests {
             rect.width
         );
     }
+
+    #[test]
+    fn p1_resizable_namespaced_base_styles_preserve_consumer_style() {
+        let _lock = NATIVE_TEST_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+
+        #[component]
+        fn ResizableNamespacedStyleApp() -> Element {
+            rsx! {
+                div { style: "width: 500px; height: 200px;",
+                    ResizablePanelGroup {
+                        id: "p1-rg-group",
+                        orientation: ResizableOrientation::Horizontal,
+                        style: "width: 500px; height: 200px; background: white;",
+                        default_layout: Some(vec![35.0, 65.0]),
+                        ResizablePanel {
+                            id: "p1-panel-a",
+                            order: Some(0),
+                            default_size: Some(35.0),
+                            style: "background: red;",
+                            "A"
+                        }
+                        ResizableHandle {
+                            id: "p1-handle",
+                            style: "width: 8px; background: gray;",
+                        }
+                        ResizablePanel {
+                            id: "p1-panel-b",
+                            order: Some(1),
+                            default_size: Some(65.0),
+                            style: "background: blue;",
+                            "B"
+                        }
+                    }
+                }
+            }
+        }
+
+        let harness = mount_native_scenario(ResizableNamespacedStyleApp);
+
+        let group_style = harness.attr("#p1-rg-group", "style").unwrap_or_default();
+        assert!(
+            group_style.contains("background: white")
+                && group_style.contains("display: flex")
+                && group_style.contains("flex-direction: row")
+                && group_style.contains("overflow: hidden"),
+            "ResizablePanelGroup must preserve consumer style alongside namespaced base styles, got: {group_style}"
+        );
+
+        let panel_a_style = harness.attr("#p1-panel-a", "style").unwrap_or_default();
+        assert!(
+            panel_a_style.contains("background: red")
+                && panel_a_style.contains("flex: 0 1 35%")
+                && panel_a_style.contains("min-width: 0")
+                && panel_a_style.contains("min-height: 0"),
+            "ResizablePanel must preserve consumer style alongside namespaced base styles, got: {panel_a_style}"
+        );
+
+        let handle_style = harness.attr("#p1-handle", "style").unwrap_or_default();
+        assert!(
+            handle_style.contains("width: 8px")
+                && handle_style.contains("flex: none")
+                && handle_style.contains("touch-action: none")
+                && handle_style.contains("user-select: none"),
+            "ResizableHandle must preserve consumer style alongside namespaced base styles, got: {handle_style}"
+        );
+    }
 }

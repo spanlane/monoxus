@@ -165,7 +165,7 @@ pub fn SliderThumb(props: SliderThumbProps) -> Element {
         }
     });
 
-    let base_style = attrs.style();
+    let base_style = super::format_slider_positioning_style(attrs.style(), false);
     let mut base = Vec::with_capacity(26);
     base.push(Attribute::new("id", thumb_id, None, false));
     base.push(Attribute::new("role", attrs.role(), None, false));

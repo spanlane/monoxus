@@ -21,3 +21,8 @@ pub struct ComboboxPortalContext {
     pub disabled: bool,
     pub force_mount: bool,
 }
+
+/// Marker context provided inside `ComboboxContent` / `ComboboxContentStatic` so nested
+/// `ComboboxInput` instances know they are mounted inside the popup rather than as the anchor.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct InComboboxContentContext;

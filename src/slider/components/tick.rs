@@ -29,7 +29,7 @@ pub fn SliderTick(props: SliderTickProps) -> Element {
     let attrs = ctx.0.tick_attrs(props.value);
     let tick_id = props.id.unwrap_or_else(|| attrs.id().to_string());
 
-    let base_style = attrs.style();
+    let base_style = super::format_slider_positioning_style(attrs.style(), false);
     let mut base = Vec::with_capacity(8);
     base.push(Attribute::new("id", tick_id, None, false));
     if !base_style.is_empty() {

@@ -939,14 +939,13 @@ pub fn DrawerOverlay(props: DrawerOverlayProps) -> Element {
     let runtime_for_click = runtime.clone();
 
     let metrics = runtime.visual_metrics();
-    let mut style_parts = Vec::with_capacity(4);
+    let has_pointer_events = style
+        .as_deref()
+        .is_some_and(|s| s.contains("pointer-events:"));
+    let mut style_parts = Vec::with_capacity(3);
     if !is_open || is_closed_state || runtime.is_interactive() {
         style_parts.push(String::from("pointer-events: none;"));
-    } else if runtime.should_force_pointer_events_auto()
-        && !style
-            .as_deref()
-            .is_some_and(|s| s.contains("pointer-events:"))
-    {
+    } else if !has_pointer_events {
         style_parts.push(String::from("pointer-events: auto;"));
     }
     style_parts.push(format!("--drawer-progress: {:.4};", metrics.progress));
@@ -1244,14 +1243,13 @@ pub fn DrawerContent(props: DrawerContentProps) -> Element {
     let is_closed_state = *content.data_state() == DataState::Closed;
 
     let metrics = runtime.visual_metrics();
+    let has_pointer_events = style
+        .as_deref()
+        .is_some_and(|s| s.contains("pointer-events:"));
     let mut style_parts: Vec<String> = Vec::with_capacity(8);
     if !is_open || is_closed_state {
         style_parts.push(String::from("pointer-events: none;"));
-    } else if runtime.should_force_pointer_events_auto()
-        && !style
-            .as_deref()
-            .is_some_and(|s| s.contains("pointer-events:"))
-    {
+    } else if !has_pointer_events {
         style_parts.push(String::from("pointer-events: auto;"));
     }
     let nested_open_count = runtime.nested_open_count_reactive();

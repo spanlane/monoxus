@@ -270,7 +270,7 @@ pub(crate) fn render_navigation_menu_content_impl(
         spec.inline_mode,
         Some(spec.content_id.clone()),
         Some(spec.trigger_id.clone()),
-        guard_style,
+        None,
     );
 
     let item_open_on_hover = spec.item_state.open_on_hover_opt();
@@ -397,19 +397,40 @@ pub(crate) fn render_navigation_menu_content_impl(
         })
     };
 
-    let base_style = {
-        let s = content_attrs.style();
-        (!s.trim().is_empty()).then(|| s.to_owned())
+    let pointer_events_style = if spec.inline_mode && !spec.is_open && ctx.is_root_menu {
+        "pointer-events: none;"
+    } else {
+        "pointer-events: auto;"
     };
 
-    let mut base = Vec::with_capacity(14);
+    let mut base = Vec::with_capacity(17);
     base.push(Attribute::new(
         "id",
         content_attrs.id().to_owned(),
         None,
         false,
     ));
-    push_attr_opt(&mut base, "style", base_style);
+    base.push(Attribute::new("style", pointer_events_style, None, false));
+    if guard_style.is_some() {
+        base.push(Attribute::new(
+            "animation-name",
+            "none",
+            Some("style"),
+            false,
+        ));
+        base.push(Attribute::new(
+            "animation-duration",
+            "0s",
+            Some("style"),
+            false,
+        ));
+        base.push(Attribute::new(
+            "transition-duration",
+            "0s",
+            Some("style"),
+            false,
+        ));
+    }
     base.push(Attribute::new(
         "aria-labelledby",
         content_attrs.aria_labelledby().to_owned(),
@@ -443,7 +464,16 @@ pub(crate) fn render_navigation_menu_content_impl(
 
     let mut user = collect_user_attrs(spec.class, spec.style, spec.attributes);
     push_event_handler::<MountedData>(&mut user, "onmounted", spec.on_mounted);
-    let merged = merge_props(base, user);
+    let mut merged = merge_props(base, user);
+    if let Some(first_ns) = merged.iter().position(|a| a.namespace == Some("style"))
+        && let Some(style_pos) = merged
+            .iter()
+            .position(|a| a.namespace.is_none() && a.name == "style")
+        && style_pos > first_ns
+    {
+        let style_attr = merged.remove(style_pos);
+        merged.insert(first_ns, style_attr);
+    }
 
     if let Some(child) = spec.child {
         return child.call(merged);

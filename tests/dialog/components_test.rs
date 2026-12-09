@@ -310,6 +310,10 @@ fn fm_w1_ctx_dialog_post_mount_on_open_change_policy_sync_and_close_focus() {
     click_and_pump(&mut harness, "#w1-ctx-dlg-trig");
     advance_frame_and_pump(&mut harness, 0.02);
     assert!(harness.query("#w1-ctx-dlg-content").is_some());
+    assert!(
+        harness.query("#w1-ctx-dlg-overlay").is_some(),
+        "P1-DEC-11c: Modal Dialog must render DialogOverlay"
+    );
     assert_eq!(
         harness.attr("#w1-ctx-dlg-content", "aria-modal").as_deref(),
         Some("true")
@@ -324,6 +328,10 @@ fn fm_w1_ctx_dialog_post_mount_on_open_change_policy_sync_and_close_focus() {
         harness.attr("#w1-ctx-dlg-content", "aria-modal").as_deref(),
         Some("false"),
         "H-6: DialogRoot must sync runtime_sig when mode changes even if open is unchanged"
+    );
+    assert!(
+        harness.query("#w1-ctx-dlg-overlay").is_none(),
+        "P1-DEC-11c: DialogOverlay must be suppressed when mode transitions to NonModal"
     );
 
     // Dismiss via Escape (invokes DialogContent's dismiss_handler) -> must fire cb2 (not stale cb1)
@@ -342,4 +350,38 @@ fn fm_w1_ctx_dialog_post_mount_on_open_change_policy_sync_and_close_focus() {
         "H-6: updated cb2 must fire from DialogContent dismiss_handler"
     );
     assert_native_focus_id(&harness, "w1-ctx-dlg-trig");
+}
+
+#[cfg(feature = "native")]
+#[test]
+fn p1_dec_11c_non_modal_dialog_suppresses_overlay_even_with_force_mount() {
+    use crate::common::native_fixture::{NATIVE_TEST_LOCK, mount_native_scenario};
+    use monoxus::dialog::DialogMode;
+
+    let _lock = NATIVE_TEST_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+
+    #[component]
+    fn NonModalOverlayScenario() -> Element {
+        rsx! {
+            DialogRoot {
+                id: "non-modal-dlg",
+                default_open: true,
+                mode: Some(DialogMode::NonModal),
+                DialogPortal {
+                    DialogOverlay { id: "non-modal-dlg-overlay", force_mount: true }
+                    DialogContent { id: "non-modal-dlg-content", "Non-modal content" }
+                }
+            }
+        }
+    }
+
+    let harness = mount_native_scenario(NonModalOverlayScenario);
+    assert!(
+        harness.query("#non-modal-dlg-content").is_some(),
+        "Non-modal DialogContent must render when open"
+    );
+    assert!(
+        harness.query("#non-modal-dlg-overlay").is_none(),
+        "P1-DEC-11c: Non-modal Dialog must suppress DialogOverlay even with force_mount"
+    );
 }

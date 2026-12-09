@@ -594,9 +594,28 @@ pub fn TabsContent(props: TabsContentProps) -> Element {
     }
 
     let tab_idx = tabindex.unwrap_or(0);
-    let mut base = Vec::with_capacity(9);
+    let mut base = Vec::with_capacity(11);
     base.push(Attribute::new("id", content_id, None, false));
-    push_attr_opt(&mut base, "style", guard_style);
+    if guard_style.is_some() {
+        base.push(Attribute::new(
+            "animation-name",
+            "none",
+            Some("style"),
+            false,
+        ));
+        base.push(Attribute::new(
+            "animation-duration",
+            "0s",
+            Some("style"),
+            false,
+        ));
+        base.push(Attribute::new(
+            "transition-duration",
+            "0s",
+            Some("style"),
+            false,
+        ));
+    }
     base.push(Attribute::new("role", content_attrs.role(), None, false));
     base.push(Attribute::new("aria-labelledby", labelledby, None, false));
     base.push(Attribute::new(
@@ -617,7 +636,16 @@ pub fn TabsContent(props: TabsContentProps) -> Element {
     }
 
     let user = collect_user_attrs(class, style, attributes);
-    let merged = merge_props(base, user);
+    let mut merged = merge_props(base, user);
+    if let Some(first_ns) = merged.iter().position(|a| a.namespace == Some("style"))
+        && let Some(style_pos) = merged
+            .iter()
+            .position(|a| a.namespace.is_none() && a.name == "style")
+        && style_pos > first_ns
+    {
+        let style_attr = merged.remove(style_pos);
+        merged.insert(first_ns, style_attr);
+    }
 
     if let Some(child) = child {
         return child.call(merged);

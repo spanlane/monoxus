@@ -20,7 +20,7 @@ use crate::foundation::{
         PresenceState, StickyStrategy, sync_overlay_layer_spec, use_dismissable_layer_with_details,
         use_floating_layer, use_presence_with_keep_mounted,
     },
-    shared::{ScopeHandle, use_stable_id},
+    shared::{ScopeHandle, use_direction_context, use_stable_id},
     state::{ControllableConfig, sync_signal, use_controllable_signal_config},
 };
 
@@ -106,6 +106,8 @@ pub struct ComboboxRootProps {
     pub auto_highlight: ComboboxAutoHighlight,
     #[props(default = true)]
     pub highlight_item_on_hover: bool,
+    #[props(default = true)]
+    pub open_on_input_click: bool,
     #[props(default)]
     pub agent: Option<AgentHints>,
     pub children: Element,
@@ -230,6 +232,8 @@ pub fn ComboboxRoot(props: ComboboxRootProps) -> Element {
         &mut highlight_item_on_hover_sig,
         props.highlight_item_on_hover,
     );
+    let mut open_on_input_click_sig = use_signal(|| props.open_on_input_click);
+    sync_signal(&mut open_on_input_click_sig, props.open_on_input_click);
     let mut query_freeze_sig = use_signal(ComboboxQueryFreeze::new);
     let mut name_sig = use_signal(|| effective_name.clone());
     sync_signal(&mut name_sig, effective_name.clone());
@@ -338,6 +342,11 @@ pub fn ComboboxRoot(props: ComboboxRootProps) -> Element {
     let content_id_sig = use_signal(|| relationships.content_id().to_owned());
     let viewport_id_sig = use_signal(|| relationships.viewport_id().to_owned());
     let arrow_id_sig = use_signal(|| None::<String>);
+    let clear_id_sig = use_signal(|| None::<String>);
+    let extra_boundaries_sig = use_signal(Vec::<String>::new);
+    let input_in_content_sig = use_signal(|| false);
+    let input_mounted_outside_sig = use_signal(|| false);
+    let trigger_mounted_sig = use_signal(|| false);
 
     let preferred_side = use_signal(|| PlacementSide::Bottom);
     let preferred_align = use_signal(|| PlacementAlign::Start);
@@ -365,14 +374,34 @@ pub fn ComboboxRoot(props: ComboboxRootProps) -> Element {
     let content_id = content_id_sig.read().clone();
     let input_id = input_id_sig.read().clone();
     let trigger_id = trigger_id_sig.read().clone();
+    let custom_anchor_id = custom_anchor.read().clone();
+    let clear_id = clear_id_sig.read().clone();
+    let extra_boundaries = extra_boundaries_sig.read().clone();
+    let resolved_dir = use_direction_context(None);
     let wrapper_id = format!("{content_id}-floating-wrapper");
     let portal_id = format!("{content_id}-portal-root");
 
+    let mut composite_focus_ids = vec![input_id.clone(), trigger_id.clone(), content_id.clone()];
+    if let Some(ref anchor_id) = custom_anchor_id
+        && !anchor_id.is_empty()
+        && !composite_focus_ids.contains(anchor_id)
+    {
+        composite_focus_ids.push(anchor_id.clone());
+    }
+    if let Some(ref cid) = clear_id
+        && !cid.is_empty()
+        && !composite_focus_ids.contains(cid)
+    {
+        composite_focus_ids.push(cid.clone());
+    }
+    for boundary_id in &extra_boundaries {
+        if !boundary_id.is_empty() && !composite_focus_ids.contains(boundary_id) {
+            composite_focus_ids.push(boundary_id.clone());
+        }
+    }
+
     let (handle_focus_in, handle_focus_out, handle_region_dismiss) =
-        use_composite_focus_out_tracked(
-            vec![input_id.clone(), trigger_id.clone(), content_id.clone()],
-            props.on_focus_out,
-        );
+        use_composite_focus_out_tracked(composite_focus_ids, props.on_focus_out);
     let mut on_composite_focus_in_slot = use_hook(|| CopyValue::new(Some(handle_focus_in)));
     on_composite_focus_in_slot.set(Some(handle_focus_in));
     let mut on_composite_focus_out_slot = use_hook(|| CopyValue::new(Some(handle_focus_out)));
@@ -447,15 +476,21 @@ pub fn ComboboxRoot(props: ComboboxRootProps) -> Element {
 
     // 2. Floating layer (`use_floating_layer`, fixing `arrow_id: None` bug at `combobox/monitors.rs:223`).
     let is_static = *is_static_content.read();
-    let effective_anchor = custom_anchor
-        .read()
-        .clone()
-        .unwrap_or_else(|| input_id.clone());
+    let use_trigger_anchor = *input_in_content_sig.read()
+        || (!*input_mounted_outside_sig.read() && *trigger_mounted_sig.read());
+    let effective_anchor = custom_anchor_id.clone().unwrap_or_else(|| {
+        if use_trigger_anchor {
+            trigger_id.clone()
+        } else {
+            input_id.clone()
+        }
+    });
     let mut floating_spec = FloatingMonitorSpec::new(effective_anchor, content_id.clone());
     floating_spec.arrow_id = arrow_id_sig.read().clone();
     floating_spec.boundary_id = collision_boundary.read().clone();
     floating_spec.side = *preferred_side.read();
     floating_spec.align = *preferred_align.read();
+    floating_spec.direction = resolved_dir;
     floating_spec.side_offset = *side_offset.read();
     floating_spec.align_offset = *align_offset.read();
     floating_spec.avoid_collisions = *avoid_collisions.read();
@@ -492,14 +527,33 @@ pub fn ComboboxRoot(props: ComboboxRootProps) -> Element {
         .read()
         .unwrap_or(DismissBehavior::Close);
 
+    let mut dismiss_boundaries = vec![
+        input_id.clone(),
+        trigger_id,
+        content_id.clone(),
+        wrapper_id,
+        portal_id,
+    ];
+    if let Some(anchor_id) = custom_anchor_id
+        && !anchor_id.is_empty()
+        && !dismiss_boundaries.contains(&anchor_id)
+    {
+        dismiss_boundaries.push(anchor_id);
+    }
+    if let Some(cid) = clear_id
+        && !cid.is_empty()
+        && !dismiss_boundaries.contains(&cid)
+    {
+        dismiss_boundaries.push(cid);
+    }
+    for boundary_id in extra_boundaries {
+        if !boundary_id.is_empty() && !dismiss_boundaries.contains(&boundary_id) {
+            dismiss_boundaries.push(boundary_id);
+        }
+    }
+
     let dismiss_cfg = DismissConfig::new(content_id.clone())
-        .with_boundaries(vec![
-            input_id.clone(),
-            trigger_id,
-            content_id.clone(),
-            wrapper_id,
-            portal_id,
-        ])
+        .with_boundaries(dismiss_boundaries)
         .with_modal(false)
         .with_listen_escape(!composing_now && escape_behavior.dismisses())
         .with_listen_pointer_down_outside(outside_behavior.dismisses())
@@ -566,6 +620,7 @@ pub fn ComboboxRoot(props: ComboboxRootProps) -> Element {
             filter_mode: filter_mode_sig,
             auto_highlight: auto_highlight_sig,
             highlight_item_on_hover: highlight_item_on_hover_sig,
+            open_on_input_click: open_on_input_click_sig,
             query_freeze: query_freeze_sig,
             name: name_sig,
             form: form_sig,
@@ -600,6 +655,11 @@ pub fn ComboboxRoot(props: ComboboxRootProps) -> Element {
             content_id: content_id_sig,
             viewport_id: viewport_id_sig,
             arrow_id: arrow_id_sig,
+            clear_id: clear_id_sig,
+            extra_boundaries: extra_boundaries_sig,
+            input_in_content: input_in_content_sig,
+            input_mounted_outside: input_mounted_outside_sig,
+            trigger_mounted: trigger_mounted_sig,
             preferred_side,
             preferred_align,
             side_offset,

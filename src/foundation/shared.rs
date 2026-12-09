@@ -48,19 +48,28 @@ pub fn DirectionProvider(dir: Direction, children: Element) -> Element {
     children
 }
 
-pub fn use_direction_context(override_direction: Option<Direction>) -> Direction {
+/// Returns the active [`Direction`] from `MonoxusConfigContext` or `DirectionContext` only when
+/// an explicit direction provider is mounted in the component tree.
+///
+/// Returns `None` when no provider sets a direction so portals and overlay surfaces preserve
+/// DOM-level `dir` inheritance instead of forcing `dir="ltr"`.
+pub fn use_active_direction_context() -> Option<Direction> {
     let config_ctx = try_consume_context::<MonoxusConfigContext>();
     let inherited = try_consume_context::<DirectionContext>();
+    if let Some(dir) = config_ctx.and_then(|ctx| (ctx.dir)()) {
+        return Some(dir);
+    }
+    if let Some(ctx) = inherited {
+        return Some((ctx.0)());
+    }
+    None
+}
+
+pub fn use_direction_context(override_direction: Option<Direction>) -> Direction {
     if let Some(dir) = override_direction {
         return dir;
     }
-    if let Some(dir) = config_ctx.and_then(|ctx| (ctx.dir)()) {
-        return dir;
-    }
-    if let Some(ctx) = inherited {
-        return (ctx.0)();
-    }
-    Direction::Ltr
+    use_active_direction_context().unwrap_or(Direction::Ltr)
 }
 
 fn extract_inline_style_prop<'a>(inline_style: &'a str, property: &str) -> Option<&'a str> {

@@ -442,7 +442,7 @@ pub(crate) fn render_picker_content_surface(
         .is_some_and(|s| s.contains("pointer-events:"));
     if !is_open || is_closed_state {
         style_parts.push("pointer-events: none;");
-    } else if runtime.should_force_pointer_events_auto() && !has_pointer_events {
+    } else if !has_pointer_events {
         style_parts.push("pointer-events: auto;");
     }
     let base_style = join_styles(style_parts);

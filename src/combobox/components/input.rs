@@ -1,6 +1,6 @@
 use dioxus::prelude::*;
 
-use crate::combobox::runtime::use_combobox_context;
+use crate::combobox::{runtime::use_combobox_context, types::InComboboxContentContext};
 use crate::field::{try_use_field_context, try_use_field_control_context};
 use crate::foundation::compose::{
     collect_user_attrs, extract_aria_invalid_and_describedby, merge_aria_describedby, merge_props,
@@ -42,8 +42,25 @@ pub struct ComboboxInputProps {
 #[component]
 pub fn ComboboxInput(props: ComboboxInputProps) -> Element {
     let ctx = use_combobox_context();
+    let in_content = try_consume_context::<InComboboxContentContext>().is_some();
     let field_ctx = try_use_field_context();
     let control_ctx = try_use_field_control_context();
+
+    if in_content {
+        ctx.runtime.set_input_in_content(true);
+    } else {
+        ctx.runtime.set_input_in_content(false);
+        ctx.runtime.set_input_mounted_outside(true);
+    }
+
+    {
+        let drop_rt = ctx.runtime.clone();
+        use_drop(move || {
+            if !in_content {
+                drop_rt.set_input_mounted_outside(false);
+            }
+        });
+    }
 
     let explicit_id = props.id.clone().filter(|s| !s.trim().is_empty());
     let id = if let Some(ref explicit) = explicit_id {
@@ -119,7 +136,17 @@ pub fn ComboboxInput(props: ComboboxInputProps) -> Element {
 
     let mount_rt = ctx.runtime.clone();
     let base_on_mounted = EventHandler::new(move |evt: MountedEvent| {
-        mount_rt.capture_input_mount(evt.data());
+        if !in_content {
+            mount_rt.capture_input_mount(evt.data());
+        }
+    });
+
+    let click_rt = ctx.runtime.clone();
+    let click_disabled = attrs.is_disabled();
+    let base_on_click = EventHandler::new(move |_evt: MouseEvent| {
+        if !click_disabled {
+            click_rt.handle_input_click();
+        }
     });
 
     let focus_in_rt = ctx.runtime.clone();
@@ -172,6 +199,7 @@ pub fn ComboboxInput(props: ComboboxInputProps) -> Element {
     push_attr_opt(&mut base, "data-invalid", data_invalid);
     base.push(Attribute::new("value", current_value, None, false));
     push_attr_opt(&mut base, "placeholder", props.placeholder);
+    push_event_handler(&mut base, "onclick", Some(base_on_click));
     push_event_handler(&mut base, "oninput", Some(base_on_input));
     push_event_handler(&mut base, "onkeydown", Some(base_on_key_down));
     push_event_handler(&mut base, "onfocusin", Some(base_on_focus_in));

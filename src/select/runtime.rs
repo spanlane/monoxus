@@ -300,6 +300,7 @@ where
         }
     }));
 
+    let resolved_dir = crate::foundation::shared::use_direction_context(None);
     use_select_runtime_inner(
         select,
         value_sig,
@@ -314,7 +315,7 @@ where
         synced_vals_change,
         synced_open_change,
         synced_open_change_complete,
-        Direction::Ltr,
+        resolved_dir,
     )
 }
 

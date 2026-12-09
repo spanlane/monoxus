@@ -9,9 +9,8 @@ use crate::foundation::{
     },
     overlay::{
         DismissBehavior, FloatingPlacement, FloatingReadiness, OverlayBranchContext,
-        PlacementAlign, PlacementSide, StickyStrategy, is_modal_pointer_lock_active,
-        serialize_css_custom_properties, use_overlay_branch_provider,
-        use_register_parent_overlay_branches,
+        PlacementAlign, PlacementSide, StickyStrategy, serialize_css_custom_properties,
+        use_overlay_branch_provider, use_register_parent_overlay_branches,
     },
     shared::Direction,
     state::sync_signal,
@@ -168,21 +167,21 @@ pub(crate) fn render_menu_surface(spec: MenuSurfaceViewSpec) -> Element {
             .as_ref()
             .map(|pl| serialize_css_custom_properties(&spec.root.css_vars(pl)))
             .unwrap_or_default();
-        let hidden_part = if hidden_detached {
+        let visibility_part = if hidden_detached {
             "visibility: hidden;"
         } else {
-            ""
+            "visibility: visible;"
         };
         let pointer_events_part = if spec.is_open {
             "pointer-events: auto; outline: none;"
         } else {
             "pointer-events: none; outline: none;"
         };
-        join_styles([vars_inline.as_str(), pointer_events_part, hidden_part])
+        join_styles([vars_inline.as_str(), pointer_events_part, visibility_part])
     } else {
         let pointer_events_part = if !spec.is_open {
             "pointer-events: none;"
-        } else if is_modal_pointer_lock_active() && !has_pointer_events {
+        } else if !has_pointer_events {
             "pointer-events: auto;"
         } else {
             ""

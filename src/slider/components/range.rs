@@ -28,7 +28,7 @@ pub fn SliderRange(props: SliderRangeProps) -> Element {
     let attrs = ctx.0.range_attrs();
     let range_id = props.id.unwrap_or_else(|| attrs.id().to_string());
 
-    let base_style = attrs.style();
+    let base_style = super::format_slider_positioning_style(attrs.style(), true);
     let mut base = Vec::with_capacity(5);
     base.push(Attribute::new("id", range_id, None, false));
     if !base_style.is_empty() {

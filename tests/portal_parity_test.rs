@@ -1333,4 +1333,101 @@ mod native_portal_parity_tests {
         drop(harness);
         clear_active_overlay_stack();
     }
+
+    #[test]
+    fn p1_dec_09a_rtl_direction_provider_propagates_dir_to_portals_and_overlay_contents() {
+        use monoxus::foundation::shared::{Direction, DirectionProvider};
+
+        let _lock = NATIVE_TEST_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+        clear_active_overlay_stack();
+
+        #[component]
+        fn RtlAndDefaultPortalScenario() -> Element {
+            rsx! {
+                div { id: "dir-test-root",
+                    DirectionProvider {
+                        dir: Direction::Rtl,
+                        DialogRoot {
+                            id: Some("rtl-dlg".to_string()),
+                            default_open: true,
+                            DialogPortal {
+                                DialogContent { id: Some("rtl-dlg-content".to_string()), "RTL Dialog" }
+                            }
+                        }
+                        PopoverRoot {
+                            id: Some("rtl-pop".to_string()),
+                            default_open: true,
+                            modal: false,
+                            PopoverTrigger { "RTL Pop Trigger" }
+                            PopoverPortal {
+                                PopoverContent { id: Some("rtl-pop-content".to_string()), "RTL Popover" }
+                            }
+                        }
+                        TooltipRoot {
+                            id: Some("rtl-tt".to_string()),
+                            default_open: true,
+                            TooltipTrigger { "RTL Tip Trigger" }
+                            TooltipPortal {
+                                TooltipContent { id: Some("rtl-tt-content".to_string()), "RTL Tooltip" }
+                            }
+                        }
+                    }
+                    // Outside any DirectionProvider: `dir` must be omitted so DOM inheritance wins.
+                    DialogRoot {
+                        id: Some("plain-dlg".to_string()),
+                        default_open: true,
+                        DialogPortal {
+                            DialogContent { id: Some("plain-dlg-content".to_string()), "Plain Dialog" }
+                        }
+                    }
+                }
+            }
+        }
+
+        let mut harness = mount_native_scenario(RtlAndDefaultPortalScenario);
+        advance_frame_and_pump(&mut harness, 0.02);
+
+        let rtl_dlg_portal = ScopeHandle::root("dialog")
+            .child("rtl-dlg")
+            .qualify("portal");
+        let rtl_pop_portal = ScopeHandle::root("popover")
+            .child("rtl-pop")
+            .qualify("portal");
+        let rtl_tt_portal = ScopeHandle::root("tooltip")
+            .child("rtl-tt")
+            .qualify("portal");
+        let plain_dlg_portal = ScopeHandle::root("dialog")
+            .child("plain-dlg")
+            .qualify("portal");
+
+        for id in [
+            rtl_dlg_portal.as_str(),
+            "rtl-dlg-content",
+            rtl_pop_portal.as_str(),
+            "rtl-pop-content",
+            rtl_tt_portal.as_str(),
+            "rtl-tt-content",
+        ] {
+            let nid = find_node_by_exact_id(&harness, id)
+                .unwrap_or_else(|| panic!("expected RTL node `{id}` to be mounted"));
+            assert_eq!(
+                attr_of_node(&harness, nid, "dir").as_deref(),
+                Some("rtl"),
+                "P1-DEC-09a: `{id}` must propagate dir=\"rtl\" from DirectionProvider"
+            );
+        }
+
+        for id in [plain_dlg_portal.as_str(), "plain-dlg-content"] {
+            let nid = find_node_by_exact_id(&harness, id)
+                .unwrap_or_else(|| panic!("expected non-provider node `{id}` to be mounted"));
+            assert_eq!(
+                attr_of_node(&harness, nid, "dir"),
+                None,
+                "P1-DEC-09a: `{id}` outside DirectionProvider must omit dir attribute"
+            );
+        }
+
+        drop(harness);
+        clear_active_overlay_stack();
+    }
 }

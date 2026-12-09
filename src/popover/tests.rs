@@ -117,30 +117,31 @@ fn non_modal_popover_scroll_lock_is_opt_in_and_does_not_block_body_pointer_event
 
 #[derive(Clone, Props)]
 struct MeasuringStyleProbeProps {
-    captured_style: Rc<RefCell<Option<String>>>,
+    captured_attrs: Rc<RefCell<Vec<(Option<&'static str>, &'static str, Option<String>)>>>,
 }
 
 impl PartialEq for MeasuringStyleProbeProps {
     fn eq(&self, other: &Self) -> bool {
-        Rc::ptr_eq(&self.captured_style, &other.captured_style)
+        Rc::ptr_eq(&self.captured_attrs, &other.captured_attrs)
     }
 }
 
 #[component]
 fn MeasuringStyleProbeScenario(props: MeasuringStyleProbeProps) -> Element {
-    let slot = Rc::clone(&props.captured_style);
+    let slot = Rc::clone(&props.captured_attrs);
     let child = Callback::new(move |child_props: FloatingContentChildProps| {
-        let style_val = child_props.props.iter().find_map(|attr| {
-            if attr.name == "style" {
-                match &attr.value {
+        let recorded = child_props
+            .props
+            .iter()
+            .map(|attr| {
+                let text = match &attr.value {
                     AttributeValue::Text(s) => Some(s.clone()),
                     _ => None,
-                }
-            } else {
-                None
-            }
-        });
-        *slot.borrow_mut() = style_val;
+                };
+                (attr.namespace, attr.name, text)
+            })
+            .collect();
+        *slot.borrow_mut() = recorded;
         rsx! {
             div {
                 ..child_props.wrapper_props,
@@ -159,6 +160,7 @@ fn MeasuringStyleProbeScenario(props: MeasuringStyleProbeProps) -> Element {
             modal: false,
             PopoverContent {
                 id: "measuring-style-probe-content",
+                style: "color: red;",
                 child,
                 "Measuring probe"
             }
@@ -168,20 +170,50 @@ fn MeasuringStyleProbeScenario(props: MeasuringStyleProbeProps) -> Element {
 
 #[test]
 fn popover_content_suppresses_animation_while_measuring() {
-    let captured_style = Rc::new(RefCell::new(None));
+    let captured_attrs = Rc::new(RefCell::new(Vec::new()));
     let mut dom = VirtualDom::new_with_props(
         MeasuringStyleProbeScenario,
         MeasuringStyleProbeProps {
-            captured_style: Rc::clone(&captured_style),
+            captured_attrs: Rc::clone(&captured_attrs),
         },
     );
     dom.rebuild_in_place();
-    let style = captured_style
-        .borrow()
-        .clone()
-        .expect("PopoverContent must emit inline style while Measuring");
+    let attrs = captured_attrs.borrow();
+    let style_idx = attrs
+        .iter()
+        .position(|(ns, name, _)| ns.is_none() && *name == "style")
+        .expect("PopoverContent must emit un-namespaced user style attribute");
+    let raw_style = attrs[style_idx].2.as_deref().unwrap_or_default();
     assert!(
-        style.contains("animation: none; opacity: 0; pointer-events: none;"),
-        "Measuring PopoverContent must suppress animation and remain invisible until positioned, got: {style}"
+        raw_style.contains("pointer-events: none;"),
+        "Measuring PopoverContent must emit explicit pointer-events: none; in un-namespaced style (flipped to auto on Ready), got: {raw_style}"
     );
+    #[cfg(target_arch = "wasm32")]
+    {
+        assert!(
+            !raw_style.contains("opacity: 0") && !raw_style.contains("animation-name: none"),
+            "Measuring opacity/animation-name must not be concatenated into un-namespaced style attribute on wasm32 (Web sticky-style bug), got: {raw_style}"
+        );
+        for (prop, expected) in [("animation-name", "none"), ("opacity", "0")] {
+            let idx = attrs
+                .iter()
+                .position(|(ns, name, val)| {
+                    *ns == Some("style") && *name == prop && val.as_deref() == Some(expected)
+                })
+                .unwrap_or_else(|| {
+                    panic!("Measuring PopoverContent must emit namespaced Some(\"style\") {prop}={expected}, got: {attrs:?}")
+                });
+            assert!(
+                idx > style_idx,
+                "Namespaced Some(\"style\") {prop} must be emitted after un-namespaced style ({idx} <= {style_idx})"
+            );
+        }
+    }
+    #[cfg(not(target_arch = "wasm32"))]
+    {
+        assert!(
+            raw_style.contains("animation-name: none;") && raw_style.contains("opacity: 0;"),
+            "Measuring PopoverContent on Native must emit animation-name: none; and opacity: 0; in un-namespaced style so Blitz flush_style_attribute preserves them on Frame 0 and clears them on Frame 1, got: {raw_style}"
+        );
+    }
 }

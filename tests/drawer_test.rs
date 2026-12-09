@@ -429,7 +429,22 @@ mod native_tests {
             harness.attr("#ma-content", "aria-modal").as_deref(),
             Some("false")
         );
-        let interactive_style = harness.attr("#ma-overlay", "style").unwrap_or_default();
+        let overlay_style_css =
+            |harness: &blitz_test_harness::Harness<dioxus_native_dom::DioxusDocument>| {
+                let nid = harness.node("#ma-overlay");
+                let base = harness.base();
+                let node = base.get_node(nid).unwrap();
+                let mut css = String::new();
+                if let Some(block) = node
+                    .element_data()
+                    .and_then(|el| el.style_attribute.as_ref())
+                {
+                    let _ = block.read_with(&node.guard().read()).to_css(&mut css);
+                }
+                css
+            };
+
+        let interactive_style = overlay_style_css(&harness);
         assert!(
             interactive_style.contains("pointer-events: none;"),
             "interactive modal_above overlay must have pointer-events: none, got: {interactive_style}"
@@ -442,7 +457,7 @@ mod native_tests {
             harness.attr("#ma-content", "aria-modal").as_deref(),
             Some("true")
         );
-        let modal_style = harness.attr("#ma-overlay", "style").unwrap_or_default();
+        let modal_style = overlay_style_css(&harness);
         assert!(
             !modal_style.contains("pointer-events: none;"),
             "modal overlay above modal_above must not disable pointer-events, got: {modal_style}"

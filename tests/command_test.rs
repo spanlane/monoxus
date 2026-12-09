@@ -1315,6 +1315,118 @@ mod native_tests {
         );
         assert!(harness.query("#l3-dlg-content").is_none());
     }
+
+    #[test]
+    fn p1_command_container_only_scroll_and_skip_unexplicit_mount_scroll() {
+        let _lock = NATIVE_TEST_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+
+        #[component]
+        fn CommandScrollScenario() -> Element {
+            rsx! {
+                div {
+                    id: "p1-cmd-outer-scroll",
+                    style: "width: 400px; height: 220px; overflow-y: auto;",
+                    div { style: "height: 360px;", "Top page spacer" }
+                    CommandRoot {
+                        id: "p1-cmd-root",
+                        CommandInput {
+                            id: "p1-cmd-input",
+                            style: "width: 300px; height: 28px;",
+                        }
+                        CommandList {
+                            id: "p1-cmd-list",
+                            style: "width: 300px; height: 120px; overflow-y: auto;",
+                            CommandViewport {
+                                id: "p1-cmd-viewport",
+                                CommandGroup {
+                                    value: "items",
+                                    CommandGroupHeading {
+                                        id: "p1-cmd-heading",
+                                        style: "height: 24px;",
+                                        "Items"
+                                    }
+                                    CommandGroupItems {
+                                        for idx in 1..=12 {
+                                            CommandItem {
+                                                key: "{idx}",
+                                                id: format!("p1-cmd-item-{idx}"),
+                                                value: format!("item-{idx}"),
+                                                style: "height: 30px; box-sizing: border-box;",
+                                                "Item {idx}"
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                    div { style: "height: 360px;", "Bottom page spacer" }
+                }
+            }
+        }
+
+        let mut harness = mount_native_scenario(CommandScrollScenario);
+        advance_frame_and_pump(&mut harness, 0.05);
+
+        let outer_scroll_y = harness
+            .base()
+            .get_node(harness.node("#p1-cmd-outer-scroll"))
+            .unwrap()
+            .scroll_offset()
+            .y;
+        let list_scroll_y_initial = harness
+            .base()
+            .get_node(harness.node("#p1-cmd-list"))
+            .unwrap()
+            .scroll_offset()
+            .y;
+        assert!(
+            outer_scroll_y <= 0.5,
+            "CommandRoot without explicit value/default_value must not scroll outer page on mount, got outer_scroll_y={outer_scroll_y}"
+        );
+        assert!(
+            list_scroll_y_initial <= 0.5,
+            "CommandRoot without explicit value/default_value must not scroll list on mount, got list_scroll_y={list_scroll_y_initial}"
+        );
+
+        // Navigate down past the visible 120px list height -> scrolls CommandList only, never outer container
+        focus_node(&mut harness, "#p1-cmd-input");
+        let outer_scroll_before_arrows = harness
+            .base()
+            .get_node(harness.node("#p1-cmd-outer-scroll"))
+            .unwrap()
+            .scroll_offset()
+            .y;
+        for _ in 0..8 {
+            send_key_and_pump(
+                &mut harness,
+                Key::Named(NamedKey::ArrowDown),
+                Code::ArrowDown,
+            );
+        }
+        advance_frame_and_pump(&mut harness, 0.05);
+
+        let outer_scroll_after = harness
+            .base()
+            .get_node(harness.node("#p1-cmd-outer-scroll"))
+            .unwrap()
+            .scroll_offset()
+            .y;
+        let list_scroll_after = harness
+            .base()
+            .get_node(harness.node("#p1-cmd-list"))
+            .unwrap()
+            .scroll_offset()
+            .y;
+        assert!(
+            (outer_scroll_after - outer_scroll_before_arrows).abs() <= 0.5,
+            "Command container-only scroll must never scroll outer ancestor, before={outer_scroll_before_arrows} after={outer_scroll_after}"
+        );
+        assert!(
+            list_scroll_after > 20.0,
+            "Command ArrowDown navigation must scroll overflowing CommandList container, got list_scroll_after={list_scroll_after}"
+        );
+    }
 }
 
 #[test]

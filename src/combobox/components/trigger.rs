@@ -39,6 +39,14 @@ pub fn ComboboxTrigger(props: ComboboxTriggerProps) -> Element {
         .clone()
         .unwrap_or_else(|| ctx.runtime.relationships().trigger_id().to_owned());
     ctx.runtime.set_trigger_id(id.clone());
+    ctx.runtime.set_trigger_mounted(true);
+
+    {
+        let drop_rt = ctx.runtime.clone();
+        use_drop(move || {
+            drop_rt.set_trigger_mounted(false);
+        });
+    }
 
     let extracted = extract_aria_invalid_and_describedby(props.attributes);
     let field_describedby = field_ctx.and_then(|f| f.aria_describedby(None));
@@ -151,6 +159,10 @@ pub fn ComboboxTrigger(props: ComboboxTriggerProps) -> Element {
     let on_focus_out = EventHandler::new(move |evt: FocusEvent| {
         focus_out_rt.notify_composite_focus_out(evt);
     });
+    let mount_rt = ctx.runtime.clone();
+    let on_mounted = EventHandler::new(move |evt: MountedEvent| {
+        mount_rt.capture_trigger_mount(evt.data());
+    });
 
     let id_str = attrs.id().to_owned();
     let aria_haspopup = attrs.aria_haspopup();
@@ -186,6 +198,7 @@ pub fn ComboboxTrigger(props: ComboboxTriggerProps) -> Element {
     push_event_handler(&mut base, "onkeydown", Some(on_key_down));
     push_event_handler(&mut base, "onfocusin", Some(on_focus_in));
     push_event_handler(&mut base, "onfocusout", Some(on_focus_out));
+    push_event_handler(&mut base, "onmounted", Some(on_mounted));
 
     let user = collect_user_attrs(props.class, props.style, extracted.rest);
     let merged = merge_props(base, user);

@@ -62,7 +62,7 @@ pub fn ComboboxGroup(props: ComboboxGroupProps) -> Element {
     push_attr_opt(&mut base, "data-empty", data_empty);
     if is_empty {
         base.push(Attribute::new("hidden", true, None, false));
-        base.push(Attribute::new("style", "display: none;", None, false));
+        base.push(Attribute::new("display", "none", Some("style"), false));
     }
 
     let user = if is_empty {
@@ -72,7 +72,16 @@ pub fn ComboboxGroup(props: ComboboxGroupProps) -> Element {
     } else {
         collect_user_attrs(props.class, props.style, props.attributes)
     };
-    let merged = merge_props(base, user);
+    let mut merged = merge_props(base, user);
+    if let Some(first_ns) = merged.iter().position(|a| a.namespace == Some("style"))
+        && let Some(style_pos) = merged
+            .iter()
+            .position(|a| a.namespace.is_none() && a.name == "style")
+        && style_pos > first_ns
+    {
+        let style_attr = merged.remove(style_pos);
+        merged.insert(first_ns, style_attr);
+    }
 
     if let Some(child) = props.child {
         return child.call(merged);

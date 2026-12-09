@@ -511,3 +511,116 @@ fn fm_ovl_7_select_arrow_emits_attrs_and_registers_arrow_id() {
     assert!(harness.attr("#fm7-sel-arrow-el", "data-align").is_some());
     assert_eq!(arrow_slot.0.borrow().as_deref(), Some("fm7-sel-arrow-el"));
 }
+
+#[cfg(feature = "native")]
+#[test]
+fn p1_select_viewport_popper_height_rtl_dir_and_force_mount_style() {
+    use crate::common::native_fixture::*;
+    use dioxus::prelude::*;
+    use monoxus::{
+        foundation::shared::{Direction, DirectionProvider},
+        select::{
+            SelectContent, SelectItem, SelectPortal, SelectRoot, SelectTrigger, SelectViewport,
+        },
+    };
+
+    let _guard = NATIVE_TEST_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+
+    #[component]
+    fn SelectP1Scenario() -> Element {
+        let mut open = use_signal(|| false);
+        rsx! {
+            DirectionProvider {
+                dir: Direction::Rtl,
+                div { style: "padding: 40px;",
+                    button {
+                        id: "p1-sel-toggle",
+                        r#type: "button",
+                        style: "width: 80px; height: 24px;",
+                        onclick: move |_| {
+                            let cur = *open.peek();
+                            open.set(!cur);
+                        },
+                        "Toggle"
+                    }
+                    SelectRoot {
+                        open: Some(open()),
+                        on_open_change: move |next| open.set(next),
+                        SelectTrigger {
+                            id: Some("p1-sel-trigger".to_string()),
+                            style: "width: 160px; height: 32px;".to_string(),
+                            "Choose"
+                        }
+                        SelectPortal {
+                            force_mount: true,
+                            SelectContent {
+                                id: Some("p1-sel-content".to_string()),
+                                force_mount: true,
+                                style: "width: 160px; background: white;".to_string(),
+                                SelectViewport {
+                                    id: Some("p1-sel-viewport".to_string()),
+                                    for idx in 1..=5 {
+                                        SelectItem {
+                                            key: "{idx}",
+                                            value: format!("item-{idx}"),
+                                            text: format!("Item {idx}"),
+                                            style: "height: 32px; box-sizing: border-box;".to_string(),
+                                            "Item {idx}"
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    let mut harness = mount_native_scenario(SelectP1Scenario);
+    advance_frame_and_pump(&mut harness, 0.02);
+
+    // Closed force_mount content has display: none & pointer-events: none via Some("style") and dir="rtl"
+    assert_eq!(
+        harness.attr("#p1-sel-content", "dir").as_deref(),
+        Some("rtl")
+    );
+    let closed_style = harness.attr("#p1-sel-content", "style").unwrap_or_default();
+    assert!(
+        closed_style.contains("display: none"),
+        "closed force_mount SelectContent must emit display: none, got: {closed_style}"
+    );
+    assert!(
+        closed_style.contains("pointer-events: none"),
+        "closed force_mount SelectContent must emit pointer-events: none, got: {closed_style}"
+    );
+
+    // SelectViewport retains flex: 1 1 auto; min-height: 0; for scrollable flex shrinking
+    let vp_style = harness
+        .attr("#p1-sel-viewport", "style")
+        .unwrap_or_default();
+    assert!(
+        vp_style.contains("flex: 1 1 auto;") && vp_style.contains("min-height: 0;"),
+        "SelectViewport must retain flex: 1 1 auto; min-height: 0;, got: {vp_style}"
+    );
+
+    // Open Select -> display transitions to flex, pointer-events transitions to auto, and Popper height > 100px
+    click_and_pump(&mut harness, "#p1-sel-toggle");
+    advance_frame_and_pump(&mut harness, 0.02);
+
+    let open_style = harness.attr("#p1-sel-content", "style").unwrap_or_default();
+    assert!(
+        open_style.contains("display: flex") && !open_style.contains("display: none"),
+        "open SelectContent must switch display to flex, got: {open_style}"
+    );
+    assert!(
+        open_style.contains("pointer-events: auto") && !open_style.contains("pointer-events: none"),
+        "open SelectContent must switch pointer-events to auto, got: {open_style}"
+    );
+    let vp_rect = harness.layout_rect("#p1-sel-viewport");
+    assert!(
+        vp_rect.height > 100.0,
+        "Popper SelectViewport with 5x32px items must not clamp to 32px, got height={}",
+        vp_rect.height
+    );
+}

@@ -1207,3 +1207,135 @@ fn slider_native_post_mount_prop_updates_and_disabled_guard() {
         "FM-W2-SLD: pointer stepping must be blocked after post-mount disabled=true"
     );
 }
+
+#[cfg(feature = "native")]
+#[test]
+fn p1_slider_dynamic_dir_orientation_inverted_drops_stale_axis_styles() {
+    use crate::common::native_fixture::*;
+
+    #[component]
+    fn DynamicSliderAxisScenario() -> Element {
+        let mut dir = use_signal(|| Direction::Ltr);
+        let mut orientation = use_signal(|| Orientation::Horizontal);
+        let mut inverted = use_signal(|| false);
+
+        rsx! {
+            div { style: "width: 320px; padding: 16px;",
+                button {
+                    id: "p1-sld-rtl",
+                    r#type: "button",
+                    style: "width: 80px; height: 24px;",
+                    onclick: move |_| dir.set(Direction::Rtl),
+                    "RTL"
+                }
+                button {
+                    id: "p1-sld-vertical",
+                    r#type: "button",
+                    style: "width: 80px; height: 24px;",
+                    onclick: move |_| orientation.set(Orientation::Vertical),
+                    "Vertical"
+                }
+                button {
+                    id: "p1-sld-invert",
+                    r#type: "button",
+                    style: "width: 80px; height: 24px;",
+                    onclick: move |_| inverted.set(true),
+                    "Invert"
+                }
+                SliderRoot {
+                    id: "p1-sld-root",
+                    default_value: SliderValue::Single(25.0),
+                    min: 0.0,
+                    max: 100.0,
+                    dir: Some(dir()),
+                    orientation: orientation(),
+                    inverted: inverted(),
+                    thumb_alignment: SliderThumbAlignment::Exact,
+                    style: "width: 200px; height: 200px; position: relative;",
+                    SliderTrack {
+                        id: "p1-sld-track",
+                        style: "width: 200px; height: 200px; position: relative;",
+                        SliderRange { id: "p1-sld-range", style: "background: blue;" }
+                        SliderTick { id: "p1-sld-tick", value: 50.0, style: "background: gray;" }
+                        SliderTickLabel { id: "p1-sld-tick-label", value: 50.0, style: "color: black;", "50" }
+                    }
+                    SliderThumb {
+                        id: "p1-sld-thumb",
+                        index: 0,
+                        style: "width: 16px; height: 16px;",
+                    }
+                    SliderThumbLabel {
+                        id: "p1-sld-thumb-label",
+                        index: 0,
+                        style: "color: black;",
+                    }
+                }
+            }
+        }
+    }
+
+    let _lock = NATIVE_TEST_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+    let mut harness = mount_native_scenario(DynamicSliderAxisScenario);
+
+    // Initial: Horizontal + LTR -> left + width + explicit auto resets on unused inset axes
+    let r_ltr = harness.attr("#p1-sld-range", "style").unwrap_or_default();
+    assert!(
+        r_ltr.contains("left: 0%;")
+            && r_ltr.contains("right: auto;")
+            && r_ltr.contains("width: 25%;")
+            && r_ltr.contains("height: 100%;")
+            && r_ltr.contains("background: blue"),
+        "got: {r_ltr}"
+    );
+
+    // Toggle to RTL -> right active, left explicitly reset to auto across all 5 slider parts
+    click_and_pump(&mut harness, "#p1-sld-rtl");
+    let r_rtl = harness.attr("#p1-sld-range", "style").unwrap_or_default();
+    assert!(
+        r_rtl.contains("right: 0%;") && r_rtl.contains("left: auto;"),
+        "stale left leaked on range: {r_rtl}"
+    );
+    let t_rtl = harness.attr("#p1-sld-thumb", "style").unwrap_or_default();
+    assert!(
+        t_rtl.contains("right: 25%;") && t_rtl.contains("left: auto;") && t_rtl.contains("width: 16px;"),
+        "stale left leaked or consumer style lost on thumb: {t_rtl}"
+    );
+    let tk_rtl = harness.attr("#p1-sld-tick", "style").unwrap_or_default();
+    assert!(
+        tk_rtl.contains("right: 50%;") && tk_rtl.contains("left: auto;"),
+        "stale left leaked on tick: {tk_rtl}"
+    );
+    let tkl_rtl = harness
+        .attr("#p1-sld-tick-label", "style")
+        .unwrap_or_default();
+    assert!(
+        tkl_rtl.contains("right: 50%;") && tkl_rtl.contains("left: auto;"),
+        "stale left leaked on tick label: {tkl_rtl}"
+    );
+    let thl_rtl = harness
+        .attr("#p1-sld-thumb-label", "style")
+        .unwrap_or_default();
+    assert!(
+        thl_rtl.contains("right: 25%;") && thl_rtl.contains("left: auto;"),
+        "stale left leaked on thumb label: {thl_rtl}"
+    );
+
+    // Toggle to Vertical (!inverted) -> bottom + height, right reset to auto and width reset to 100%
+    click_and_pump(&mut harness, "#p1-sld-vertical");
+    let r_vert = harness.attr("#p1-sld-range", "style").unwrap_or_default();
+    assert!(
+        r_vert.contains("bottom: 0%;")
+            && r_vert.contains("height: 25%;")
+            && r_vert.contains("right: auto;")
+            && r_vert.contains("width: 100%;"),
+        "got: {r_vert}"
+    );
+
+    // Toggle to Vertical + inverted -> top + height, bottom explicitly reset to auto
+    click_and_pump(&mut harness, "#p1-sld-invert");
+    let r_vinv = harness.attr("#p1-sld-range", "style").unwrap_or_default();
+    assert!(
+        r_vinv.contains("top: 0%;") && r_vinv.contains("bottom: auto;"),
+        "stale bottom leaked on inverted vertical range: {r_vinv}"
+    );
+}

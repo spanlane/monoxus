@@ -5,7 +5,9 @@ use dioxus::prelude::*;
 use ui_sdk::kernel::{ChangeContext, ChangeReason, ChangeSource};
 
 use crate::foundation::{
-    browser::{click_element_by_id, scroll_element_into_view_nearest},
+    browser::{
+        click_element_by_id, get_element_client_rect, get_element_scroll_metrics, spawn_root_task,
+    },
     keyboard::{NavKey, is_enter_key, is_ime_composing_key, translate_nav_key},
     state::{ChangeOutcome, ControllableSignal, sync_signal},
 };
@@ -190,12 +192,18 @@ impl CommandContext {
     pub(crate) fn scroll_selected_into_view(&self, value: &str) {
         let search = self.search.peek().clone();
         let should_filter = *self.should_filter.peek();
-        let reg = self.registry.peek();
-        if let Some(heading_id) = reg.first_in_group_heading_id(value, &search, should_filter) {
-            scroll_element_into_view_nearest(heading_id);
-        }
-        if let Some(dom_id) = reg.item_dom_id(value) {
-            scroll_element_into_view_nearest(dom_id);
+        let list_id = self.list_id.peek().clone();
+        let viewport_id = self.viewport_id.peek().clone();
+        let (item_id, heading_id) = {
+            let reg = self.registry.peek();
+            let item_id = reg.item_dom_id(value).map(str::to_owned);
+            let heading_id = reg
+                .first_in_group_heading_id(value, &search, should_filter)
+                .map(str::to_owned);
+            (item_id, heading_id)
+        };
+        if let Some(dom_id) = item_id {
+            scroll_item_within_container(&list_id, &viewport_id, &dom_id, heading_id.as_deref());
         }
     }
 
@@ -580,5 +588,170 @@ impl CommandContext {
         if let Some(next) = target {
             self.set_value(next, false);
         }
+    }
+}
+
+fn is_vertically_scrollable(element_id: &str) -> bool {
+    get_element_scroll_metrics(element_id)
+        .is_some_and(|m| m.client_height > 0.0 && m.scroll_height > m.client_height + 0.5)
+}
+
+fn resolve_command_scroll_container<'a>(list_id: &'a str, viewport_id: &'a str) -> Option<&'a str> {
+    if is_vertically_scrollable(list_id) {
+        return Some(list_id);
+    }
+    if is_vertically_scrollable(viewport_id) {
+        return Some(viewport_id);
+    }
+    if get_element_client_rect(list_id).is_some_and(|r| r.height > 0.0) {
+        return Some(list_id);
+    }
+    if get_element_client_rect(viewport_id).is_some_and(|r| r.height > 0.0) {
+        return Some(viewport_id);
+    }
+    None
+}
+
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn compute_container_scroll_delta(
+    container_top: f64,
+    container_bottom: f64,
+    container_height: f64,
+    item_top: f64,
+    item_bottom: f64,
+    item_height: f64,
+    heading_top: Option<f64>,
+    heading_height: Option<f64>,
+) -> Option<f64> {
+    if item_height <= 0.0 || container_height <= 0.0 {
+        return None;
+    }
+
+    let target_top = match (heading_top, heading_height) {
+        (Some(ht), Some(hh)) if hh > 0.0 => item_top.min(ht),
+        _ => item_top,
+    };
+
+    const EDGE_INSET: f64 = 1.0;
+    let visible_bottom = container_bottom - EDGE_INSET;
+    if target_top < container_top {
+        Some(target_top - container_top)
+    } else if item_bottom > visible_bottom {
+        Some(item_bottom - visible_bottom)
+    } else {
+        Some(0.0)
+    }
+}
+
+async fn try_scroll_item_within_container(
+    list_id: &str,
+    viewport_id: &str,
+    item_id: &str,
+    heading_id: Option<&str>,
+) -> bool {
+    let Some(container_id) = resolve_command_scroll_container(list_id, viewport_id) else {
+        return false;
+    };
+    let Some(container_rect) = get_element_client_rect(container_id) else {
+        return false;
+    };
+    let Some(item_rect) = get_element_client_rect(item_id) else {
+        return false;
+    };
+    let heading_rect = heading_id.and_then(get_element_client_rect);
+
+    let Some(delta_y) = compute_container_scroll_delta(
+        container_rect.top(),
+        container_rect.bottom(),
+        container_rect.height,
+        item_rect.top(),
+        item_rect.bottom(),
+        item_rect.height,
+        heading_rect.map(|r| r.top()),
+        heading_rect.map(|r| r.height),
+    ) else {
+        return false;
+    };
+
+    if delta_y == 0.0 {
+        return true;
+    }
+
+    let doc = oxidase::dom::document();
+    let Some(container_el) = doc.element_by_id(container_id) else {
+        return false;
+    };
+    container_el.scroll_by(0.0, delta_y).await.is_ok()
+}
+
+pub(crate) fn scroll_item_within_container(
+    list_id: &str,
+    viewport_id: &str,
+    item_id: &str,
+    heading_id: Option<&str>,
+) {
+    let list_id = list_id.to_owned();
+    let viewport_id = viewport_id.to_owned();
+    let item_id = item_id.to_owned();
+    let heading_id = heading_id.map(str::to_owned);
+    spawn_root_task(async move {
+        for attempt in 0..3 {
+            if try_scroll_item_within_container(
+                &list_id,
+                &viewport_id,
+                &item_id,
+                heading_id.as_deref(),
+            )
+            .await
+            {
+                break;
+            }
+            if attempt < 2 {
+                let _ = oxidase::frame::next_frame().await;
+            }
+        }
+    });
+}
+
+#[cfg(test)]
+mod scroll_tests {
+    use super::compute_container_scroll_delta;
+
+    #[test]
+    fn container_scroll_delta_covers_top_bottom_heading_and_visible() {
+        // Already visible: zero delta
+        assert_eq!(
+            compute_container_scroll_delta(100.0, 300.0, 200.0, 120.0, 150.0, 30.0, None, None),
+            Some(0.0)
+        );
+        // Item below visible bottom (300 - 1 = 299)
+        assert_eq!(
+            compute_container_scroll_delta(100.0, 300.0, 200.0, 320.0, 350.0, 30.0, None, None),
+            Some(51.0)
+        );
+        // Item above top
+        assert_eq!(
+            compute_container_scroll_delta(100.0, 300.0, 200.0, 70.0, 100.0, 30.0, None, None),
+            Some(-30.0)
+        );
+        // First-in-group heading partially above top pulls heading into view too
+        assert_eq!(
+            compute_container_scroll_delta(
+                100.0,
+                300.0,
+                200.0,
+                110.0,
+                140.0,
+                30.0,
+                Some(85.0),
+                Some(25.0)
+            ),
+            Some(-15.0)
+        );
+        // Zero-height geometry returns None (signals retry)
+        assert_eq!(
+            compute_container_scroll_delta(100.0, 100.0, 0.0, 110.0, 140.0, 30.0, None, None),
+            None
+        );
     }
 }

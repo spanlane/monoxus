@@ -11,15 +11,17 @@ use crate::foundation::{
     keyboard::{is_escape_key, is_ime_composing_key},
     overlay::{
         DismissBehavior, FloatingReadiness, OverlayBranchContext, PlacementAlign, PlacementSide,
-        PresenceState, StickyStrategy, is_modal_pointer_lock_active, use_overlay_branch_provider,
+        PresenceState, StickyStrategy, use_overlay_branch_provider,
         use_register_parent_overlay_branches,
     },
-    shared::EscapeKeyDownEvent,
+    shared::{EscapeKeyDownEvent, use_direction_context},
     state::sync_signal,
 };
 
 use crate::combobox::{
-    monitors::ComboboxInteractOutsideEvent, runtime::use_combobox_context, types::ComboboxContext,
+    monitors::ComboboxInteractOutsideEvent,
+    runtime::use_combobox_context,
+    types::{ComboboxContext, InComboboxContentContext},
 };
 
 pub(crate) enum ComboboxChildRenderer {
@@ -47,6 +49,8 @@ pub(crate) struct ComboboxSurfaceSpec {
 /// `Dioxus #3717`, `B10` Presence exit retention, `FM-OVL-1` IME Escape/Tab gating).
 pub(crate) fn render_combobox_surface(spec: ComboboxSurfaceSpec) -> Element {
     let ctx = spec.ctx;
+    let resolved_dir = use_direction_context(None);
+    use_context_provider(|| InComboboxContentContext);
     ctx.runtime.set_is_static_content(!spec.is_floating);
     ctx.runtime.set_content_id(spec.content_id.clone());
     ctx.runtime.set_keep_mounted(spec.keep_mounted);
@@ -168,21 +172,19 @@ pub(crate) fn render_combobox_surface(spec: ComboboxSurfaceSpec) -> Element {
             PlacementSide::Bottom,
             PlacementAlign::Start,
         );
-        let force_mount_style = if !is_open && !is_suspended && spec.force_mount {
+        let display_style = if !is_open && !is_suspended && spec.force_mount {
             "display: none;"
         } else {
-            ""
+            "display: flex;"
         };
         let pointer_events_style = if !is_open {
             "pointer-events: none;"
-        } else if is_modal_pointer_lock_active() {
-            "pointer-events: auto;"
         } else {
-            ""
+            "pointer-events: auto;"
         };
         let base_style = join_styles([
-            "display: flex; flex-direction: column; box-sizing: border-box; outline: none;",
-            force_mount_style,
+            display_style,
+            "flex-direction: column; box-sizing: border-box; outline: none;",
             pointer_events_style,
         ]);
 
@@ -193,10 +195,11 @@ pub(crate) fn render_combobox_surface(spec: ComboboxSurfaceSpec) -> Element {
         let data_state_str = attrs.data_state_str();
         let data_empty = attrs.data_empty();
 
-        let mut base = Vec::with_capacity(15);
+        let mut base = Vec::with_capacity(16);
         base.push(Attribute::new("id", id_str, None, false));
         base.push(Attribute::new("role", role_str, None, false));
         base.push(Attribute::new("tabindex", tabindex_str, None, false));
+        base.push(Attribute::new("dir", resolved_dir.as_str(), None, false));
         push_attr_opt(&mut base, "aria-multiselectable", aria_multiselectable);
         base.push(Attribute::new("data-combobox-content", "", None, false));
         base.push(Attribute::new("data-state", data_state_str, None, false));
@@ -252,7 +255,7 @@ pub(crate) fn render_combobox_surface(spec: ComboboxSurfaceSpec) -> Element {
         let w_style = if spec.same_width {
             format!("width: {anchor_w}px; min-width: {anchor_w}px;")
         } else {
-            format!("min-width: {anchor_w}px;")
+            String::new()
         };
         let w_pos_style = placement.wrapper_style(readiness, content_z_index.as_deref());
         let ref_hidden = if placement.reference_hidden() {
@@ -266,28 +269,26 @@ pub(crate) fn render_combobox_surface(spec: ComboboxSurfaceSpec) -> Element {
         let w_style = if spec.same_width {
             "width: 100%; min-width: 100%;".to_string()
         } else {
-            "min-width: 100%;".to_string()
+            String::new()
         };
         (w_pos_style, w_style, "false")
     };
 
-    let force_mount_style = if !is_open && !is_suspended && spec.force_mount {
+    let display_style = if !is_open && !is_suspended && spec.force_mount {
         "display: none;"
     } else {
-        ""
+        "display: flex;"
     };
     let pointer_events_style = if !is_open {
         "pointer-events: none;"
-    } else if is_modal_pointer_lock_active() {
-        "pointer-events: auto;"
     } else {
-        ""
+        "pointer-events: auto;"
     };
     let base_inner_style = join_styles([
-        "display: flex; flex-direction: column; box-sizing: border-box;",
+        display_style,
+        "flex-direction: column; box-sizing: border-box;",
         width_style.as_str(),
         css_vars.as_str(),
-        force_mount_style,
         pointer_events_style,
     ]);
 
@@ -326,10 +327,11 @@ pub(crate) fn render_combobox_surface(spec: ComboboxSurfaceSpec) -> Element {
     let data_align_str = attrs.data_align_str();
     let data_empty = attrs.data_empty();
 
-    let mut base = Vec::with_capacity(18);
+    let mut base = Vec::with_capacity(19);
     base.push(Attribute::new("id", id_str, None, false));
     base.push(Attribute::new("role", role_str, None, false));
     base.push(Attribute::new("tabindex", tabindex_str, None, false));
+    base.push(Attribute::new("dir", resolved_dir.as_str(), None, false));
     push_attr_opt(&mut base, "aria-multiselectable", aria_multiselectable);
     base.push(Attribute::new("data-combobox-content", "", None, false));
     base.push(Attribute::new("data-state", data_state_str, None, false));

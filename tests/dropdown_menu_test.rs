@@ -960,18 +960,30 @@ mod native_tests {
         let mut harness = mount_native_scenario(NativeMenuPointerEventsScenario);
         advance_frame_and_pump(&mut harness, 0.02);
 
+        let inline_style_css = |harness: &blitz_test_harness::Harness<dioxus_native_dom::DioxusDocument>,
+                                selector: &str| {
+            let nid = harness.node(selector);
+            let base = harness.base();
+            let node = base.get_node(nid).unwrap();
+            let mut css = String::new();
+            if let Some(block) = node
+                .element_data()
+                .and_then(|el| el.style_attribute.as_ref())
+            {
+                let _ = block.read_with(&node.guard().read()).to_css(&mut css);
+            }
+            css
+        };
+
         // H-5 (floating closed force_mount): both wrapper & content must emit pointer-events: none; (never auto)
-        let closed_wrapper_style = harness
-            .attr("[data-monoxus-floating-content-wrapper]", "style")
-            .unwrap_or_default();
+        let closed_wrapper_style =
+            inline_style_css(&harness, "[data-monoxus-floating-content-wrapper]");
         assert!(
             closed_wrapper_style.contains("pointer-events: none;")
                 && !closed_wrapper_style.contains("pointer-events: auto;"),
             "H-5: closed floating wrapper must emit pointer-events: none; (not auto), got: {closed_wrapper_style}"
         );
-        let closed_float_style = harness
-            .attr("#w1-pe-float-content", "style")
-            .unwrap_or_default();
+        let closed_float_style = inline_style_css(&harness, "#w1-pe-float-content");
         assert_eq!(
             harness
                 .attr("#w1-pe-float-content", "data-state")
@@ -988,9 +1000,7 @@ mod native_tests {
         );
 
         // H-5 (static under modal pointer lock): must emit pointer-events: auto;
-        let static_modal_style = harness
-            .attr("#w1-pe-static-content", "style")
-            .unwrap_or_default();
+        let static_modal_style = inline_style_css(&harness, "#w1-pe-static-content");
         assert_eq!(
             harness
                 .attr("#w1-pe-static-content", "data-state")
@@ -1012,9 +1022,7 @@ mod native_tests {
 
         click_and_pump(&mut harness, "#w1-pe-float-trig");
         advance_frame_and_pump(&mut harness, 0.02);
-        let open_float_style = harness
-            .attr("#w1-pe-float-content", "style")
-            .unwrap_or_default();
+        let open_float_style = inline_style_css(&harness, "#w1-pe-float-content");
         assert_eq!(
             harness
                 .attr("#w1-pe-float-content", "data-state")

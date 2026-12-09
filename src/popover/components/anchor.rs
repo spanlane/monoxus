@@ -1,3 +1,5 @@
+use std::{cell::RefCell, rc::Rc};
+
 use dioxus::prelude::*;
 
 use crate::foundation::compose::{collect_user_attrs, merge_props, push_event_handler};
@@ -33,6 +35,25 @@ pub fn PopoverAnchor(props: PopoverAnchorProps) -> Element {
     let runtime = ctx.runtime.read().clone();
     let anchor = runtime.anchor();
     let anchor_id = id.unwrap_or_else(|| anchor.id().to_string());
+
+    let latest_aid = use_hook(|| Rc::new(RefCell::new(anchor_id.clone())));
+    {
+        let mut prev = latest_aid.borrow_mut();
+        if *prev != anchor_id {
+            runtime.unregister_anchor_id(&prev);
+            *prev = anchor_id.clone();
+        }
+    }
+    runtime.register_anchor_id(&anchor_id);
+
+    let aid_for_drop = Rc::clone(&latest_aid);
+    let rt_for_drop = runtime.clone();
+    use_drop(move || {
+        let current_aid = aid_for_drop.borrow().clone();
+        rt_for_drop.unregister_anchor_id(&current_aid);
+        rt_for_drop.clear_anchor_handle();
+    });
+
     let mut mount_cb = runtime.mount_anchor();
 
     let mut base = Vec::with_capacity(2);
