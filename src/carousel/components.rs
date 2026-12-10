@@ -1,4 +1,5 @@
 use std::borrow::Cow;
+use std::cell::RefCell;
 use std::rc::Rc;
 use std::time::Duration;
 
@@ -19,7 +20,7 @@ use crate::agent::{
     SnapshotValue, SurfaceMetaDefaults, use_agent_surface,
 };
 use crate::foundation::{
-    browser::is_focus_within_element,
+    browser::{ResizeObserverBox, is_focus_within_element, start_resize_monitor},
     compose::{collect_user_attrs, merge_props, push_attr_opt, push_event_handler},
     keyboard::{is_ime_composing_key, translate_nav_key},
     shared::{Direction, ScopeHandle, use_direction_context, use_stable_id},
@@ -29,6 +30,24 @@ use super::runtime::{CarouselApi, use_carousel, use_carousel_runtime};
 
 #[derive(Clone, Copy)]
 struct CarouselViewportPresent;
+
+#[derive(Clone, PartialEq)]
+struct CarouselLayoutWatchKey {
+    viewport_id: String,
+    content_id: String,
+    slide_count: usize,
+    orientation: CarouselOrientation,
+    direction: Direction,
+    disabled: bool,
+    mounted_rev: u64,
+}
+
+#[derive(Clone, PartialEq)]
+struct CarouselItemResizeWatchKey {
+    item_id: String,
+    disabled: bool,
+    mounted_rev: u64,
+}
 
 const KEEPS_ARROWS_SELECTOR: &str = concat!(
     "input, textarea, select, [contenteditable], ",
@@ -284,6 +303,17 @@ fn build_viewport_base_attrs(api: CarouselApi, custom_id: Option<String>) -> Vec
                 let ptr_evt: PointerEvent = evt.map(|d| PointerData::from(d));
                 let coords = ptr_evt.client_coordinates();
                 let _ = api.end_pointer_drag(coords.x, coords.y);
+            })
+            .erase(),
+        ),
+        None,
+        false,
+    ));
+    base.push(Attribute::new(
+        "onmounted",
+        AttributeValue::Listener(
+            ListenerCallback::<PlatformEventData>::new(move |_: Event<PlatformEventData>| {
+                let _ = api.measure_layout();
             })
             .erase(),
         ),
@@ -639,7 +669,20 @@ pub fn CarouselViewport(props: CarouselViewportProps) -> Element {
     let api = use_carousel();
     use_context_provider(|| CarouselViewportPresent);
 
-    let base = build_viewport_base_attrs(api, id);
+    let viewport_id = id.unwrap_or_else(|| api.viewport_attrs().id);
+    api.set_viewport_id(Some(viewport_id.clone()));
+    let mut tracked_vp_id = use_hook(|| CopyValue::new(viewport_id.clone()));
+    if tracked_vp_id.try_read().is_ok_and(|cur| *cur != viewport_id) {
+        tracked_vp_id.set(viewport_id.clone());
+    }
+
+    use_drop(move || {
+        if let Ok(prev_id) = tracked_vp_id.try_read() {
+            api.clear_viewport_id(&prev_id);
+        }
+    });
+
+    let base = build_viewport_base_attrs(api, Some(viewport_id));
     let user = collect_user_attrs(class, style, attributes);
     let merged = merge_props(base, user);
 
@@ -694,8 +737,112 @@ pub fn CarouselContent(props: CarouselContentProps) -> Element {
     let content_attrs = api.content_attrs();
     let content_id = id.unwrap_or(content_attrs.id);
     let disabled = api.is_disabled();
+    let vp_id = if has_outer_viewport {
+        api.viewport_id()
+    } else {
+        api.viewport_attrs().id
+    };
 
-    let mut track_base = Vec::with_capacity(5);
+    api.set_content_id(Some(content_id.clone()));
+    if !has_outer_viewport {
+        api.set_viewport_id(Some(vp_id.clone()));
+    }
+
+    let mut tracked_content_id = use_hook(|| CopyValue::new(content_id.clone()));
+    if tracked_content_id
+        .try_read()
+        .is_ok_and(|cur| *cur != content_id)
+    {
+        tracked_content_id.set(content_id.clone());
+    }
+    let mut tracked_implicit_vp_id =
+        use_hook(|| CopyValue::new((!has_outer_viewport).then(|| vp_id.clone())));
+    let desired_implicit_vp_id = (!has_outer_viewport).then(|| vp_id.clone());
+    if tracked_implicit_vp_id
+        .try_read()
+        .is_ok_and(|cur| *cur != desired_implicit_vp_id)
+    {
+        tracked_implicit_vp_id.set(desired_implicit_vp_id);
+    }
+
+    let mut content_mounted_rev = use_signal(|| 0u64);
+    let vp_resize_guard = use_hook(|| Rc::new(RefCell::new(WatcherGuard::noop())));
+    let content_resize_guard = use_hook(|| Rc::new(RefCell::new(WatcherGuard::noop())));
+
+    let layout_watch_key = CarouselLayoutWatchKey {
+        viewport_id: vp_id.clone(),
+        content_id: content_id.clone(),
+        slide_count: api.slide_count(),
+        orientation: api.orientation(),
+        direction: api.direction(),
+        disabled,
+        mounted_rev: content_mounted_rev(),
+    };
+
+    use_effect(use_reactive((&layout_watch_key,), {
+        let vp_resize_guard = Rc::clone(&vp_resize_guard);
+        let content_resize_guard = Rc::clone(&content_resize_guard);
+        move |(key,)| {
+            if key.disabled || key.slide_count == 0 {
+                let prev_vp =
+                    std::mem::replace(&mut *vp_resize_guard.borrow_mut(), WatcherGuard::noop());
+                prev_vp.stop();
+                let prev_ct = std::mem::replace(
+                    &mut *content_resize_guard.borrow_mut(),
+                    WatcherGuard::noop(),
+                );
+                prev_ct.stop();
+                return;
+            }
+
+            let _ = api.measure_layout();
+
+            spawn(async move {
+                let _ = oxidase::frame::next_frame().await;
+                let _ = api.measure_layout();
+            });
+
+            let next_vp_guard =
+                start_resize_monitor(&key.viewport_id, ResizeObserverBox::BorderBox, move |_| {
+                    let _ = api.measure_layout();
+                });
+            let prev_vp = std::mem::replace(&mut *vp_resize_guard.borrow_mut(), next_vp_guard);
+            prev_vp.stop();
+
+            let next_ct_guard =
+                start_resize_monitor(&key.content_id, ResizeObserverBox::BorderBox, move |_| {
+                    let _ = api.measure_layout();
+                });
+            let prev_ct =
+                std::mem::replace(&mut *content_resize_guard.borrow_mut(), next_ct_guard);
+            prev_ct.stop();
+        }
+    }));
+
+    use_drop({
+        let vp_resize_guard = Rc::clone(&vp_resize_guard);
+        let content_resize_guard = Rc::clone(&content_resize_guard);
+        move || {
+            let prev_vp =
+                std::mem::replace(&mut *vp_resize_guard.borrow_mut(), WatcherGuard::noop());
+            prev_vp.stop();
+            let prev_ct = std::mem::replace(
+                &mut *content_resize_guard.borrow_mut(),
+                WatcherGuard::noop(),
+            );
+            prev_ct.stop();
+            if let Ok(prev_content) = tracked_content_id.try_read() {
+                api.clear_content_id(&prev_content);
+            }
+            if let Ok(prev_vp_opt) = tracked_implicit_vp_id.try_read()
+                && let Some(prev_vp_id) = prev_vp_opt.as_deref()
+            {
+                api.clear_viewport_id(prev_vp_id);
+            }
+        }
+    });
+
+    let mut track_base = Vec::with_capacity(6);
     track_base.push(Attribute::new("id", content_id, None, false));
     push_attr_opt(&mut track_base, "aria-live", content_attrs.aria_live);
     push_attr_opt(&mut track_base, "aria-atomic", content_attrs.aria_atomic);
@@ -724,6 +871,21 @@ pub fn CarouselContent(props: CarouselContentProps) -> Element {
         track_base.push(Attribute::new("style", track_style, None, false));
     }
 
+    track_base.push(Attribute::new(
+        "onmounted",
+        AttributeValue::Listener(
+            ListenerCallback::<PlatformEventData>::new(move |_: Event<PlatformEventData>| {
+                if let Ok(mut rev) = content_mounted_rev.try_write() {
+                    *rev = rev.wrapping_add(1);
+                }
+                let _ = api.measure_layout();
+            })
+            .erase(),
+        ),
+        None,
+        false,
+    ));
+
     let user = collect_user_attrs(class, style, attributes);
     let track_merged = merge_props(track_base, user);
 
@@ -742,7 +904,7 @@ pub fn CarouselContent(props: CarouselContentProps) -> Element {
         return track_el;
     }
 
-    let vp_base = build_viewport_base_attrs(api, None);
+    let vp_base = build_viewport_base_attrs(api, Some(vp_id));
     let vp_user = collect_user_attrs(viewport_class, viewport_style, Vec::new());
     let vp_merged = merge_props(vp_base, vp_user);
 
@@ -790,20 +952,57 @@ pub fn CarouselItem(props: CarouselItemProps) -> Element {
     let api = use_carousel();
     let slide_token = use_hook(|| api.register_slide());
     let mut tracked_index = use_hook(|| CopyValue::new(index.unwrap_or(0)));
+    let item_resize_guard = use_hook(|| Rc::new(RefCell::new(WatcherGuard::noop())));
+    let mut item_mounted_rev = use_signal(|| 0u64);
 
     let slide_index = index.unwrap_or_else(|| api.slide_index_for_token(slide_token).unwrap_or(0));
     tracked_index.set(slide_index);
 
-    use_drop(move || {
-        api.clear_focused_slide(*tracked_index.peek());
-        api.unregister_slide(slide_token);
-    });
-
     let effective_in_view = in_view.unwrap_or_else(|| api.is_slide_in_view(slide_index));
     let item_attrs = api.item_attrs(slide_index, effective_in_view);
     let item_id = id.unwrap_or(item_attrs.id);
+    let disabled = api.is_disabled();
 
-    let mut base = Vec::with_capacity(12);
+    api.register_slide_dom_id(slide_token, slide_index, item_id.clone());
+
+    let item_watch_key = CarouselItemResizeWatchKey {
+        item_id: item_id.clone(),
+        disabled,
+        mounted_rev: item_mounted_rev(),
+    };
+
+    use_effect(use_reactive((&item_watch_key,), {
+        let item_resize_guard = Rc::clone(&item_resize_guard);
+        move |(key,)| {
+            if key.disabled {
+                let prev = std::mem::replace(
+                    &mut *item_resize_guard.borrow_mut(),
+                    WatcherGuard::noop(),
+                );
+                prev.stop();
+                return;
+            }
+            let next_guard =
+                start_resize_monitor(&key.item_id, ResizeObserverBox::BorderBox, move |_| {
+                    let _ = api.measure_layout();
+                });
+            let prev = std::mem::replace(&mut *item_resize_guard.borrow_mut(), next_guard);
+            prev.stop();
+        }
+    }));
+
+    use_drop({
+        let item_resize_guard = Rc::clone(&item_resize_guard);
+        move || {
+            let prev =
+                std::mem::replace(&mut *item_resize_guard.borrow_mut(), WatcherGuard::noop());
+            prev.stop();
+            api.clear_focused_slide(*tracked_index.peek());
+            api.unregister_slide(slide_token);
+        }
+    });
+
+    let mut base = Vec::with_capacity(13);
     base.push(Attribute::new("id", item_id, None, false));
     push_attr_opt(&mut base, "role", item_attrs.role);
     push_attr_opt(
@@ -824,6 +1023,20 @@ pub fn CarouselItem(props: CarouselItemProps) -> Element {
     ));
     push_attr_opt(&mut base, "data-active", item_attrs.data_active);
     push_attr_opt(&mut base, "data-in-view", item_attrs.data_in_view);
+    base.push(Attribute::new(
+        "onmounted",
+        AttributeValue::Listener(
+            ListenerCallback::<PlatformEventData>::new(move |_: Event<PlatformEventData>| {
+                if let Ok(mut rev) = item_mounted_rev.try_write() {
+                    *rev = rev.wrapping_add(1);
+                }
+                let _ = api.measure_layout();
+            })
+            .erase(),
+        ),
+        None,
+        false,
+    ));
     base.push(Attribute::new(
         "onfocusin",
         AttributeValue::Listener(

@@ -61,6 +61,8 @@ pub fn ToolbarButton(props: ToolbarButtonProps) -> Element {
     let attrs = toolbar_state.button_attributes(button_id, props.disabled, tabindex);
 
     let disabled = props.disabled;
+    let roving_key_click = roving_key.clone();
+    let roving_for_click = runtime.roving;
     let roving_key_down = roving_key.clone();
     let roving_for_key = runtime.roving;
     let roving_for_focus = runtime.roving;
@@ -102,7 +104,9 @@ pub fn ToolbarButton(props: ToolbarButtonProps) -> Element {
             ListenerCallback::<PlatformEventData>::new(move |evt: Event<PlatformEventData>| {
                 if disabled {
                     evt.prevent_default();
+                    return;
                 }
+                roving_for_click.set_current_tab_stop(Some(roving_key_click.clone()));
             })
             .erase(),
         ),

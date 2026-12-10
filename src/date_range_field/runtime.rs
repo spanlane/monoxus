@@ -11,7 +11,7 @@ use crate::{
     agent::{cancel_current_agent_action, current_change_context},
     date_field::runtime::{SegmentFieldRuntime, SegmentFieldUiPolicy},
     foundation::{
-        browser::focus_element_by_id,
+        browser::{FocusOptions, focus_element_sync_or_defer},
         date_time::{CalendarDate, ChronoRange, FieldInvalidEvent, FieldInvalidReason},
         state::{ControllableSignal, sync_signal},
     },
@@ -271,7 +271,7 @@ impl<P: RangeFieldPolicy + SegmentFieldUiPolicy> RangeFieldRuntime<P> {
                     .and_then(|rt| rt.first_interactive_segment_id())
             });
         if let Some(id) = target {
-            focus_element_by_id(&id);
+            focus_element_sync_or_defer(&id, FocusOptions::new(true));
         }
     }
 
@@ -288,7 +288,7 @@ impl<P: RangeFieldPolicy + SegmentFieldUiPolicy> RangeFieldRuntime<P> {
                     .and_then(|rt| rt.last_interactive_segment_id())
             });
         if let Some(id) = target {
-            focus_element_by_id(&id);
+            focus_element_sync_or_defer(&id, FocusOptions::new(true));
         }
     }
 
@@ -301,18 +301,18 @@ impl<P: RangeFieldPolicy + SegmentFieldUiPolicy> RangeFieldRuntime<P> {
                     .as_ref()
                     .and_then(|rt| rt.first_interactive_segment_id());
                 if let Some(id) = target {
-                    focus_element_by_id(&id);
+                    focus_element_sync_or_defer(&id, FocusOptions::new(true));
                 } else if let Ok(guard) = self.trailing_trigger_id.try_peek()
                     && let Some(trigger_id) = guard.as_deref()
                 {
-                    focus_element_by_id(trigger_id);
+                    focus_element_sync_or_defer(trigger_id, FocusOptions::new(true));
                 }
             }
             FieldRangeEndpoint::End => {
                 if let Ok(guard) = self.trailing_trigger_id.try_peek()
                     && let Some(trigger_id) = guard.as_deref()
                 {
-                    focus_element_by_id(trigger_id);
+                    focus_element_sync_or_defer(trigger_id, FocusOptions::new(true));
                 }
             }
         }
@@ -326,7 +326,7 @@ impl<P: RangeFieldPolicy + SegmentFieldUiPolicy> RangeFieldRuntime<P> {
                 .as_ref()
                 .and_then(|rt| rt.last_interactive_segment_id());
             if let Some(id) = target {
-                focus_element_by_id(&id);
+                focus_element_sync_or_defer(&id, FocusOptions::new(true));
             }
         }
     }

@@ -14,7 +14,8 @@ use ui_sdk::resizable::{
 
 use crate::foundation::{
     browser::{
-        DocumentPointerStreamGuard, get_element_client_rect, restore_body_user_select,
+        DocumentPointerStreamGuard, get_element_client_rect,
+        pointer::try_release_pointer_capture, restore_body_user_select,
         set_body_user_select_none, start_document_pointer_stream,
         start_document_pointer_up_observer,
     },
@@ -168,6 +169,9 @@ struct ResizableDragGuards {
     pointer_move: Option<DocumentPointerStreamGuard>,
     pointer_up: Option<WatcherGuard>,
     escape_key: Option<WatcherGuard>,
+    captured_handle_el: Option<oxidase::Element>,
+    captured_handle_id: Option<String>,
+    captured_pointer_id: Option<i32>,
     body_user_select_locked: bool,
     #[cfg(target_arch = "wasm32")]
     pointer_cancel_gen: u64,
@@ -978,6 +982,17 @@ impl ResizableGroupContext {
             if let Some(esc_guard) = guards.escape_key.take() {
                 esc_guard.stop();
             }
+            if let Some(pid) = guards.captured_pointer_id.take() {
+                let el = guards.captured_handle_el.take().or_else(|| {
+                    guards.captured_handle_id.as_deref().and_then(|id| {
+                        oxidase::dom::Document::current().and_then(|doc| doc.element_by_id(id))
+                    })
+                });
+                try_release_pointer_capture(None, el.as_ref(), Some(pid));
+            } else {
+                guards.captured_handle_el = None;
+            }
+            guards.captured_handle_id = None;
             if guards.body_user_select_locked {
                 guards.body_user_select_locked = false;
                 restore_body_user_select();
@@ -1028,6 +1043,20 @@ impl ResizableGroupContext {
         pointer_id: Option<i32>,
         is_touch: bool,
     ) -> bool {
+        self.start_drag_with_capture(handle_id, client_x, client_y, pointer_id, is_touch, None, None)
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    pub(crate) fn start_drag_with_capture(
+        &self,
+        handle_id: &str,
+        client_x: f64,
+        client_y: f64,
+        pointer_id: Option<i32>,
+        is_touch: bool,
+        captured_handle_el: Option<oxidase::Element>,
+        captured_pointer_id: Option<i32>,
+    ) -> bool {
         let Some(handle_index) = self
             .handles
             .try_peek()
@@ -1060,6 +1089,9 @@ impl ResizableGroupContext {
         self.cleanup_drag_effects();
         let mut guards_slot = self.drag_guards;
         if let Ok(mut guards) = guards_slot.try_write() {
+            guards.captured_handle_el = captured_handle_el;
+            guards.captured_handle_id = Some(handle_id.to_owned());
+            guards.captured_pointer_id = captured_pointer_id;
             if !is_touch {
                 set_body_user_select_none();
                 guards.body_user_select_locked = true;

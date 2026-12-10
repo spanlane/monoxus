@@ -619,4 +619,158 @@ mod native_tests {
             "ResizableHandle must preserve consumer style alongside namespaced base styles, got: {handle_style}"
         );
     }
+
+    #[test]
+    fn test_native_resizable_drag_fires_layout_change_once_per_move() {
+        use blitz_traits::events::{
+            BlitzPointerEvent, BlitzPointerId, MouseEventButton, MouseEventButtons, PointerCoords,
+            PointerDetails, UiEvent, UiEventData,
+        };
+
+        fn make_mouse_ptr(
+            x: f32,
+            y: f32,
+            button: MouseEventButton,
+            buttons: MouseEventButtons,
+        ) -> BlitzPointerEvent {
+            BlitzPointerEvent {
+                id: BlitzPointerId::MOUSE,
+                is_primary: true,
+                coords: PointerCoords {
+                    page_x: x,
+                    page_y: y,
+                    screen_x: x,
+                    screen_y: y,
+                    client_x: x,
+                    client_y: y,
+                },
+                button,
+                buttons,
+                mods: Default::default(),
+                details: PointerDetails::default(),
+                element: Default::default(),
+                active_pointers: Default::default(),
+            }
+        }
+
+        #[component]
+        fn ControlledDragCountApp() -> Element {
+            let mut change_count = use_signal(|| 0usize);
+            let mut last_proposed = use_signal(String::new);
+
+            rsx! {
+                div { style: "width: 600px; height: 220px;",
+                    div {
+                        id: "drag-dedup-status",
+                        "data-change-count": "{change_count}",
+                        "data-last-proposed": "{last_proposed}",
+                    }
+                    ResizablePanelGroup {
+                        id: "drag-dedup-group",
+                        orientation: ResizableOrientation::Horizontal,
+                        style: "width: 500px; height: 200px;",
+                        layout: Some(vec![50.0, 50.0]),
+                        on_layout_change: move |next: Vec<f64>| {
+                            change_count += 1;
+                            let formatted = next
+                                .iter()
+                                .map(|v| format!("{v:.0}"))
+                                .collect::<Vec<_>>()
+                                .join(",");
+                            last_proposed.set(formatted);
+                        },
+                        ResizablePanel {
+                            id: "drag-dedup-a",
+                            order: Some(0),
+                            default_size: Some(50.0),
+                            min_size: 10.0,
+                            "A"
+                        }
+                        ResizableHandle {
+                            id: "drag-dedup-handle",
+                            style: "width: 10px; height: 200px;",
+                        }
+                        ResizablePanel {
+                            id: "drag-dedup-b",
+                            order: Some(1),
+                            default_size: Some(50.0),
+                            min_size: 10.0,
+                            "B"
+                        }
+                    }
+                }
+            }
+        }
+
+        let _lock = NATIVE_TEST_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+        let mut harness = mount_native_scenario(ControlledDragCountApp);
+
+        let (hx, hy) = harness.center_of("#drag-dedup-handle");
+        harness.dispatch(UiEvent::untimed(UiEventData::PointerDown(make_mouse_ptr(
+            hx,
+            hy,
+            MouseEventButton::Main,
+            MouseEventButtons::Primary,
+        ))));
+        drain_polls_and_resolve(&mut harness);
+
+        assert_eq!(
+            harness
+                .attr("#drag-dedup-handle", "data-resize-handle-state")
+                .as_deref(),
+            Some("drag"),
+            "P3-DEC-02c: handle must enter drag state on primary pointerdown"
+        );
+
+        // Single PointerMove inside group must invoke update_drag / on_layout_change ONCE (not twice).
+        harness.dispatch(UiEvent::untimed(UiEventData::PointerMove(make_mouse_ptr(
+            hx + 50.0,
+            hy,
+            MouseEventButton::Main,
+            MouseEventButtons::Primary,
+        ))));
+        drain_polls_and_resolve(&mut harness);
+
+        assert_eq!(
+            harness
+                .attr("#drag-dedup-status", "data-change-count")
+                .as_deref(),
+            Some("1"),
+            "P3-DEC-02c: single pointermove must fire on_layout_change exactly once"
+        );
+
+        // Second PointerMove outside group bounds still drives drag via document pointer stream.
+        harness.dispatch(UiEvent::untimed(UiEventData::PointerMove(make_mouse_ptr(
+            hx + 100.0,
+            hy + 180.0,
+            MouseEventButton::Main,
+            MouseEventButtons::Primary,
+        ))));
+        drain_polls_and_resolve(&mut harness);
+
+        assert_eq!(
+            harness
+                .attr("#drag-dedup-status", "data-change-count")
+                .as_deref(),
+            Some("2"),
+            "P3-DEC-02c: second pointermove outside group must fire on_layout_change once more"
+        );
+
+        // PointerUp ends drag cleanly.
+        harness.dispatch(UiEvent::untimed(UiEventData::PointerUp(make_mouse_ptr(
+            hx + 100.0,
+            hy + 180.0,
+            MouseEventButton::Main,
+            MouseEventButtons::empty(),
+        ))));
+        drain_polls_and_resolve(&mut harness);
+
+        assert_eq!(
+            harness
+                .attr("#drag-dedup-handle", "data-resize-handle-state")
+                .as_deref(),
+            Some("inactive"),
+            "P3-DEC-02c: pointerup must exit handle drag state cleanly"
+        );
+    }
 }

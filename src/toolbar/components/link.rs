@@ -68,12 +68,14 @@ pub fn ToolbarLink(props: ToolbarLinkProps) -> Element {
     let tabindex = runtime.roving.tab_index_for(&roving_key, true);
     let attrs = toolbar_state.link_attributes(link_id.clone(), props.href.clone(), tabindex);
 
+    let roving_for_click = runtime.roving;
+    let key_for_click = roving_key.clone();
     let roving_for_key = runtime.roving;
     let key_for_roving = roving_key.clone();
     let link_id_for_key = link_id;
     let roving_for_focus = runtime.roving;
 
-    let mut base = Vec::with_capacity(12);
+    let mut base = Vec::with_capacity(13);
     base.push(Attribute::new("id", attrs.id().to_string(), None, false));
     push_attr_opt(&mut base, "href", attrs.href().map(str::to_owned));
     push_attr_opt(&mut base, "target", props.target);
@@ -100,6 +102,17 @@ pub fn ToolbarLink(props: ToolbarLinkProps) -> Element {
     base.push(Attribute::new(
         "data-toolbar-item",
         attrs.data_toolbar_item(),
+        None,
+        false,
+    ));
+    base.push(Attribute::new(
+        "onclick",
+        AttributeValue::Listener(
+            ListenerCallback::<PlatformEventData>::new(move |_: Event<PlatformEventData>| {
+                roving_for_click.set_current_tab_stop(Some(key_for_click.clone()));
+            })
+            .erase(),
+        ),
         None,
         false,
     ));

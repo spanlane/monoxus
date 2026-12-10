@@ -128,13 +128,49 @@ fn date_value_fm_dt5_clamp_preserves_date_vs_datetime_variant() {
 
 #[cfg(feature = "native")]
 mod native_tests {
-    use keyboard_types::{Code, Key, NamedKey};
+    use blitz_traits::SmolStr;
+    use blitz_traits::events::{BlitzKeyEvent, KeyState, UiEvent, UiEventData};
+    use keyboard_types::{Code, Key, Location, Modifiers, NamedKey};
 
     use super::*;
     use crate::common::native_fixture::{
-        NATIVE_TEST_LOCK, assert_native_focus_id, click_and_pump, focus_node,
-        mount_native_scenario, send_key_and_pump,
+        NATIVE_TEST_LOCK, assert_native_focus_id, click_and_pump, drain_polls_and_resolve,
+        focus_node, mount_native_scenario, send_key_and_pump,
     };
+
+    fn send_key_without_frame_tick(
+        harness: &mut blitz_test_harness::Harness<dioxus_native_dom::DioxusDocument>,
+        key: Key,
+        code: Code,
+    ) {
+        let text = match &key {
+            Key::Character(t) => Some(SmolStr::new(t)),
+            _ => None,
+        };
+        let down = BlitzKeyEvent {
+            key: key.clone(),
+            code,
+            modifiers: Modifiers::default(),
+            location: Location::Standard,
+            is_auto_repeating: false,
+            is_composing: false,
+            state: KeyState::Pressed,
+            text,
+        };
+        let up = BlitzKeyEvent {
+            key,
+            code,
+            modifiers: Modifiers::default(),
+            location: Location::Standard,
+            is_auto_repeating: false,
+            is_composing: false,
+            state: KeyState::Released,
+            text: None,
+        };
+        harness.dispatch(UiEvent::untimed(UiEventData::KeyDown(down)));
+        harness.dispatch(UiEvent::untimed(UiEventData::KeyUp(up)));
+        drain_polls_and_resolve(harness);
+    }
 
     #[component]
     fn NativeDateFieldScenario() -> Element {
@@ -568,6 +604,37 @@ mod native_tests {
         assert_eq!(
             harness.attr("#df-swap-input", "aria-labelledby").as_deref(),
             Some("df-swap-lbl-b")
+        );
+    }
+
+    #[test]
+    fn native_date_field_rapid_digit_entry_advances_focus_synchronously_without_frame_drop() {
+        let _lock = NATIVE_TEST_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+        let mut harness = mount_native_scenario(NativeDateFieldScenario);
+
+        // Focus month segment, then rapidly type "4" -> "1" -> "8" -> "2026" with zero intermediate
+        // animation frame ticks so any 1-frame deferred focus timer would drop/misroute digits.
+        focus_node(&mut harness, "#df-seg-0");
+        assert_native_focus_id(&harness, "df-seg-0");
+
+        send_key_without_frame_tick(&mut harness, Key::Character("4".into()), Code::Digit4);
+        assert_eq!(harness.text_content("#df-seg-0"), "04");
+        assert_native_focus_id(&harness, "df-seg-2");
+
+        send_key_without_frame_tick(&mut harness, Key::Character("1".into()), Code::Digit1);
+        assert_native_focus_id(&harness, "df-seg-2");
+        send_key_without_frame_tick(&mut harness, Key::Character("8".into()), Code::Digit8);
+        assert_eq!(harness.text_content("#df-seg-2"), "18");
+        assert_native_focus_id(&harness, "df-seg-4");
+
+        send_key_without_frame_tick(&mut harness, Key::Character("2".into()), Code::Digit2);
+        send_key_without_frame_tick(&mut harness, Key::Character("0".into()), Code::Digit0);
+        send_key_without_frame_tick(&mut harness, Key::Character("2".into()), Code::Digit2);
+        send_key_without_frame_tick(&mut harness, Key::Character("6".into()), Code::Digit6);
+        assert_eq!(harness.text_content("#df-seg-4"), "2026");
+        assert_eq!(
+            harness.attr("input[name='event_date']", "value").as_deref(),
+            Some("2026-04-18")
         );
     }
 }

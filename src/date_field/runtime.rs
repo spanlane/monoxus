@@ -12,7 +12,7 @@ use ui_sdk::kernel::{ChangeContext, ChangeReason, ChangeSource};
 use crate::{
     agent::{cancel_current_agent_action, current_change_context},
     foundation::{
-        browser::focus_element_by_id,
+        browser::{FocusOptions, focus_element_sync_or_defer},
         date_time::{
             CalendarDate, DateValue, FieldInvalidEvent, FieldInvalidReason, FieldSegmentIntent,
             SegmentFocusMove, SegmentKind, TimeValue, parse_day_period_key,
@@ -374,13 +374,13 @@ impl<P: SegmentFieldUiPolicy> SegmentFieldRuntime<P> {
 
     pub fn focus_first_segment(&self) {
         if let Some(id) = self.first_interactive_segment_id() {
-            focus_element_by_id(&id);
+            focus_element_sync_or_defer(&id, FocusOptions::new(true));
         }
     }
 
     pub fn focus_last_segment(&self) {
         if let Some(id) = self.last_interactive_segment_id() {
-            focus_element_by_id(&id);
+            focus_element_sync_or_defer(&id, FocusOptions::new(true));
         }
     }
 
@@ -578,7 +578,7 @@ impl<P: SegmentFieldUiPolicy> SegmentFieldRuntime<P> {
             Ok(target_idx) => {
                 if let Some(target) = segs.iter().find(|s| s.index == target_idx) {
                     let dom_id = self.resolve_segment_dom_id(target.index, &target.id);
-                    focus_element_by_id(&dom_id);
+                    focus_element_sync_or_defer(&dom_id, FocusOptions::new(true));
                 }
             }
             Err(SegmentFocusMove::Next) => {
@@ -588,7 +588,7 @@ impl<P: SegmentFieldUiPolicy> SegmentFieldRuntime<P> {
                 } else if let Ok(guard) = self.trailing_trigger_id.try_peek()
                     && let Some(trigger_id) = guard.as_deref()
                 {
-                    focus_element_by_id(trigger_id);
+                    focus_element_sync_or_defer(trigger_id, FocusOptions::new(true));
                 }
             }
             Err(SegmentFocusMove::Prev) => {

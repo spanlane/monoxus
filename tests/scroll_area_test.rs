@@ -193,6 +193,60 @@ fn test_scroll_area_flexbox_rules_contract() {
 }
 
 #[test]
+fn test_scroll_area_orientation_aware_rtl_math_contract() {
+    let sizes = ScrollAreaSizes::new(1000.0, 200.0, 200.0, ScrollbarPadding::default());
+    // Vertical RTL always maps scroll_top in [0, max_scroll] -> thumb offset in [0, max_thumb].
+    assert_eq!(
+        effective_scroll_direction(Orientation::Vertical, Direction::Rtl),
+        Direction::Ltr
+    );
+    assert_eq!(
+        get_thumb_offset_from_scroll_for_orientation(
+            400.0,
+            sizes,
+            Orientation::Vertical,
+            Direction::Rtl
+        ),
+        80.0
+    );
+    assert_eq!(
+        get_scroll_position_from_pointer_for_orientation(
+            100.0,
+            20.0,
+            sizes,
+            Orientation::Vertical,
+            Direction::Rtl
+        ),
+        400.0
+    );
+
+    // Horizontal RTL maps scroll_left in [-max_scroll, 0] -> thumb offset in [-max_thumb, 0].
+    assert_eq!(
+        effective_scroll_direction(Orientation::Horizontal, Direction::Rtl),
+        Direction::Rtl
+    );
+    assert_eq!(
+        get_thumb_offset_from_scroll_for_orientation(
+            -400.0,
+            sizes,
+            Orientation::Horizontal,
+            Direction::Rtl
+        ),
+        -80.0
+    );
+    assert_eq!(
+        get_scroll_position_from_pointer_for_orientation(
+            100.0,
+            20.0,
+            sizes,
+            Orientation::Horizontal,
+            Direction::Rtl
+        ),
+        -400.0
+    );
+}
+
+#[test]
 fn test_scroll_area_corner_force_mount_and_reset_to_zero() {
     use std::cell::RefCell;
     use std::rc::Rc;
@@ -700,5 +754,142 @@ mod native_w2_scroll_tests {
                 "FM-W2-SCR: unmounting scrollbar before next_frame must cancel stale corner write without panic"
             );
         }
+    }
+
+    #[component]
+    fn HoverDragRtlScenario() -> Element {
+        rsx! {
+            div {
+                style: "width: 500px; height: 400px; padding: 20px;",
+                ScrollAreaRoot {
+                    id: "scr-hd-root",
+                    r#type: ScrollAreaType::Hover,
+                    dir: Direction::Rtl,
+                    scroll_hide_delay: 10,
+                    style: "width: 200px; height: 200px;",
+                    ScrollMetricsProbe { id: "scr-hd-probe".to_string() }
+                    ScrollAreaViewport {
+                        id: "scr-hd-vp",
+                        style: "width: 200px; height: 200px;",
+                        div {
+                            style: "width: 180px; height: 1000px;",
+                            "RTL tall scrollable content"
+                        }
+                    }
+                    ScrollAreaScrollbar {
+                        id: "scr-hd-sb-y",
+                        orientation: Orientation::Vertical,
+                        style: "width: 16px; height: 200px;",
+                        ScrollAreaThumb {
+                            id: "scr-hd-th-y",
+                            style: "background-color: #888;",
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn test_native_scroll_area_hover_drag_outside_bounds_and_rtl_vertical_drag() {
+        let _lock = NATIVE_TEST_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+        let mut harness = mount_native_scenario(HoverDragRtlScenario);
+        advance_frame_and_pump(&mut harness, 0.02);
+        advance_frame_and_pump(&mut harness, 0.02);
+
+        // Hover mode starts hidden before pointer enters root.
+        assert!(
+            harness.query("#scr-hd-sb-y").is_none(),
+            "P3-DEC-02a: Hover scrollbar must start hidden before pointerenter"
+        );
+
+        // Enter root to show vertical scrollbar.
+        let root_rect = harness.layout_rect("#scr-hd-root");
+        harness.dispatch(UiEvent::untimed(
+            blitz_traits::events::UiEventData::PointerMove(make_mouse_pointer_event(
+                root_rect.x + root_rect.width * 0.5,
+                root_rect.y + root_rect.height * 0.5,
+                MouseEventButton::Main,
+                MouseEventButtons::empty(),
+            )),
+        ));
+        drain_polls_and_resolve(&mut harness);
+        advance_frame_and_pump(&mut harness, 0.02);
+        advance_frame_and_pump(&mut harness, 0.02);
+
+        assert!(
+            harness.query("#scr-hd-sb-y").is_some(),
+            "P3-DEC-02a: pointerenter on Hover ScrollAreaRoot must mount scrollbar"
+        );
+        assert!(
+            harness.query("#scr-hd-th-y").is_some(),
+            "P3-DEC-02a: overflowing vertical scrollbar must mount thumb"
+        );
+
+        let sb_rect = harness.layout_rect("#scr-hd-sb-y");
+        let (thumb_x, thumb_y) = harness.center_of("#scr-hd-th-y");
+
+        // Press primary mouse button on thumb.
+        harness.dispatch(UiEvent::untimed(
+            blitz_traits::events::UiEventData::PointerDown(make_mouse_pointer_event(
+                thumb_x,
+                thumb_y,
+                MouseEventButton::Main,
+                MouseEventButtons::Primary,
+            )),
+        ));
+        drain_polls_and_resolve(&mut harness);
+
+        // Drag far outside the ScrollAreaRoot horizontally while moving vertically down.
+        let outside_x = root_rect.x + root_rect.width + 80.0;
+        let drag_y = sb_rect.y + sb_rect.height * 0.75;
+        harness.dispatch(UiEvent::untimed(
+            blitz_traits::events::UiEventData::PointerMove(make_mouse_pointer_event(
+                outside_x,
+                drag_y,
+                MouseEventButton::Main,
+                MouseEventButtons::Primary,
+            )),
+        ));
+        drain_polls_and_resolve(&mut harness);
+
+        // Wait past scroll_hide_delay (10ms): scrollbar MUST stay mounted while dragging.
+        std::thread::sleep(std::time::Duration::from_millis(30));
+        advance_frame_and_pump(&mut harness, 0.02);
+        advance_frame_and_pump(&mut harness, 0.02);
+        assert!(
+            harness.query("#scr-hd-sb-y").is_some(),
+            "P3-DEC-02a: Hover onpointerleave must NOT hide/unmount scrollbar while is_dragging"
+        );
+
+        // Document pointer stream must update vertical scrollTop positively even in dir=rtl.
+        let scroll_top_after_drag: f64 = harness
+            .attr("#scr-hd-probe", "data-scroll-top")
+            .unwrap_or_default()
+            .parse()
+            .unwrap_or(-1.0);
+        assert!(
+            scroll_top_after_drag > 100.0,
+            "P3-DEC-02a: dragging vertical thumb outside bounds in RTL must scroll positively, got scroll_top={scroll_top_after_drag}"
+        );
+
+        // Release pointer outside root: document pointerup observer ends drag and arms hover hide.
+        harness.dispatch(UiEvent::untimed(
+            blitz_traits::events::UiEventData::PointerUp(make_mouse_pointer_event(
+                outside_x,
+                drag_y,
+                MouseEventButton::Main,
+                MouseEventButtons::empty(),
+            )),
+        ));
+        drain_polls_and_resolve(&mut harness);
+
+        std::thread::sleep(std::time::Duration::from_millis(30));
+        advance_frame_and_pump(&mut harness, 0.02);
+        advance_frame_and_pump(&mut harness, 0.02);
+        assert!(
+            harness.query("#scr-hd-sb-y").is_none(),
+            "P3-DEC-02a: releasing drag outside Hover root must hide/unmount scrollbar after scroll_hide_delay"
+        );
     }
 }

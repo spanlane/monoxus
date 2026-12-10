@@ -70,11 +70,14 @@ pub(crate) fn start_document_pointer_up_observer(
     mut on_pointer_up: impl FnMut() + 'static,
 ) -> WatcherGuard {
     let runtime = dioxus::core::Runtime::try_current();
+    let scope_id = runtime.as_ref().and_then(|rt| rt.try_current_scope_id());
     oxidase::dom::observe_pointer_up(move || {
-        let _guard = runtime
-            .as_ref()
-            .map(|rt| dioxus::core::RuntimeGuard::new(rt.clone()));
-        on_pointer_up();
+        if let Some(rt) = &runtime {
+            let scope = scope_id.unwrap_or(dioxus::core::ScopeId::ROOT);
+            rt.in_scope(scope, || on_pointer_up());
+        } else {
+            on_pointer_up();
+        }
     })
     .unwrap_or_else(|_| WatcherGuard::noop())
 }

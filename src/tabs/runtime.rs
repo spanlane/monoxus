@@ -205,13 +205,13 @@ impl TabsRuntime {
                     .roving
                     .tab_index_for_with(value, !attrs.disabled, |key, _meta| key == active);
         }
-        let is_active = self.active_value() == value;
         let is_mounted = self
             .state
             .mounted_content_ids
             .read()
-            .contains(&value.to_string());
-        if is_active || is_mounted {
+            .iter()
+            .any(|mounted| mounted == value);
+        if is_mounted {
             attrs.aria_controls = Some(self.content_element_id(value));
         } else {
             attrs.aria_controls = None;

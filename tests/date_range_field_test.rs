@@ -73,13 +73,49 @@ fn date_range_field_public_contracts_and_vdom_smoke() {
 
 #[cfg(feature = "native")]
 mod native_tests {
-    use keyboard_types::{Code, Key, NamedKey};
+    use blitz_traits::SmolStr;
+    use blitz_traits::events::{BlitzKeyEvent, KeyState, UiEvent, UiEventData};
+    use keyboard_types::{Code, Key, Location, Modifiers, NamedKey};
 
     use super::*;
     use crate::common::native_fixture::{
-        NATIVE_TEST_LOCK, assert_native_focus_id, click_and_pump, focus_node,
-        mount_native_scenario, send_key_and_pump,
+        NATIVE_TEST_LOCK, assert_native_focus_id, click_and_pump, drain_polls_and_resolve,
+        focus_node, mount_native_scenario, send_key_and_pump,
     };
+
+    fn send_key_without_frame_tick(
+        harness: &mut blitz_test_harness::Harness<dioxus_native_dom::DioxusDocument>,
+        key: Key,
+        code: Code,
+    ) {
+        let text = match &key {
+            Key::Character(t) => Some(SmolStr::new(t)),
+            _ => None,
+        };
+        let down = BlitzKeyEvent {
+            key: key.clone(),
+            code,
+            modifiers: Modifiers::default(),
+            location: Location::Standard,
+            is_auto_repeating: false,
+            is_composing: false,
+            state: KeyState::Pressed,
+            text,
+        };
+        let up = BlitzKeyEvent {
+            key,
+            code,
+            modifiers: Modifiers::default(),
+            location: Location::Standard,
+            is_auto_repeating: false,
+            is_composing: false,
+            state: KeyState::Released,
+            text: None,
+        };
+        harness.dispatch(UiEvent::untimed(UiEventData::KeyDown(down)));
+        harness.dispatch(UiEvent::untimed(UiEventData::KeyUp(up)));
+        drain_polls_and_resolve(harness);
+    }
 
     #[component]
     fn NativeDateRangeFieldScenario() -> Element {
@@ -668,5 +704,30 @@ mod native_tests {
         click_and_pump(&mut harness, "#drf-drop-toggle-end");
         assert!(harness.query("#drf-drop-end").is_none());
         click_and_pump(&mut harness, "#drf-drop-label");
+    }
+
+    #[test]
+    fn native_date_range_field_cross_boundary_focus_advances_synchronously() {
+        let _lock = NATIVE_TEST_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+        let mut harness = mount_native_scenario(NativeDateRangeFieldScenario);
+
+        // Cross-field boundary traversal from Start year -> End month -> Start year without any
+        // intermediate animation frame tick confirms synchronous focus advancement.
+        focus_node(&mut harness, "#drf-start-seg-4");
+        assert_native_focus_id(&harness, "drf-start-seg-4");
+
+        send_key_without_frame_tick(
+            &mut harness,
+            Key::Named(NamedKey::ArrowRight),
+            Code::ArrowRight,
+        );
+        assert_native_focus_id(&harness, "drf-end-seg-0");
+
+        send_key_without_frame_tick(
+            &mut harness,
+            Key::Named(NamedKey::ArrowLeft),
+            Code::ArrowLeft,
+        );
+        assert_native_focus_id(&harness, "drf-start-seg-4");
     }
 }

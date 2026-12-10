@@ -251,3 +251,104 @@ fn p1_tabs_content_mount_guard_uses_namespaced_style_after_user_style() {
         "TabsContent mount guard must clear after frame advance, got: {style}"
     );
 }
+
+#[cfg(feature = "native")]
+#[test]
+fn native_tabs_trigger_only_omits_dangling_aria_controls() {
+    use crate::common::native_fixture::{NATIVE_TEST_LOCK, click_and_pump, mount_native_scenario};
+
+    #[component]
+    fn TriggerOnlyAndPartialContentTabsScenario() -> Element {
+        rsx! {
+            div {
+                TabsRoot {
+                    id: "trigger-only-tabs",
+                    default_value: "tab1".to_string(),
+                    TabsList {
+                        TabsTrigger {
+                            id: "to-tab-1".to_string(),
+                            value: "tab1".to_string(),
+                            style: "width: 80px; height: 24px;",
+                            "Tab 1"
+                        }
+                        TabsTrigger {
+                            id: "to-tab-2".to_string(),
+                            value: "tab2".to_string(),
+                            style: "width: 80px; height: 24px;",
+                            "Tab 2"
+                        }
+                    }
+                }
+                TabsRoot {
+                    id: "partial-content-tabs",
+                    default_value: "mounted".to_string(),
+                    TabsList {
+                        TabsTrigger {
+                            id: "pc-tab-mounted".to_string(),
+                            value: "mounted".to_string(),
+                            style: "width: 80px; height: 24px;",
+                            "Mounted"
+                        }
+                        TabsTrigger {
+                            id: "pc-tab-missing".to_string(),
+                            value: "missing".to_string(),
+                            style: "width: 80px; height: 24px;",
+                            "Missing"
+                        }
+                    }
+                    TabsContent {
+                        id: "pc-panel-mounted".to_string(),
+                        value: "mounted".to_string(),
+                        "Mounted Panel"
+                    }
+                }
+            }
+        }
+    }
+
+    let _lock = NATIVE_TEST_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+    let mut harness = mount_native_scenario(TriggerOnlyAndPartialContentTabsScenario);
+
+    // Trigger-only Tabs must never emit dangling aria-controls even for the active trigger.
+    assert_eq!(
+        harness.attr("#to-tab-1", "aria-selected").as_deref(),
+        Some("true")
+    );
+    assert_eq!(
+        harness.attr("#to-tab-1", "aria-controls"),
+        None,
+        "P3-DEC-03e: active trigger without mounted TabsContent must omit aria-controls"
+    );
+    assert_eq!(harness.attr("#to-tab-2", "aria-controls"), None);
+
+    click_and_pump(&mut harness, "#to-tab-2");
+    assert_eq!(
+        harness.attr("#to-tab-2", "aria-selected").as_deref(),
+        Some("true")
+    );
+    assert_eq!(
+        harness.attr("#to-tab-2", "aria-controls"),
+        None,
+        "P3-DEC-03e: newly activated trigger without TabsContent must still omit aria-controls"
+    );
+
+    // Mounted TabsContent emits aria-controls; switching to a tab with no panel clears it.
+    assert_eq!(
+        harness.attr("#pc-tab-mounted", "aria-controls").as_deref(),
+        Some("pc-panel-mounted"),
+        "P3-DEC-03e: trigger with mounted TabsContent must emit aria-controls"
+    );
+    assert_eq!(harness.attr("#pc-tab-missing", "aria-controls"), None);
+
+    click_and_pump(&mut harness, "#pc-tab-missing");
+    assert_eq!(
+        harness.attr("#pc-tab-missing", "aria-controls"),
+        None,
+        "P3-DEC-03e: active trigger without matching TabsContent must omit aria-controls"
+    );
+    assert_eq!(
+        harness.attr("#pc-tab-mounted", "aria-controls"),
+        None,
+        "P3-DEC-03e: unmounted inactive TabsContent must remove aria-controls from its trigger"
+    );
+}

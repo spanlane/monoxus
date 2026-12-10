@@ -17,7 +17,7 @@ use super::{
     super::{
         attrs::ScrollAreaThumbAttributes,
         runtime::start_unlinked_scroll_sync,
-        state::{get_thumb_offset_from_scroll, get_thumb_size, has_thumb},
+        state::{get_thumb_offset_from_scroll_for_orientation, get_thumb_size, has_thumb},
     },
     ScrollAreaContext, ScrollbarContext,
 };
@@ -135,7 +135,12 @@ pub fn ScrollAreaThumb(props: ScrollAreaThumbProps) -> Element {
             .unwrap_or(0.0),
     };
 
-    let offset = get_thumb_offset_from_scroll(scroll_pos, current_sizes, dir);
+    let offset = get_thumb_offset_from_scroll_for_orientation(
+        scroll_pos,
+        current_sizes,
+        scrollbar_ctx.orientation,
+        dir,
+    );
     let thumb_size = get_thumb_size(current_sizes);
 
     let base_style = match scrollbar_ctx.orientation {

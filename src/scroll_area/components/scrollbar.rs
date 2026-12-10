@@ -3,14 +3,15 @@ use std::rc::Rc;
 
 use dioxus::core::{AttributeValue, Event, ListenerCallback};
 use dioxus::html::PlatformEventData;
-use dioxus::html::geometry::{ClientPoint, WheelDelta};
+use dioxus::html::geometry::WheelDelta;
 use dioxus::prelude::*;
 
 use crate::foundation::{
     browser::{
-        ElementSize, ResizeObserverBox, WatcherGuard, get_element_client_rect,
-        get_element_scroll_metrics, restore_body_user_select, set_body_user_select_none,
-        set_element_scroll_position, start_resize_monitor,
+        DocumentPointerStreamGuard, ElementSize, ResizeObserverBox, WatcherGuard,
+        get_element_client_rect, get_element_scroll_metrics, restore_body_user_select,
+        set_body_user_select_none, set_element_scroll_position, start_document_pointer_stream,
+        start_document_pointer_up_observer, start_resize_monitor,
     },
     compose::{collect_user_attrs, merge_props},
     overlay::use_presence,
@@ -26,8 +27,8 @@ use super::{
             try_set_pointer_capture,
         },
         state::{
-            get_scroll_position_from_pointer, get_thumb_size, is_overflowing, is_scrollbar_visible,
-            transition_scroll_state,
+            get_scroll_position_from_pointer_for_orientation, get_thumb_size, is_overflowing,
+            is_scrollbar_visible, transition_scroll_state,
         },
         types::{ScrollAreaSizes, ScrollAreaStateEvent, ScrollAreaType, ScrollbarPadding},
     },
@@ -53,61 +54,141 @@ pub struct ScrollAreaScrollbarProps {
     pub attributes: Vec<Attribute>,
 }
 
+#[allow(clippy::too_many_arguments)]
 fn apply_pointer_scroll(
     viewport_id: &str,
     scrollbar_id: &str,
-    coords: ClientPoint,
+    client_x: f64,
+    client_y: f64,
     offset: f64,
     orientation: Orientation,
     dir: Direction,
     sizes: Signal<ScrollAreaSizes>,
     mut runtime: ScrollAreaRuntime,
-) {
-    if let Some(rect) = get_element_client_rect(scrollbar_id) {
-        let pointer_pos = match orientation {
-            Orientation::Horizontal => coords.x - rect.x,
-            Orientation::Vertical | Orientation::Both => coords.y - rect.y,
+) -> bool {
+    let Some(rect) = get_element_client_rect(scrollbar_id) else {
+        return false;
+    };
+    let pointer_pos = match orientation {
+        Orientation::Horizontal => client_x - rect.x,
+        Orientation::Vertical | Orientation::Both => client_y - rect.y,
+    };
+    let mut cur_sizes = *sizes.peek();
+    if cur_sizes.scrollbar_size <= 0.0 {
+        let measured = match orientation {
+            Orientation::Horizontal => rect.width,
+            Orientation::Vertical | Orientation::Both => rect.height,
         };
-        let cur_sizes = *sizes.peek();
-        let target_scroll = get_scroll_position_from_pointer(pointer_pos, offset, cur_sizes, dir);
-        match orientation {
-            Orientation::Horizontal => {
-                let cur_top = runtime
-                    .viewport_metrics()
-                    .map(|m| m.scroll_top)
-                    .unwrap_or(0.0);
-                set_element_scroll_position(viewport_id, target_scroll, cur_top);
-            }
-            Orientation::Vertical | Orientation::Both => {
-                let cur_left = runtime
-                    .viewport_metrics()
-                    .map(|m| m.scroll_left)
-                    .unwrap_or(0.0);
-                set_element_scroll_position(viewport_id, cur_left, target_scroll);
+        if measured > 0.0 {
+            cur_sizes.scrollbar_size = measured;
+            let mut sizes_sig = sizes;
+            if let Ok(mut guard) = sizes_sig.try_write() {
+                guard.scrollbar_size = measured;
             }
         }
-        if let Some(m) = get_element_scroll_metrics(viewport_id) {
-            runtime.viewport_metrics.set(Some(m));
+    }
+    let target_scroll = get_scroll_position_from_pointer_for_orientation(
+        pointer_pos,
+        offset,
+        cur_sizes,
+        orientation,
+        dir,
+    );
+    let metrics_peek = runtime.viewport_metrics.try_peek().ok().and_then(|m| *m);
+    let scrolled = match orientation {
+        Orientation::Horizontal => {
+            let cur_top = metrics_peek.map(|m| m.scroll_top).unwrap_or(0.0);
+            set_element_scroll_position(viewport_id, target_scroll, cur_top)
         }
+        Orientation::Vertical | Orientation::Both => {
+            let cur_left = metrics_peek.map(|m| m.scroll_left).unwrap_or(0.0);
+            set_element_scroll_position(viewport_id, cur_left, target_scroll)
+        }
+    };
+    if !scrolled {
+        return false;
+    }
+    if let Some(m) = get_element_scroll_metrics(viewport_id) {
+        runtime.viewport_metrics.set(Some(m));
+        true
+    } else {
+        false
     }
 }
 
+fn stop_drag_guards(
+    doc_move_guard: &Rc<RefCell<DocumentPointerStreamGuard>>,
+    doc_up_guard: &Rc<RefCell<WatcherGuard>>,
+) {
+    std::mem::replace(
+        &mut *doc_move_guard.borrow_mut(),
+        DocumentPointerStreamGuard::noop(),
+    )
+    .stop();
+    std::mem::replace(&mut *doc_up_guard.borrow_mut(), WatcherGuard::noop()).stop();
+}
+
+#[allow(clippy::too_many_arguments)]
 fn finish_pointer_drag(
-    evt: &PointerEvent,
+    evt_opt: Option<&PointerEvent>,
     mounted_el: &Rc<RefCell<Option<oxidase::Element>>>,
     captured_pid: &Rc<RefCell<Option<i32>>>,
+    doc_move_guard: &Rc<RefCell<DocumentPointerStreamGuard>>,
+    doc_up_guard: &Rc<RefCell<WatcherGuard>>,
+    last_drag_coords: &Rc<RefCell<Option<(f64, f64)>>>,
+    mut pending_drag_point: Signal<Option<(f64, f64)>>,
     mut is_dragging: Signal<bool>,
     mut thumb_pointer_active: Signal<bool>,
+    runtime: ScrollAreaRuntime,
+    rels: Signal<crate::scroll_area::relationships::ScrollAreaRelationships>,
+    type_sig: Signal<ScrollAreaType>,
+    scroll_hide_delay_sig: Signal<u64>,
 ) {
-    try_release_pointer_capture(
-        Some(evt),
-        mounted_el.borrow().as_ref(),
-        *captured_pid.borrow(),
-    );
+    stop_drag_guards(doc_move_guard, doc_up_guard);
+    let release_coords = evt_opt
+        .map(|e| {
+            let c = e.client_coordinates();
+            (c.x, c.y)
+        })
+        .or_else(|| pending_drag_point.try_peek().ok().and_then(|p| *p))
+        .or_else(|| *last_drag_coords.borrow());
+    *last_drag_coords.borrow_mut() = None;
+    if pending_drag_point.try_peek().is_ok_and(|p| p.is_some())
+        && let Ok(mut pending) = pending_drag_point.try_write()
+    {
+        *pending = None;
+    }
+    let was_dragging = is_dragging.try_peek().is_ok_and(|d| *d);
+    let pid = captured_pid.borrow_mut().take();
+    if pid.is_some() || evt_opt.is_some() {
+        try_release_pointer_capture(evt_opt, mounted_el.borrow().as_ref(), pid);
+    }
+    if let Ok(mut active) = thumb_pointer_active.try_write() {
+        *active = false;
+    }
+    if !was_dragging {
+        return;
+    }
     restore_body_user_select();
-    is_dragging.set(false);
-    thumb_pointer_active.set(false);
-    *captured_pid.borrow_mut() = None;
+    if let Ok(mut dragging) = is_dragging.try_write() {
+        *dragging = false;
+    }
+    if let Some((px, py)) = release_coords
+        && let Ok(r) = rels.try_peek()
+        && let Some(root_rect) = get_element_client_rect(r.root_id())
+    {
+        let inside = px >= root_rect.x
+            && px <= root_rect.x + root_rect.width
+            && py >= root_rect.y
+            && py <= root_rect.y + root_rect.height;
+        runtime.set_pointer_inside(inside);
+    }
+    let scroll_type = type_sig
+        .try_peek()
+        .map(|t| *t)
+        .unwrap_or(ScrollAreaType::Hover);
+    let delay = scroll_hide_delay_sig.try_peek().map(|d| *d).unwrap_or(600);
+    runtime.end_drag(scroll_type, delay);
 }
 
 #[component]
@@ -144,6 +225,10 @@ pub fn ScrollAreaScrollbar(props: ScrollAreaScrollbarProps) -> Element {
 
     let mounted_el = use_hook(|| Rc::new(RefCell::new(None::<oxidase::Element>)));
     let captured_pid = use_hook(|| Rc::new(RefCell::new(None::<i32>)));
+    let doc_move_guard = use_hook(|| Rc::new(RefCell::new(DocumentPointerStreamGuard::noop())));
+    let doc_up_guard = use_hook(|| Rc::new(RefCell::new(WatcherGuard::noop())));
+    let last_drag_coords = use_hook(|| Rc::new(RefCell::new(None::<(f64, f64)>)));
+    let pending_drag_point = use_signal(|| None::<(f64, f64)>);
     let is_dragging = use_signal(|| false);
     let pointer_offset = use_signal(|| 0.0);
     let thumb_pointer_active = use_signal(|| false);
@@ -200,7 +285,9 @@ pub fn ScrollAreaScrollbar(props: ScrollAreaScrollbarProps) -> Element {
 
     let scroll_type = ctx.scroll_type();
     let dir = ctx.dir();
-    let is_visible = is_scrollbar_visible(scroll_type, scroll_state, hover_visible, overflowing);
+    let is_dragging_val = is_dragging();
+    let is_visible = is_dragging_val
+        || is_scrollbar_visible(scroll_type, scroll_state, hover_visible, overflowing);
     let presence = use_presence(is_visible, &scrollbar_id, true, None);
     let should_render = props.force_mount || presence.should_render();
     let keep_corner_active = props.force_mount || is_visible;
@@ -314,16 +401,33 @@ pub fn ScrollAreaScrollbar(props: ScrollAreaScrollbarProps) -> Element {
 
     use_drop({
         let resize_guard = Rc::clone(&resize_guard_cell);
+        let mounted_el = Rc::clone(&mounted_el);
+        let captured_pid = Rc::clone(&captured_pid);
+        let doc_move_guard = Rc::clone(&doc_move_guard);
+        let doc_up_guard = Rc::clone(&doc_up_guard);
         let is_dragging = is_dragging;
         let mut runtime = ctx.runtime;
+        let type_sig = ctx.r#type;
+        let scroll_hide_delay_sig = ctx.scroll_hide_delay;
         let mut alive = alive;
         move || {
             if let Ok(mut flag) = alive.try_write() {
                 *flag = false;
             }
             std::mem::replace(&mut *resize_guard.borrow_mut(), WatcherGuard::noop()).stop();
+            stop_drag_guards(&doc_move_guard, &doc_up_guard);
             if is_dragging.try_peek().is_ok_and(|d| *d) {
+                let pid = captured_pid.borrow_mut().take();
+                if pid.is_some() {
+                    try_release_pointer_capture(None, mounted_el.borrow().as_ref(), pid);
+                }
                 restore_body_user_select();
+                let scroll_type = type_sig
+                    .try_peek()
+                    .map(|t| *t)
+                    .unwrap_or(ScrollAreaType::Hover);
+                let delay = scroll_hide_delay_sig.try_peek().map(|d| *d).unwrap_or(600);
+                runtime.end_drag(scroll_type, delay);
             }
             match orientation {
                 Orientation::Horizontal => {
@@ -365,6 +469,44 @@ pub fn ScrollAreaScrollbar(props: ScrollAreaScrollbarProps) -> Element {
             sync_signal(&mut tid_sig, tid);
         }
     }));
+
+    // Flush deferred document-stream drag coordinates once Blitz Native releases its
+    // mutable BaseDocument borrow from the synchronous pointer-move capture bridge.
+    use_effect({
+        let sid_sig = scrollbar_ctx.scrollbar_id;
+        let rels = ctx.relationships;
+        let runtime = ctx.runtime;
+        let dir_sig = ctx.dir;
+        let last_drag_coords = Rc::clone(&last_drag_coords);
+        move || {
+            let Some((x, y)) = pending_drag_point() else {
+                return;
+            };
+            if !is_dragging.try_peek().is_ok_and(|d| *d) {
+                return;
+            }
+            if *last_drag_coords.borrow() == Some((x, y)) {
+                return;
+            }
+            let sid = sid_sig.peek().clone();
+            let vid = rels.peek().viewport_id().to_string();
+            let offset = *pointer_offset.peek();
+            let dir = dir_sig.try_peek().map(|d| *d).unwrap_or(Direction::Ltr);
+            if apply_pointer_scroll(
+                &vid,
+                &sid,
+                x,
+                y,
+                offset,
+                orientation,
+                dir,
+                sizes,
+                runtime,
+            ) {
+                *last_drag_coords.borrow_mut() = Some((x, y));
+            }
+        }
+    });
 
     if !should_render {
         return rsx! {};
@@ -488,6 +630,10 @@ pub fn ScrollAreaScrollbar(props: ScrollAreaScrollbarProps) -> Element {
             ListenerCallback::<PlatformEventData>::new({
                 let mounted_el = Rc::clone(&mounted_el);
                 let captured_pid = Rc::clone(&captured_pid);
+                let doc_move_guard = Rc::clone(&doc_move_guard);
+                let doc_up_guard = Rc::clone(&doc_up_guard);
+                let last_drag_coords = Rc::clone(&last_drag_coords);
+                let mut pending_drag_point = pending_drag_point;
                 let mut is_dragging = is_dragging;
                 let mut pointer_offset = pointer_offset;
                 let mut thumb_pointer_active = thumb_pointer_active;
@@ -495,6 +641,8 @@ pub fn ScrollAreaScrollbar(props: ScrollAreaScrollbarProps) -> Element {
                 let sid = scrollbar_id.clone();
                 let rels = ctx.relationships;
                 let dir_sig = ctx.dir;
+                let type_sig = ctx.r#type;
+                let scroll_hide_delay_sig = ctx.scroll_hide_delay;
 
                 move |evt: Event<PlatformEventData>| {
                     let evt: PointerEvent = evt.map(|d| PointerData::from(d));
@@ -507,8 +655,75 @@ pub fn ScrollAreaScrollbar(props: ScrollAreaScrollbarProps) -> Element {
                     }
                     let pid = try_set_pointer_capture(&evt.data(), mounted_el.borrow().as_ref());
                     *captured_pid.borrow_mut() = pid;
-                    set_body_user_select_none();
-                    is_dragging.set(true);
+                    if !is_dragging.try_peek().is_ok_and(|d| *d) {
+                        set_body_user_select_none();
+                        is_dragging.set(true);
+                        runtime.begin_drag();
+                    }
+                    *last_drag_coords.borrow_mut() = None;
+                    if pending_drag_point.try_peek().is_ok_and(|p| p.is_some())
+                        && let Ok(mut pending) = pending_drag_point.try_write()
+                    {
+                        *pending = None;
+                    }
+
+                    // Install document-level pointer stream + pointerup fallback so dragging
+                    // outside the scrollbar track works smoothly on Blitz Native as well as Web.
+                    stop_drag_guards(&doc_move_guard, &doc_up_guard);
+                    let sid_move = sid.clone();
+                    let last_coords_move = Rc::clone(&last_drag_coords);
+                    let mut pending_move = pending_drag_point;
+                    let next_move_guard = start_document_pointer_stream(move |pt| {
+                        if !is_dragging.try_peek().is_ok_and(|d| *d) {
+                            return;
+                        }
+                        if *last_coords_move.borrow() == Some((pt.x, pt.y)) {
+                            return;
+                        }
+                        let vid = rels.peek().viewport_id().to_string();
+                        let offset = *pointer_offset.peek();
+                        let dir = dir_sig.try_peek().map(|d| *d).unwrap_or(Direction::Ltr);
+                        if apply_pointer_scroll(
+                            &vid,
+                            &sid_move,
+                            pt.x,
+                            pt.y,
+                            offset,
+                            orientation,
+                            dir,
+                            sizes,
+                            runtime,
+                        ) {
+                            *last_coords_move.borrow_mut() = Some((pt.x, pt.y));
+                        } else if let Ok(mut pending) = pending_move.try_write() {
+                            *pending = Some((pt.x, pt.y));
+                        }
+                    });
+                    *doc_move_guard.borrow_mut() = next_move_guard;
+
+                    let mounted_el_up = Rc::clone(&mounted_el);
+                    let captured_pid_up = Rc::clone(&captured_pid);
+                    let doc_move_up = Rc::clone(&doc_move_guard);
+                    let doc_up_up = Rc::clone(&doc_up_guard);
+                    let last_coords_up = Rc::clone(&last_drag_coords);
+                    let next_up_guard = start_document_pointer_up_observer(move || {
+                        finish_pointer_drag(
+                            None,
+                            &mounted_el_up,
+                            &captured_pid_up,
+                            &doc_move_up,
+                            &doc_up_up,
+                            &last_coords_up,
+                            pending_drag_point,
+                            is_dragging,
+                            thumb_pointer_active,
+                            runtime,
+                            rels,
+                            type_sig,
+                            scroll_hide_delay_sig,
+                        );
+                    });
+                    *doc_up_guard.borrow_mut() = next_up_guard;
 
                     // If the thumb itself was clicked, do not jump track
                     if *thumb_pointer_active.peek() {
@@ -517,18 +732,22 @@ pub fn ScrollAreaScrollbar(props: ScrollAreaScrollbarProps) -> Element {
                     }
 
                     pointer_offset.set(0.0);
+                    let coords = evt.client_coordinates();
                     let vid = rels.peek().viewport_id().to_string();
                     let dir = dir_sig.try_peek().map(|d| *d).unwrap_or(Direction::Ltr);
-                    apply_pointer_scroll(
+                    if apply_pointer_scroll(
                         &vid,
                         &sid,
-                        evt.client_coordinates(),
+                        coords.x,
+                        coords.y,
                         0.0,
                         orientation,
                         dir,
                         sizes,
                         runtime,
-                    );
+                    ) {
+                        *last_drag_coords.borrow_mut() = Some((coords.x, coords.y));
+                    }
                 }
             })
             .erase(),
@@ -544,25 +763,33 @@ pub fn ScrollAreaScrollbar(props: ScrollAreaScrollbarProps) -> Element {
                 let rels = ctx.relationships;
                 let runtime = ctx.runtime;
                 let dir_sig = ctx.dir;
+                let last_drag_coords = Rc::clone(&last_drag_coords);
 
                 move |evt: Event<PlatformEventData>| {
                     if !*is_dragging.peek() {
                         return;
                     }
                     let evt: PointerEvent = evt.map(|d| PointerData::from(d));
+                    let coords = evt.client_coordinates();
+                    if *last_drag_coords.borrow() == Some((coords.x, coords.y)) {
+                        return;
+                    }
                     let vid = rels.peek().viewport_id().to_string();
                     let offset = *pointer_offset.peek();
                     let dir = dir_sig.try_peek().map(|d| *d).unwrap_or(Direction::Ltr);
-                    apply_pointer_scroll(
+                    if apply_pointer_scroll(
                         &vid,
                         &sid,
-                        evt.client_coordinates(),
+                        coords.x,
+                        coords.y,
                         offset,
                         orientation,
                         dir,
                         sizes,
                         runtime,
-                    );
+                    ) {
+                        *last_drag_coords.borrow_mut() = Some((coords.x, coords.y));
+                    }
                 }
             })
             .erase(),
@@ -576,14 +803,29 @@ pub fn ScrollAreaScrollbar(props: ScrollAreaScrollbarProps) -> Element {
             ListenerCallback::<PlatformEventData>::new({
                 let mounted_el = Rc::clone(&mounted_el);
                 let captured_pid = Rc::clone(&captured_pid);
+                let doc_move_guard = Rc::clone(&doc_move_guard);
+                let doc_up_guard = Rc::clone(&doc_up_guard);
+                let last_drag_coords = Rc::clone(&last_drag_coords);
+                let runtime = ctx.runtime;
+                let rels = ctx.relationships;
+                let type_sig = ctx.r#type;
+                let scroll_hide_delay_sig = ctx.scroll_hide_delay;
                 move |evt: Event<PlatformEventData>| {
                     let evt: PointerEvent = evt.map(|d| PointerData::from(d));
                     finish_pointer_drag(
-                        &evt,
+                        Some(&evt),
                         &mounted_el,
                         &captured_pid,
+                        &doc_move_guard,
+                        &doc_up_guard,
+                        &last_drag_coords,
+                        pending_drag_point,
                         is_dragging,
                         thumb_pointer_active,
+                        runtime,
+                        rels,
+                        type_sig,
+                        scroll_hide_delay_sig,
                     );
                 }
             })
@@ -598,14 +840,29 @@ pub fn ScrollAreaScrollbar(props: ScrollAreaScrollbarProps) -> Element {
             ListenerCallback::<PlatformEventData>::new({
                 let mounted_el = Rc::clone(&mounted_el);
                 let captured_pid = Rc::clone(&captured_pid);
+                let doc_move_guard = Rc::clone(&doc_move_guard);
+                let doc_up_guard = Rc::clone(&doc_up_guard);
+                let last_drag_coords = Rc::clone(&last_drag_coords);
+                let runtime = ctx.runtime;
+                let rels = ctx.relationships;
+                let type_sig = ctx.r#type;
+                let scroll_hide_delay_sig = ctx.scroll_hide_delay;
                 move |evt: Event<PlatformEventData>| {
                     let evt: PointerEvent = evt.map(|d| PointerData::from(d));
                     finish_pointer_drag(
-                        &evt,
+                        Some(&evt),
                         &mounted_el,
                         &captured_pid,
+                        &doc_move_guard,
+                        &doc_up_guard,
+                        &last_drag_coords,
+                        pending_drag_point,
                         is_dragging,
                         thumb_pointer_active,
+                        runtime,
+                        rels,
+                        type_sig,
+                        scroll_hide_delay_sig,
                     );
                 }
             })

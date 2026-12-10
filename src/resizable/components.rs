@@ -1,4 +1,5 @@
 use std::borrow::Cow;
+use std::cell::RefCell;
 use std::rc::Rc;
 
 use dioxus::prelude::*;
@@ -313,44 +314,6 @@ pub fn ResizablePanelGroup(props: ResizablePanelGroupProps) -> Element {
             mounted_rev += 1;
         })),
     );
-    push_event_handler(
-        &mut base,
-        "onpointermove",
-        Some(EventHandler::new(move |evt: PointerEvent| {
-            if !ctx.is_dragging() {
-                return;
-            }
-            let coords = evt.data().client_coordinates();
-            let pid = Some(oxidase::dom::extract_pointer_id(&evt.data()));
-            ctx.update_drag(coords.x, coords.y, pid);
-        })),
-    );
-    push_event_handler(
-        &mut base,
-        "onpointerup",
-        Some(EventHandler::new(move |evt: PointerEvent| {
-            if !ctx.is_dragging() {
-                return;
-            }
-            let pid = Some(oxidase::dom::extract_pointer_id(&evt.data()));
-            let release_pid = ctx.active_drag_pointer_id().or(pid);
-            try_release_pointer_capture(Some(&evt), None, release_pid);
-            ctx.end_drag(pid);
-        })),
-    );
-    push_event_handler(
-        &mut base,
-        "onpointercancel",
-        Some(EventHandler::new(move |evt: PointerEvent| {
-            if !ctx.is_dragging() {
-                return;
-            }
-            let pid = Some(oxidase::dom::extract_pointer_id(&evt.data()));
-            let release_pid = ctx.active_drag_pointer_id().or(pid);
-            try_release_pointer_capture(Some(&evt), None, release_pid);
-            ctx.end_drag(pid);
-        })),
-    );
 
     let user = collect_user_attrs(class, style, attributes);
     let merged = merge_props_with_config(
@@ -358,12 +321,7 @@ pub fn ResizablePanelGroup(props: ResizablePanelGroupProps) -> Element {
         user,
         MergePropsConfig {
             invariant_attrs: &[],
-            bookkeeping_events: &[
-                "onmounted",
-                "onpointermove",
-                "onpointerup",
-                "onpointercancel",
-            ],
+            bookkeeping_events: &["onmounted"],
         },
     );
 
@@ -557,12 +515,14 @@ pub fn ResizableHandle(props: ResizableHandleProps) -> Element {
         ctx.unregister_handle(&handle_id_for_drop);
     });
 
+    let mounted_el = use_hook(|| Rc::new(RefCell::new(None::<oxidase::Element>)));
+
     let handle_attrs = ctx.handle_attrs(&handle_id);
     let interaction_state = ctx.handle_interaction_state(&handle_id);
     let orientation = ctx.orientation();
     let effective_disabled = disabled || ctx.is_disabled();
 
-    let mut base = Vec::with_capacity(22);
+    let mut base = Vec::with_capacity(26);
     base.push(Attribute::new("id", handle_id.clone(), None, false));
     base.push(Attribute::new(
         "style",
@@ -636,7 +596,18 @@ pub fn ResizableHandle(props: ResizableHandleProps) -> Element {
     }
 
     {
+        let mounted_el = Rc::clone(&mounted_el);
+        push_event_handler(
+            &mut base,
+            "onmounted",
+            Some(EventHandler::new(move |evt: MountedEvent| {
+                *mounted_el.borrow_mut() = Some(oxidase::Element::from_mounted(evt.data()));
+            })),
+        );
+    }
+    {
         let hid = handle_id.clone();
+        let mounted_el = Rc::clone(&mounted_el);
         push_event_handler(
             &mut base,
             "onpointerdown",
@@ -653,12 +624,60 @@ pub fn ResizableHandle(props: ResizableHandleProps) -> Element {
                 evt.prevent_default();
                 let coords = evt.data().client_coordinates();
                 let extracted_pid = oxidase::dom::extract_pointer_id(&evt.data());
-                let pid = try_set_pointer_capture(&evt.data(), None).or(Some(extracted_pid));
+                let handle_el = mounted_el.borrow().clone().or_else(|| {
+                    oxidase::dom::Document::current().and_then(|doc| doc.element_by_id(&hid))
+                });
+                let captured_pid = try_set_pointer_capture(&evt.data(), handle_el.as_ref());
+                let pid = captured_pid.or(Some(extracted_pid));
                 let is_touch = evt.pointer_type() == "touch";
-                let _ = ctx.start_drag_with_touch(&hid, coords.x, coords.y, pid, is_touch);
+                if !ctx.start_drag_with_capture(
+                    &hid,
+                    coords.x,
+                    coords.y,
+                    pid,
+                    is_touch,
+                    handle_el.clone(),
+                    captured_pid,
+                ) && captured_pid.is_some()
+                {
+                    try_release_pointer_capture(Some(&evt), handle_el.as_ref(), captured_pid);
+                }
             })),
         );
     }
+    push_event_handler(
+        &mut base,
+        "onpointerup",
+        Some(EventHandler::new(move |evt: PointerEvent| {
+            if !ctx.is_dragging() {
+                return;
+            }
+            let pid = Some(oxidase::dom::extract_pointer_id(&evt.data()));
+            ctx.end_drag(pid);
+        })),
+    );
+    push_event_handler(
+        &mut base,
+        "onpointercancel",
+        Some(EventHandler::new(move |evt: PointerEvent| {
+            if !ctx.is_dragging() {
+                return;
+            }
+            let pid = Some(oxidase::dom::extract_pointer_id(&evt.data()));
+            ctx.end_drag(pid);
+        })),
+    );
+    push_event_handler(
+        &mut base,
+        "onlostpointercapture",
+        Some(EventHandler::new(move |evt: PointerEvent| {
+            if !ctx.is_dragging() {
+                return;
+            }
+            let pid = Some(oxidase::dom::extract_pointer_id(&evt.data()));
+            ctx.end_drag(pid);
+        })),
+    );
     {
         let hid = handle_id.clone();
         push_event_handler(
@@ -724,7 +743,19 @@ pub fn ResizableHandle(props: ResizableHandleProps) -> Element {
     }
 
     let user = collect_user_attrs(class, style, attributes);
-    let merged = merge_props(base, user);
+    let merged = merge_props_with_config(
+        base,
+        user,
+        MergePropsConfig {
+            invariant_attrs: &[],
+            bookkeeping_events: &[
+                "onmounted",
+                "onpointerup",
+                "onpointercancel",
+                "onlostpointercapture",
+            ],
+        },
+    );
 
     if let Some(child) = child {
         return child.call(merged);

@@ -1,5 +1,4 @@
 use std::borrow::Cow;
-use std::rc::Rc;
 
 use dioxus::core::{AttributeValue, Event, ListenerCallback};
 use dioxus::html::PlatformEventData;
@@ -15,7 +14,7 @@ use super::{
     super::{
         attrs::ScrollAreaRootAttributes,
         relationships::ScrollAreaRelationships,
-        runtime::{HideDelayTimer, use_scroll_area_runtime},
+        runtime::use_scroll_area_runtime,
         types::ScrollAreaType,
     },
     ScrollAreaContext,
@@ -55,7 +54,6 @@ pub fn ScrollAreaRoot(props: ScrollAreaRootProps) -> Element {
     }
 
     let runtime = use_scroll_area_runtime();
-    let hide_timer = use_hook(|| Rc::new(HideDelayTimer::new()));
 
     let mut relationships_sig = use_signal(|| relationships.clone());
     if relationships_sig.peek().root_id() != relationships.root_id() {
@@ -88,16 +86,12 @@ pub fn ScrollAreaRoot(props: ScrollAreaRootProps) -> Element {
     let root_attrs = ScrollAreaRootAttributes::new(relationships_sig.read().root_id().to_string())
         .with_dir(Some(dir));
 
-    let timer_enter = Rc::clone(&hide_timer);
+    let runtime_enter = runtime;
     let mut hover_visible_enter = runtime.hover_visible;
-    let timer_leave = Rc::clone(&hide_timer);
-    let hover_visible_leave = runtime.hover_visible;
+    let runtime_leave = runtime;
 
-    use_drop({
-        let timer = Rc::clone(&hide_timer);
-        move || {
-            timer.cancel();
-        }
+    use_drop(move || {
+        runtime.cancel_hover_hide();
     });
 
     let dir_str = match dir {
@@ -124,12 +118,15 @@ pub fn ScrollAreaRoot(props: ScrollAreaRootProps) -> Element {
         "onpointerenter",
         AttributeValue::Listener(
             ListenerCallback::<PlatformEventData>::new(move |_: Event<PlatformEventData>| {
+                runtime_enter.set_pointer_inside(true);
                 if type_sig
                     .try_peek()
                     .is_ok_and(|t| *t == ScrollAreaType::Hover)
                 {
-                    timer_enter.cancel();
-                    hover_visible_enter.set(true);
+                    runtime_enter.cancel_hover_hide();
+                    if let Ok(mut guard) = hover_visible_enter.try_write() {
+                        *guard = true;
+                    }
                 }
             })
             .erase(),
@@ -141,17 +138,14 @@ pub fn ScrollAreaRoot(props: ScrollAreaRootProps) -> Element {
         "onpointerleave",
         AttributeValue::Listener(
             ListenerCallback::<PlatformEventData>::new(move |_: Event<PlatformEventData>| {
+                runtime_leave.set_pointer_inside(false);
                 if type_sig
                     .try_peek()
                     .is_ok_and(|t| *t == ScrollAreaType::Hover)
+                    && !runtime_leave.is_dragging_peek()
                 {
                     let delay = scroll_hide_delay_sig.try_peek().map(|d| *d).unwrap_or(600);
-                    let mut hover_visible = hover_visible_leave;
-                    timer_leave.schedule(delay, move || {
-                        if let Ok(mut guard) = hover_visible.try_write() {
-                            *guard = false;
-                        }
-                    });
+                    runtime_leave.schedule_hover_hide(delay);
                 }
             })
             .erase(),

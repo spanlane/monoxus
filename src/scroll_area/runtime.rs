@@ -17,8 +17,8 @@ use crate::foundation::{
 };
 
 use super::{
-    state::get_thumb_offset_from_scroll,
-    types::{ScrollAreaSizes, ScrollAreaVisibilityState},
+    state::get_thumb_offset_from_scroll_for_orientation,
+    types::{ScrollAreaSizes, ScrollAreaType, ScrollAreaVisibilityState},
 };
 
 #[derive(Clone, Copy, PartialEq)]
@@ -32,6 +32,9 @@ pub struct ScrollAreaRuntime {
     pub corner_width: Signal<f64>,
     pub corner_height: Signal<f64>,
     pub viewport_metrics: Signal<Option<ElementScrollMetrics>>,
+    pub(crate) pointer_inside: Signal<bool>,
+    pub(crate) active_drag_count: Signal<usize>,
+    pub(crate) hide_timer_gen: Signal<u64>,
 }
 
 impl ScrollAreaRuntime {
@@ -46,6 +49,9 @@ impl ScrollAreaRuntime {
             corner_width: Signal::new(0.0),
             corner_height: Signal::new(0.0),
             viewport_metrics: Signal::new(None),
+            pointer_inside: Signal::new(false),
+            active_drag_count: Signal::new(0),
+            hide_timer_gen: Signal::new(0),
         }
     }
 
@@ -83,6 +89,86 @@ impl ScrollAreaRuntime {
 
     pub fn viewport_metrics(&self) -> Option<ElementScrollMetrics> {
         (self.viewport_metrics)()
+    }
+
+    pub fn is_dragging(&self) -> bool {
+        (self.active_drag_count)() > 0
+    }
+
+    pub(crate) fn is_dragging_peek(&self) -> bool {
+        self.active_drag_count.try_peek().is_ok_and(|c| *c > 0)
+    }
+
+    pub(crate) fn is_pointer_inside_peek(&self) -> bool {
+        self.pointer_inside.try_peek().is_ok_and(|inside| *inside)
+    }
+
+    pub(crate) fn set_pointer_inside(&self, inside: bool) {
+        let mut sig = self.pointer_inside;
+        sync_signal(&mut sig, inside);
+    }
+
+    pub(crate) fn cancel_hover_hide(&self) {
+        let mut gen_sig = self.hide_timer_gen;
+        if let Ok(mut guard) = gen_sig.try_write() {
+            *guard = guard.wrapping_add(1);
+        }
+    }
+
+    pub(crate) fn schedule_hover_hide(&self, delay_ms: u64) {
+        if self.is_dragging_peek() || self.is_pointer_inside_peek() {
+            return;
+        }
+        let mut gen_sig = self.hide_timer_gen;
+        let next_gen = if let Ok(mut guard) = gen_sig.try_write() {
+            *guard = guard.wrapping_add(1);
+            *guard
+        } else {
+            return;
+        };
+        if dioxus::core::Runtime::try_current().is_none() {
+            return;
+        }
+        let runtime = *self;
+        spawn(async move {
+            futures_timer::Delay::new(std::time::Duration::from_millis(delay_ms)).await;
+            if runtime
+                .hide_timer_gen
+                .try_peek()
+                .is_ok_and(|g| *g == next_gen)
+                && !runtime.is_dragging_peek()
+                && !runtime.is_pointer_inside_peek()
+            {
+                let mut hover_visible = runtime.hover_visible;
+                if let Ok(mut guard) = hover_visible.try_write() {
+                    *guard = false;
+                }
+            }
+        });
+    }
+
+    pub(crate) fn begin_drag(&self) {
+        self.cancel_hover_hide();
+        let mut count_sig = self.active_drag_count;
+        if let Ok(mut guard) = count_sig.try_write() {
+            *guard = guard.saturating_add(1);
+        }
+    }
+
+    pub(crate) fn end_drag(&self, scroll_type: ScrollAreaType, scroll_hide_delay: u64) {
+        let mut count_sig = self.active_drag_count;
+        let still_dragging = if let Ok(mut guard) = count_sig.try_write() {
+            *guard = guard.saturating_sub(1);
+            *guard > 0
+        } else {
+            false
+        };
+        if !still_dragging
+            && scroll_type == ScrollAreaType::Hover
+            && !self.is_pointer_inside_peek()
+        {
+            self.schedule_hover_hide(scroll_hide_delay);
+        }
     }
 
     /// Reads scroll metrics for `viewport_id` and synchronizes `viewport_metrics` and axis overflow
@@ -253,7 +339,8 @@ fn format_thumb_transform(
     orientation: Orientation,
     dir: Direction,
 ) -> String {
-    let offset = get_thumb_offset_from_scroll(current_scroll, current_sizes, dir);
+    let offset =
+        get_thumb_offset_from_scroll_for_orientation(current_scroll, current_sizes, orientation, dir);
     match orientation {
         Orientation::Horizontal => format!("translate3d({offset}px, 0, 0)"),
         Orientation::Vertical | Orientation::Both => format!("translate3d(0, {offset}px, 0)"),
@@ -427,5 +514,63 @@ mod tests {
         assert!(should_consume_scrollbar_wheel(-0.51, 200.0, 1.0, true));
         assert!(!should_consume_scrollbar_wheel(-199.5, 200.0, -1.0, true));
         assert!(should_consume_scrollbar_wheel(-199.49, 200.0, -1.0, true));
+    }
+
+    #[test]
+    fn format_thumb_transform_uses_orientation_aware_rtl_direction() {
+        let sizes = ScrollAreaSizes::new(1000.0, 200.0, 200.0, Default::default());
+        // Vertical in RTL still maps scrollTop in [0, 800] -> [0, 160].
+        assert_eq!(
+            format_thumb_transform(400.0, sizes, Orientation::Vertical, Direction::Rtl),
+            "translate3d(0, 80px, 0)"
+        );
+        // Horizontal in RTL maps scrollLeft in [-800, 0] -> [-160, 0].
+        assert_eq!(
+            format_thumb_transform(-400.0, sizes, Orientation::Horizontal, Direction::Rtl),
+            "translate3d(-80px, 0, 0)"
+        );
+    }
+
+    #[test]
+    fn scroll_area_runtime_hover_drag_blocks_hide_until_drag_end() {
+        let mut dom = VirtualDom::new(|| rsx! {});
+        dom.rebuild_in_place();
+        dom.in_scope(ScopeId::APP, || {
+            let mut rt = ScrollAreaRuntime::new();
+            rt.set_pointer_inside(true);
+            rt.hover_visible.set(true);
+
+            // Start drag and leave root: hover hide must not be scheduled while dragging.
+            rt.begin_drag();
+            assert!(rt.is_dragging());
+            let gen_before_leave = *rt.hide_timer_gen.peek();
+            rt.set_pointer_inside(false);
+            rt.schedule_hover_hide(50);
+            assert_eq!(
+                *rt.hide_timer_gen.peek(),
+                gen_before_leave,
+                "hover hide timer must not arm while dragging"
+            );
+            assert!(rt.hover_visible());
+
+            // End drag while pointer is still outside: hover hide timer arms.
+            rt.end_drag(ScrollAreaType::Hover, 50);
+            assert!(!rt.is_dragging());
+            assert_eq!(
+                *rt.hide_timer_gen.peek(),
+                gen_before_leave.wrapping_add(1),
+                "hover hide timer must arm on drag end when pointer is outside"
+            );
+
+            // Re-entering before delay cancels pending hide.
+            let gen_after_end = *rt.hide_timer_gen.peek();
+            rt.set_pointer_inside(true);
+            rt.cancel_hover_hide();
+            assert_eq!(
+                *rt.hide_timer_gen.peek(),
+                gen_after_end.wrapping_add(1),
+                "pointer re-enter must cancel pending hover hide"
+            );
+        });
     }
 }

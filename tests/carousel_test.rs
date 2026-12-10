@@ -1,10 +1,10 @@
 use dioxus::prelude::*;
 use monoxus::carousel::{
-    CAROUSEL_PARTS, CarouselApi, CarouselContent, CarouselIndicator, CarouselIndicatorGroup,
-    CarouselItem, CarouselKeyIntent, CarouselNext, CarouselOptions, CarouselOrientation,
-    CarouselPart, CarouselPauseCause, CarouselPlayToggle, CarouselPrevious, CarouselRelationships,
-    CarouselRoot, CarouselSlidesPerMove, CarouselState, CarouselViewport, track_translate_percent,
-    try_use_carousel, use_carousel,
+    CAROUSEL_PARTS, CarouselAlign, CarouselApi, CarouselContent, CarouselIndicator,
+    CarouselIndicatorGroup, CarouselItem, CarouselKeyIntent, CarouselNext, CarouselOptions,
+    CarouselOrientation, CarouselPart, CarouselPauseCause, CarouselPlayToggle, CarouselPrevious,
+    CarouselRelationships, CarouselRoot, CarouselSlidesPerMove, CarouselState, CarouselViewport,
+    track_translate_percent, try_use_carousel, use_carousel,
 };
 use monoxus::foundation::shared::{Direction, ScopeHandle};
 
@@ -220,6 +220,10 @@ mod native_tests {
     fn test_native_carousel_initial_render_click_navigation_and_transform() {
         let _lock = NATIVE_TEST_LOCK.lock().unwrap_or_else(|e| e.into_inner());
         let mut harness = mount_native_scenario(NativeHorizontalCarouselApp);
+        advance_frame_and_pump(&mut harness, 0.02);
+
+        let track_w = harness.layout_rect("#car-content").width.round() as i32;
+        assert!(track_w > 0, "expected positive track width, got {track_w}");
 
         // Root ARIA contract & single set_api emission.
         assert_eq!(harness.attr("#car-root", "role").as_deref(), Some("region"));
@@ -240,7 +244,7 @@ mod native_tests {
             Some("0:3:false:true:3")
         );
 
-        // Slide 0 is active; prev disabled, next enabled; track at translate3d(0%, 0%, 0).
+        // Slide 0 is active; prev disabled, next enabled; track at measured translate3d(0px, 0px, 0).
         assert_eq!(
             harness.attr("#car-slide-0", "role").as_deref(),
             Some("group")
@@ -271,8 +275,8 @@ mod native_tests {
         assert_eq!(harness.attr("#car-next", "aria-disabled"), None);
         let style0 = harness.attr("#car-content", "style").unwrap_or_default();
         assert!(
-            style0.contains("translate3d(0%, 0%, 0)"),
-            "expected translate3d(0%, 0%, 0), got: {style0}"
+            style0.contains("translate3d(0px, 0px, 0)"),
+            "expected translate3d(0px, 0px, 0), got: {style0}"
         );
 
         // Click Next -> index 1.
@@ -292,9 +296,10 @@ mod native_tests {
         assert_eq!(harness.attr("#car-prev", "aria-disabled"), None);
         assert_eq!(harness.attr("#car-prev", "data-disabled"), None);
         let style1 = harness.attr("#car-content", "style").unwrap_or_default();
+        let expected_style1 = format!("translate3d(-{track_w}px, 0px, 0)");
         assert!(
-            style1.contains("translate3d(-100%, 0%, 0)"),
-            "expected translate3d(-100%, 0%, 0), got: {style1}"
+            style1.contains(&expected_style1),
+            "expected {expected_style1}, got: {style1}"
         );
 
         // Click indicator 2 -> index 2 (boundary end -> Next aria-disabled, no native disabled).
@@ -317,9 +322,10 @@ mod native_tests {
             Some("")
         );
         let style2 = harness.attr("#car-content", "style").unwrap_or_default();
+        let expected_style2 = format!("translate3d(-{}px, 0px, 0)", track_w * 2);
         assert!(
-            style2.contains("translate3d(-200%, 0%, 0)"),
-            "expected translate3d(-200%, 0%, 0), got: {style2}"
+            style2.contains(&expected_style2),
+            "expected {expected_style2}, got: {style2}"
         );
 
         // Clicking aria-disabled Next is a no-op.
@@ -351,9 +357,9 @@ mod native_tests {
                     on_select: move |idx: usize| h_idx.set(idx),
                     CarouselContent {
                         id: "loop-h-content",
-                        CarouselItem { style: "width: 300px; height: 40px;", "H1" }
-                        CarouselItem { style: "width: 300px; height: 40px;", "H2" }
-                        CarouselItem { style: "width: 300px; height: 40px;", "H3" }
+                        CarouselItem { style: "flex: 0 0 100%; height: 40px;", "H1" }
+                        CarouselItem { style: "flex: 0 0 100%; height: 40px;", "H2" }
+                        CarouselItem { style: "flex: 0 0 100%; height: 40px;", "H3" }
                     }
                     CarouselNext { id: "loop-h-next", style: "width: 60px; height: 28px;", "Next" }
                 }
@@ -366,8 +372,9 @@ mod native_tests {
                     on_select: move |idx: usize| v_idx.set(idx),
                     CarouselContent {
                         id: "vert-content",
-                        CarouselItem { style: "width: 300px; height: 40px;", "V1" }
-                        CarouselItem { style: "width: 300px; height: 40px;", "V2" }
+                        style: "height: 40px;",
+                        CarouselItem { style: "width: 300px; height: 40px; flex-shrink: 0;", "V1" }
+                        CarouselItem { style: "width: 300px; height: 40px; flex-shrink: 0;", "V2" }
                     }
                     CarouselNext { id: "vert-next", style: "width: 60px; height: 28px;", "Next" }
                 }
@@ -379,6 +386,7 @@ mod native_tests {
     fn test_native_carousel_keyboard_loop_and_vertical() {
         let _lock = NATIVE_TEST_LOCK.lock().unwrap_or_else(|e| e.into_inner());
         let mut harness = mount_native_scenario(NativeLoopAndVerticalCarouselApp);
+        advance_frame_and_pump(&mut harness, 0.02);
 
         // Focus horizontal loop carousel by clicking its Next button -> index 1.
         click_and_pump(&mut harness, "#loop-h-next");
@@ -414,7 +422,7 @@ mod native_tests {
             Some("2")
         );
 
-        // Vertical carousel: click Next -> 1, ArrowUp -> 0, ArrowDown -> 1, transform translate3d(0%, -100%, 0).
+        // Vertical carousel: click Next -> 1, ArrowUp -> 0, ArrowDown -> 1, measured transform translate3d(0px, -40px, 0).
         click_and_pump(&mut harness, "#vert-next");
         assert_eq!(
             harness.attr("#vert-status", "data-idx").as_deref(),
@@ -422,8 +430,8 @@ mod native_tests {
         );
         let vert_style = harness.attr("#vert-content", "style").unwrap_or_default();
         assert!(
-            vert_style.contains("translate3d(0%, -100%, 0)"),
-            "expected vertical translate3d(0%, -100%, 0), got: {vert_style}"
+            vert_style.contains("translate3d(0px, -40px, 0)"),
+            "expected vertical translate3d(0px, -40px, 0), got: {vert_style}"
         );
         // `#vert-next` is now disabled at the last slide, so focus `#vert-root` before keyboard navigation.
         click_and_pump(&mut harness, "#vert-root");
@@ -485,7 +493,7 @@ mod native_tests {
                     set_api: move |api: CarouselApi| api_sig.set(Some(api)),
                     CarouselContent {
                         for idx in 0..count() {
-                            CarouselItem { key: "{idx}", "Slide {idx}" }
+                            CarouselItem { key: "{idx}", style: "flex: 0 0 100%; height: 40px;", "Slide {idx}" }
                         }
                     }
                 }
@@ -497,6 +505,7 @@ mod native_tests {
     fn test_native_carousel_dynamic_slide_add_remove() {
         let _lock = NATIVE_TEST_LOCK.lock().unwrap_or_else(|e| e.into_inner());
         let mut harness = mount_native_scenario(NativeDynamicSlidesCarouselApp);
+        advance_frame_and_pump(&mut harness, 0.02);
 
         assert_eq!(
             harness.attr("#dyn-status", "data-count").as_deref(),
@@ -504,6 +513,7 @@ mod native_tests {
         );
 
         click_and_pump(&mut harness, "#dyn-add");
+        advance_frame_and_pump(&mut harness, 0.02);
         assert_eq!(
             harness.attr("#dyn-status", "data-count").as_deref(),
             Some("4")
@@ -517,6 +527,7 @@ mod native_tests {
         );
 
         click_and_pump(&mut harness, "#dyn-remove");
+        advance_frame_and_pump(&mut harness, 0.02);
         assert_eq!(
             harness.attr("#dyn-status", "data-count").as_deref(),
             Some("3")
@@ -557,8 +568,8 @@ mod native_tests {
                     opts: CarouselOptions::new().with_autoplay(true).with_interval_ms(60_000),
                     set_api: move |api: CarouselApi| api_sig.set(Some(api)),
                     CarouselContent {
-                        CarouselItem { style: "width: 300px; height: 40px;", "S1" }
-                        CarouselItem { style: "width: 300px; height: 40px;", "S2" }
+                        CarouselItem { style: "flex: 0 0 100%; height: 40px;", "S1" }
+                        CarouselItem { style: "flex: 0 0 100%; height: 40px;", "S2" }
                     }
                     CarouselPlayToggle {
                         id: "play-toggle",
@@ -574,6 +585,7 @@ mod native_tests {
     fn test_native_carousel_play_toggle_and_pause_states() {
         let _lock = NATIVE_TEST_LOCK.lock().unwrap_or_else(|e| e.into_inner());
         let mut harness = mount_native_scenario(NativePlayToggleAndPauseApp);
+        advance_frame_and_pump(&mut harness, 0.02);
 
         assert_eq!(
             harness.attr("#play-root", "data-playing").as_deref(),
@@ -640,10 +652,10 @@ mod native_tests {
                     on_select: move |idx: usize| active.set(idx),
                     CarouselContent {
                         id: "multi-content",
-                        CarouselItem { id: "multi-s0", style: "width: 150px; height: 40px;", "S0" }
-                        CarouselItem { id: "multi-s1", style: "width: 150px; height: 40px;", "S1" }
-                        CarouselItem { id: "multi-s2", style: "width: 150px; height: 40px;", "S2" }
-                        CarouselItem { id: "multi-s3", style: "width: 150px; height: 40px;", "S3" }
+                        CarouselItem { id: "multi-s0", style: "flex: 0 0 50%; height: 40px;", "S0" }
+                        CarouselItem { id: "multi-s1", style: "flex: 0 0 50%; height: 40px;", "S1" }
+                        CarouselItem { id: "multi-s2", style: "flex: 0 0 50%; height: 40px;", "S2" }
+                        CarouselItem { id: "multi-s3", style: "flex: 0 0 50%; height: 40px;", "S3" }
                     }
                     CarouselIndicatorGroup {
                         id: "multi-group",
@@ -660,6 +672,10 @@ mod native_tests {
     fn test_native_carousel_indicator_keyboard_and_multi_slide_controls() {
         let _lock = NATIVE_TEST_LOCK.lock().unwrap_or_else(|e| e.into_inner());
         let mut harness = mount_native_scenario(NativeMultiSlideIndicatorNavApp);
+        advance_frame_and_pump(&mut harness, 0.02);
+
+        let track_w = harness.layout_rect("#multi-content").width.round() as i32;
+        assert!(track_w > 0, "expected positive multi track width, got {track_w}");
 
         // Multi-slide aria-controls lists both slides for each page.
         let controls0 = harness.attr("#multi-ind-0", "aria-controls").unwrap_or_default();
@@ -683,7 +699,7 @@ mod native_tests {
         assert_eq!(harness.attr("#multi-s1", "data-in-view").as_deref(), Some(""));
         assert_eq!(harness.attr("#multi-s2", "aria-hidden").as_deref(), Some("true"));
 
-        // Focus indicator 0 and press ArrowRight -> page 1 (-200% translate3d).
+        // Focus indicator 0 and press ArrowRight -> page 1 (measured -track_w px translate3d).
         click_and_pump(&mut harness, "#multi-ind-0");
         send_key_and_pump(&mut harness, Key::Named(NamedKey::ArrowRight), Code::ArrowRight);
         assert_eq!(
@@ -691,9 +707,10 @@ mod native_tests {
             Some("1")
         );
         let style1 = harness.attr("#multi-content", "style").unwrap_or_default();
+        let expected_multi = format!("translate3d(-{track_w}px, 0px, 0)");
         assert!(
-            style1.contains("translate3d(-200%, 0%, 0)"),
-            "expected -200% for slides_per_move=2 page 1, got: {style1}"
+            style1.contains(&expected_multi),
+            "expected {expected_multi} for slides_per_move=2 page 1, got: {style1}"
         );
         assert_eq!(harness.attr("#multi-s2", "data-in-view").as_deref(), Some(""));
         assert_eq!(harness.attr("#multi-s3", "data-in-view").as_deref(), Some(""));
@@ -766,8 +783,8 @@ mod native_tests {
                     on_select: move |idx: usize| ltr_idx.set(idx),
                     CarouselContent {
                         id: "mod-content",
-                        CarouselItem { style: "width: 300px; height: 40px;", "L1" }
-                        CarouselItem { style: "width: 300px; height: 40px;", "L2" }
+                        CarouselItem { style: "flex: 0 0 100%; height: 40px;", "L1" }
+                        CarouselItem { style: "flex: 0 0 100%; height: 40px;", "L2" }
                     }
                 }
 
@@ -779,8 +796,8 @@ mod native_tests {
                     on_select: move |idx: usize| rtl_idx.set(idx),
                     CarouselContent {
                         id: "rtl-content",
-                        CarouselItem { style: "width: 300px; height: 40px;", "R1" }
-                        CarouselItem { style: "width: 300px; height: 40px;", "R2" }
+                        CarouselItem { style: "flex: 0 0 100%; height: 40px;", "R1" }
+                        CarouselItem { style: "flex: 0 0 100%; height: 40px;", "R2" }
                     }
                 }
             }
@@ -791,6 +808,7 @@ mod native_tests {
     fn test_native_carousel_modifier_ignored_and_rtl_keys_transform() {
         let _lock = NATIVE_TEST_LOCK.lock().unwrap_or_else(|e| e.into_inner());
         let mut harness = mount_native_scenario(NativeModifierAndRtlCarouselApp);
+        advance_frame_and_pump(&mut harness, 0.02);
 
         // Focus LTR carousel and send Alt+ArrowRight -> ignored.
         click_and_pump(&mut harness, "#mod-root");
@@ -812,7 +830,9 @@ mod native_tests {
             Some("1")
         );
 
-        // Focus RTL carousel: ArrowLeft moves to next (index 1) with +100% translate3d.
+        // Focus RTL carousel: ArrowLeft moves to next (index 1) with positive measured px translate3d.
+        let rtl_w = harness.layout_rect("#rtl-content").width.round() as i32;
+        assert!(rtl_w > 0, "expected positive RTL track width, got {rtl_w}");
         click_and_pump(&mut harness, "#rtl-root");
         assert_eq!(harness.attr("#rtl-root", "dir").as_deref(), Some("rtl"));
         send_key_and_pump(&mut harness, Key::Named(NamedKey::ArrowLeft), Code::ArrowLeft);
@@ -821,9 +841,10 @@ mod native_tests {
             Some("1")
         );
         let rtl_style = harness.attr("#rtl-content", "style").unwrap_or_default();
+        let expected_rtl = format!("translate3d({rtl_w}px, 0px, 0)");
         assert!(
-            rtl_style.contains("translate3d(100%, 0%, 0)"),
-            "expected RTL translate3d(100%, 0%, 0), got: {rtl_style}"
+            rtl_style.contains(&expected_rtl),
+            "expected RTL {expected_rtl}, got: {rtl_style}"
         );
 
         // ArrowRight moves back to previous (index 0) in RTL.
@@ -831,6 +852,297 @@ mod native_tests {
         assert_eq!(
             harness.attr("#rtl-status", "data-idx").as_deref(),
             Some("0")
+        );
+    }
+
+    #[component]
+    fn NativeMeasuredLayoutCarouselApp() -> Element {
+        let mut basis_third = use_signal(|| false);
+        let mut h_api = use_signal(|| None::<CarouselApi>);
+        let mut v_api = use_signal(|| None::<CarouselApi>);
+        let mut center_api = use_signal(|| None::<CarouselApi>);
+        let mut end_api = use_signal(|| None::<CarouselApi>);
+
+        let item_style = if basis_third() {
+            "flex: 0 0 100px; padding-left: 16px; height: 60px; box-sizing: border-box;"
+        } else {
+            "flex: 0 0 50%; padding-left: 16px; height: 60px; box-sizing: border-box;"
+        };
+
+        let h_readout = h_api()
+            .map(|api| {
+                let tx = api.track_translate_px().map(|(x, _)| x.round() as i32).unwrap_or(-9999);
+                format!(
+                    "{}:{}:{}:{}",
+                    api.selected_scroll_snap(),
+                    api.snap_count(),
+                    api.can_scroll_next(),
+                    tx
+                )
+            })
+            .unwrap_or_default();
+        let v_readout = v_api()
+            .map(|api| {
+                let ty = api.track_translate_px().map(|(_, y)| y.round() as i32).unwrap_or(-9999);
+                format!(
+                    "{}:{}:{}:{}",
+                    api.selected_scroll_snap(),
+                    api.snap_count(),
+                    api.can_scroll_next(),
+                    ty
+                )
+            })
+            .unwrap_or_default();
+        let center_readout = center_api()
+            .map(|api| {
+                let tx = api.track_translate_px().map(|(x, _)| x.round() as i32).unwrap_or(-9999);
+                format!("{}:{}:{}", api.selected_scroll_snap(), api.snap_count(), tx)
+            })
+            .unwrap_or_default();
+        let end_readout = end_api()
+            .map(|api| {
+                let tx = api.track_translate_px().map(|(x, _)| x.round() as i32).unwrap_or(-9999);
+                format!("{}:{}:{}", api.selected_scroll_snap(), api.snap_count(), tx)
+            })
+            .unwrap_or_default();
+
+        rsx! {
+            div { style: "padding: 16px;",
+                div {
+                    id: "ml-status",
+                    "data-h": "{h_readout}",
+                    "data-v": "{v_readout}",
+                    "data-center": "{center_readout}",
+                    "data-end": "{end_readout}",
+                }
+                button {
+                    id: "ml-toggle-basis",
+                    style: "width: 90px; height: 24px;",
+                    onclick: move |_| basis_third.toggle(),
+                    "Toggle Basis"
+                }
+                button {
+                    id: "ml-h-last",
+                    style: "width: 90px; height: 24px;",
+                    onclick: move |_| {
+                        if let Some(api) = h_api() {
+                            let last = api.snap_count().saturating_sub(1);
+                            api.scroll_to(last, true);
+                        }
+                    },
+                    "H Last"
+                }
+                button {
+                    id: "ml-v-last",
+                    style: "width: 90px; height: 24px;",
+                    onclick: move |_| {
+                        if let Some(api) = v_api() {
+                            let last = api.snap_count().saturating_sub(1);
+                            api.scroll_to(last, true);
+                        }
+                    },
+                    "V Last"
+                }
+                button {
+                    id: "ml-center-next",
+                    style: "width: 90px; height: 24px;",
+                    onclick: move |_| {
+                        if let Some(api) = center_api() {
+                            api.scroll_next();
+                        }
+                    },
+                    "Center Next"
+                }
+                button {
+                    id: "ml-end-next",
+                    style: "width: 90px; height: 24px;",
+                    onclick: move |_| {
+                        if let Some(api) = end_api() {
+                            api.scroll_next();
+                        }
+                    },
+                    "End Next"
+                }
+
+                // 1) Fractional-basis horizontal carousel with `-ms-4` / `ps-4` gutter (284px viewport + 16px negative margin = 300px track).
+                div { style: "width: 284px;",
+                    CarouselRoot {
+                        id: "ml-h-root",
+                        opts: CarouselOptions::new().with_align(CarouselAlign::Start),
+                        set_api: move |api: CarouselApi| h_api.set(Some(api)),
+                        CarouselContent {
+                            id: "ml-h-content",
+                            style: "margin-left: -16px;",
+                            for idx in 0..5usize {
+                                CarouselItem {
+                                    key: "{idx}",
+                                    id: format!("ml-h-s{idx}"),
+                                    style: "{item_style}",
+                                    "H{idx}"
+                                }
+                            }
+                        }
+                    }
+                }
+
+                // 2) Vertical fractional-basis carousel (`-mt-1` / `h-[200px]` pattern).
+                div { style: "width: 240px; margin-top: 8px;",
+                    CarouselRoot {
+                        id: "ml-v-root",
+                        orientation: CarouselOrientation::Vertical,
+                        opts: CarouselOptions::new().with_align(CarouselAlign::Start),
+                        set_api: move |api: CarouselApi| v_api.set(Some(api)),
+                        CarouselContent {
+                            id: "ml-v-content",
+                            style: "margin-top: -4px; height: 200px;",
+                            for idx in 0..5usize {
+                                CarouselItem {
+                                    key: "{idx}",
+                                    id: format!("ml-v-s{idx}"),
+                                    style: "flex: 0 0 50%; padding-top: 4px; box-sizing: border-box;",
+                                    "V{idx}"
+                                }
+                            }
+                        }
+                    }
+                }
+
+                // 3) Center-aligned fractional carousel (400px track, 5 slides of 200px).
+                div { style: "width: 400px; margin-top: 8px;",
+                    CarouselRoot {
+                        id: "ml-center-root",
+                        opts: CarouselOptions::new().with_align(CarouselAlign::Center),
+                        set_api: move |api: CarouselApi| center_api.set(Some(api)),
+                        CarouselContent {
+                            id: "ml-center-content",
+                            for idx in 0..5usize {
+                                CarouselItem {
+                                    key: "{idx}",
+                                    style: "flex: 0 0 50%; height: 40px;",
+                                    "C{idx}"
+                                }
+                            }
+                        }
+                    }
+                }
+
+                // 4) End-aligned fractional carousel (400px track, 5 slides of 200px).
+                div { style: "width: 400px; margin-top: 8px;",
+                    CarouselRoot {
+                        id: "ml-end-root",
+                        opts: CarouselOptions::new().with_align(CarouselAlign::End),
+                        set_api: move |api: CarouselApi| end_api.set(Some(api)),
+                        CarouselContent {
+                            id: "ml-end-content",
+                            for idx in 0..5usize {
+                                CarouselItem {
+                                    key: "{idx}",
+                                    style: "flex: 0 0 50%; height: 40px;",
+                                    "E{idx}"
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn test_native_carousel_measured_fractional_basis_align_vertical_and_resize() {
+        let _lock = NATIVE_TEST_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+        let mut harness = mount_native_scenario(NativeMeasuredLayoutCarouselApp);
+        advance_frame_and_pump(&mut harness, 0.02);
+
+        // Horizontal basis-1/2 (300px track, 5 x 150px slides, max_scroll = 450px -> 4 snaps).
+        assert_eq!(
+            harness.attr("#ml-status", "data-h").as_deref(),
+            Some("0:4:true:0")
+        );
+        // Slides 0 and 1 are in view (no inert / aria-hidden); slides 2..4 are hidden/inert.
+        assert_eq!(harness.attr("#ml-h-s0", "data-in-view").as_deref(), Some(""));
+        assert_eq!(harness.attr("#ml-h-s1", "data-in-view").as_deref(), Some(""));
+        assert_eq!(harness.attr("#ml-h-s0", "aria-hidden"), None);
+        assert_eq!(harness.attr("#ml-h-s1", "aria-hidden"), None);
+        assert_eq!(harness.attr("#ml-h-s1", "inert"), None);
+        assert_eq!(
+            harness.attr("#ml-h-s2", "aria-hidden").as_deref(),
+            Some("true")
+        );
+        assert!(harness.attr("#ml-h-s2", "inert").is_some());
+
+        // Scroll to last snap (index 3) -> clamped to -450px with zero blank overscroll; slides 3 & 4 visible.
+        click_and_pump(&mut harness, "#ml-h-last");
+        assert_eq!(
+            harness.attr("#ml-status", "data-h").as_deref(),
+            Some("3:4:false:-450")
+        );
+        assert_eq!(harness.attr("#ml-h-s3", "data-in-view").as_deref(), Some(""));
+        assert_eq!(harness.attr("#ml-h-s4", "data-in-view").as_deref(), Some(""));
+        assert_eq!(harness.attr("#ml-h-s3", "aria-hidden"), None);
+        assert_eq!(harness.attr("#ml-h-s4", "aria-hidden"), None);
+        assert_eq!(
+            harness.attr("#ml-h-s0", "aria-hidden").as_deref(),
+            Some("true")
+        );
+
+        // Resize slides from 150px (basis-1/2) -> 100px (basis-1/3) while container stays 284px:
+        // ResizeObserver on CarouselItem recalculates layout -> 3 snaps, active clamps 3 -> 2 at -200px, slides 2,3,4 visible.
+        click_and_pump(&mut harness, "#ml-toggle-basis");
+        advance_frame_and_pump(&mut harness, 0.02);
+        assert_eq!(
+            harness.attr("#ml-status", "data-h").as_deref(),
+            Some("2:3:false:-200")
+        );
+        assert_eq!(harness.attr("#ml-h-s2", "data-in-view").as_deref(), Some(""));
+        assert_eq!(harness.attr("#ml-h-s3", "data-in-view").as_deref(), Some(""));
+        assert_eq!(harness.attr("#ml-h-s4", "data-in-view").as_deref(), Some(""));
+        assert_eq!(harness.attr("#ml-h-s2", "aria-hidden"), None);
+        assert_eq!(harness.attr("#ml-h-s2", "inert"), None);
+        assert_eq!(
+            harness.attr("#ml-h-s1", "aria-hidden").as_deref(),
+            Some("true")
+        );
+
+        // Vertical basis-1/2 (200px track, 5 x 100px slides, max_scroll = 300px -> 4 snaps).
+        assert_eq!(
+            harness.attr("#ml-status", "data-v").as_deref(),
+            Some("0:4:true:0")
+        );
+        assert_eq!(harness.attr("#ml-v-s0", "data-in-view").as_deref(), Some(""));
+        assert_eq!(harness.attr("#ml-v-s1", "data-in-view").as_deref(), Some(""));
+        assert_eq!(
+            harness.attr("#ml-v-s2", "aria-hidden").as_deref(),
+            Some("true")
+        );
+        click_and_pump(&mut harness, "#ml-v-last");
+        assert_eq!(
+            harness.attr("#ml-status", "data-v").as_deref(),
+            Some("3:4:false:-300")
+        );
+        assert_eq!(harness.attr("#ml-v-s3", "data-in-view").as_deref(), Some(""));
+        assert_eq!(harness.attr("#ml-v-s4", "data-in-view").as_deref(), Some(""));
+
+        // Center alignment: 400px track, 200px slides -> page 1 centers slide 1 at -100px.
+        assert_eq!(
+            harness.attr("#ml-status", "data-center").as_deref(),
+            Some("0:5:0")
+        );
+        click_and_pump(&mut harness, "#ml-center-next");
+        assert_eq!(
+            harness.attr("#ml-status", "data-center").as_deref(),
+            Some("1:5:-100")
+        );
+
+        // End alignment: 400px track, 200px slides -> slides 0 & 1 merge at 0px (4 snaps), page 1 at -200px.
+        assert_eq!(
+            harness.attr("#ml-status", "data-end").as_deref(),
+            Some("0:4:0")
+        );
+        click_and_pump(&mut harness, "#ml-end-next");
+        assert_eq!(
+            harness.attr("#ml-status", "data-end").as_deref(),
+            Some("1:4:-200")
         );
     }
 }

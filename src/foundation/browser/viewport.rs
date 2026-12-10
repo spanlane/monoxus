@@ -54,13 +54,15 @@ pub(crate) fn get_element_scroll_metrics(element_id: &str) -> Option<ElementScro
 }
 
 /// Sets the scroll position of an element synchronously.
+/// Returns `true` when the scroll mutation succeeded on the active host.
 #[allow(dead_code)]
-pub(crate) fn set_element_scroll_position(element_id: &str, x: f64, y: f64) {
+pub(crate) fn set_element_scroll_position(element_id: &str, x: f64, y: f64) -> bool {
     if let Some(doc) = oxidase::dom::Document::current()
         && let Some(el) = doc.element_by_id(element_id)
     {
-        let _ = el.scroll_to_sync(x, y);
+        return el.scroll_to_sync(x, y).is_ok();
     }
+    false
 }
 
 /// Sets an inline style property on an element by ID.

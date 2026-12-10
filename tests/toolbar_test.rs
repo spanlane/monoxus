@@ -493,6 +493,111 @@ mod native_tests {
         }
     }
 
+    #[test]
+    fn native_toolbar_click_syncs_roving_tab_stop_on_button_and_link() {
+        let _lock = NATIVE_TEST_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+
+        #[component]
+        fn ToolbarClickTabStopScenario() -> Element {
+            rsx! {
+                div {
+                    style: "padding: 20px;",
+                    ToolbarRoot {
+                        id: "tb-clk-root",
+                        ToolbarButton {
+                            id: "tb-clk-btn-1",
+                            value: "btn-1".to_string(),
+                            style: "width: 80px; height: 28px;",
+                            "One"
+                        }
+                        ToolbarButton {
+                            id: "tb-clk-btn-2",
+                            value: "btn-2".to_string(),
+                            style: "width: 80px; height: 28px;",
+                            "Two"
+                        }
+                        ToolbarButton {
+                            id: "tb-clk-btn-disabled",
+                            value: "btn-disabled".to_string(),
+                            disabled: true,
+                            style: "width: 80px; height: 28px;",
+                            "Disabled"
+                        }
+                        ToolbarLink {
+                            id: "tb-clk-link",
+                            href: "#docs",
+                            value: "link".to_string(),
+                            style: "display: inline-block; width: 80px; height: 28px;",
+                            on_click: move |evt: MouseEvent| evt.prevent_default(),
+                            "Docs"
+                        }
+                    }
+                }
+            }
+        }
+
+        let mut harness = mount_native_scenario(ToolbarClickTabStopScenario);
+
+        assert_eq!(
+            harness.attr("#tb-clk-btn-1", "tabindex").as_deref(),
+            Some("0")
+        );
+        assert_eq!(
+            harness.attr("#tb-clk-btn-2", "tabindex").as_deref(),
+            Some("-1")
+        );
+        assert_eq!(
+            harness.attr("#tb-clk-link", "tabindex").as_deref(),
+            Some("-1")
+        );
+
+        // Clicking ToolbarButton syncs roving current_tab_stop.
+        click_and_pump(&mut harness, "#tb-clk-btn-2");
+        assert_eq!(
+            harness.attr("#tb-clk-btn-2", "tabindex").as_deref(),
+            Some("0"),
+            "P3-DEC-03k: clicking ToolbarButton must update roving tab stop"
+        );
+        assert_eq!(
+            harness.attr("#tb-clk-btn-1", "tabindex").as_deref(),
+            Some("-1")
+        );
+
+        // Clicking disabled ToolbarButton must not steal roving tab stop.
+        click_and_pump(&mut harness, "#tb-clk-btn-disabled");
+        assert_eq!(
+            harness.attr("#tb-clk-btn-2", "tabindex").as_deref(),
+            Some("0")
+        );
+        assert_eq!(
+            harness.attr("#tb-clk-btn-disabled", "tabindex").as_deref(),
+            Some("-1")
+        );
+
+        // Clicking ToolbarLink syncs roving current_tab_stop even when consumer prevents default.
+        click_and_pump(&mut harness, "#tb-clk-link");
+        assert_eq!(
+            harness.attr("#tb-clk-link", "tabindex").as_deref(),
+            Some("0"),
+            "P3-DEC-03k: clicking ToolbarLink must update roving tab stop"
+        );
+        assert_eq!(
+            harness.attr("#tb-clk-btn-2", "tabindex").as_deref(),
+            Some("-1")
+        );
+
+        // Clicking back to first ToolbarButton restores its tab stop.
+        click_and_pump(&mut harness, "#tb-clk-btn-1");
+        assert_eq!(
+            harness.attr("#tb-clk-btn-1", "tabindex").as_deref(),
+            Some("0")
+        );
+        assert_eq!(
+            harness.attr("#tb-clk-link", "tabindex").as_deref(),
+            Some("-1")
+        );
+    }
+
     fn mount_native_scenario_with_props(
         orientation: Orientation,
         dir: Direction,
