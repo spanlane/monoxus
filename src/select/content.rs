@@ -10,7 +10,7 @@ use crate::foundation::{
         DismissBehavior, FloatingReadiness, OverlayBranchContext, PlacementAlign, PlacementSide,
         PresenceState, StickyStrategy, is_overlay_escape_consumed,
         is_topmost_overlay_layer, mark_overlay_escape_consumed, use_overlay_branch_provider,
-        use_register_parent_overlay_branches,
+        use_register_parent_overlay_branches, use_watcher_slot,
     },
     shared::{
         Direction, EscapeKeyDownEvent, PointerDownOutsideEvent, PreventableEvent,
@@ -239,6 +239,56 @@ pub(crate) fn render_select_surface(spec: SelectSurfaceSpec) -> Element {
         }
     }));
 
+    // Radix SelectContentImpl `triggerPointerDownPosRef` guard (`select.tsx:760-800`):
+    // tracks pointer movement during the trigger's opening press and closes if the pointer
+    // moves beyond the 10px threshold and releases outside `SelectContent`.
+    let trigger_move_watcher = use_watcher_slot();
+    let trigger_up_watcher = use_watcher_slot();
+    let has_trigger_pointer_down = ctx.runtime.trigger_pointer_down_pos().is_some();
+    let drag_runtime = ctx.runtime.clone();
+    use_effect(use_reactive(
+        (&is_open, &has_trigger_pointer_down),
+        move |(open, active_press)| {
+            if !open || !active_press {
+                trigger_move_watcher.clear();
+                trigger_up_watcher.clear();
+                return;
+            }
+            let move_rt = drag_runtime.clone();
+            trigger_move_watcher.arm_with(move |_gen| {
+                crate::foundation::browser::start_document_pointer_stream(move |pt| {
+                    move_rt.record_trigger_drag_pos(pt.x, pt.y);
+                })
+                .into_watcher_guard()
+            });
+            let up_rt = drag_runtime.clone();
+            trigger_up_watcher.arm_with(move |expected_gen| {
+                crate::foundation::browser::start_document_pointer_up_observer(move || {
+                    if trigger_up_watcher.generation() != expected_gen
+                        || up_rt.trigger_pointer_down_pos_untracked().is_none()
+                    {
+                        return;
+                    }
+                    let rt_deferred = up_rt.clone();
+                    // Defer past synchronous target/bubble `onpointerup` handlers on both Native
+                    // (pre-dispatch capture hook) and Web (document bubble listener).
+                    crate::foundation::browser::spawn_root_task(async move {
+                        if rt_deferred.trigger_pointer_down_pos_untracked().is_none() {
+                            return;
+                        }
+                        let exceeded = rt_deferred.last_trigger_drag_exceeds_threshold();
+                        let saw_content = rt_deferred.take_content_saw_pointer_up();
+                        rt_deferred.clear_trigger_pointer_down_pos();
+                        if !saw_content && exceeded && rt_deferred.is_open() {
+                            rt_deferred.mark_pointer_dismiss();
+                            rt_deferred.close_dropdown();
+                        }
+                    });
+                })
+            });
+        },
+    ));
+
     {
         let drop_runtime = ctx.runtime.clone();
         let drop_cid = content_id.clone();
@@ -336,8 +386,9 @@ pub(crate) fn render_select_surface(spec: SelectSurfaceSpec) -> Element {
 
         let focus_in_rt = ctx.runtime.clone();
         let focus_out_rt = ctx.runtime.clone();
+        let content_up_rt = ctx.runtime.clone();
 
-        let mut base = Vec::with_capacity(15);
+        let mut base = Vec::with_capacity(16);
         base.push(Attribute::new("id", content_id, None, false));
         base.push(Attribute::new("role", role_str, None, false));
         base.push(Attribute::new("tabindex", tabindex_str, None, false));
@@ -366,6 +417,16 @@ pub(crate) fn render_select_surface(spec: SelectSurfaceSpec) -> Element {
             base.push(Attribute::new("hidden", true, None, false));
         }
         push_event_handler(&mut base, "onkeydown", Some(on_key_down));
+        push_event_handler(
+            &mut base,
+            "onpointerup",
+            Some(EventHandler::new(move |_evt: PointerEvent| {
+                if content_up_rt.trigger_pointer_down_pos_untracked().is_some() {
+                    content_up_rt.mark_content_saw_pointer_up();
+                    content_up_rt.clear_trigger_pointer_down_pos();
+                }
+            })),
+        );
         push_event_handler(
             &mut base,
             "onfocusin",
@@ -537,8 +598,9 @@ pub(crate) fn render_select_surface(spec: SelectSurfaceSpec) -> Element {
     let mount_runtime = ctx.runtime.clone();
     let focus_in_rt = ctx.runtime.clone();
     let focus_out_rt = ctx.runtime.clone();
+    let content_up_rt = ctx.runtime.clone();
 
-    let mut base = Vec::with_capacity(24);
+    let mut base = Vec::with_capacity(25);
     base.push(Attribute::new("id", content_id, None, false));
     base.push(Attribute::new("role", role_str, None, false));
     base.push(Attribute::new("tabindex", tabindex_str, None, false));
@@ -611,6 +673,16 @@ pub(crate) fn render_select_surface(spec: SelectSurfaceSpec) -> Element {
     ));
     push_attr_opt(&mut base, "data-custom-anchor", spec.custom_anchor);
     push_event_handler(&mut base, "onkeydown", Some(on_key_down));
+    push_event_handler(
+        &mut base,
+        "onpointerup",
+        Some(EventHandler::new(move |_evt: PointerEvent| {
+            if content_up_rt.trigger_pointer_down_pos_untracked().is_some() {
+                content_up_rt.mark_content_saw_pointer_up();
+                content_up_rt.clear_trigger_pointer_down_pos();
+            }
+        })),
+    );
     push_event_handler(
         &mut base,
         "onfocusin",

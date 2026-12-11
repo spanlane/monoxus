@@ -1,3 +1,4 @@
+use dioxus::html::input_data::MouseButton;
 use dioxus::prelude::*;
 
 use crate::foundation::{
@@ -289,13 +290,28 @@ pub fn SelectItem(props: SelectItemProps) -> Element {
         false,
     ));
 
+    let mut item_pointer_type = use_hook(|| CopyValue::new(String::from("touch")));
+    if !ctx.runtime.is_open()
+        && item_pointer_type
+            .try_read()
+            .is_ok_and(|p| p.as_str() != "touch")
+    {
+        let _ = item_pointer_type
+            .try_write()
+            .map(|mut w| *w = String::from("touch"));
+    }
+
     push_event_handler(
         &mut base,
         "onpointerdown",
         Some(EventHandler::new({
             let runtime = ctx.runtime.clone();
             let v = value.clone();
+            let mut pointer_type_slot = item_pointer_type;
             move |evt: PointerEvent| {
+                let pt = evt.pointer_type();
+                let _ = pointer_type_slot.try_write().map(|mut w| *w = pt);
+                runtime.clear_trigger_pointer_down_pos();
                 if !is_dis {
                     runtime.set_suppress_next_click(false);
                     runtime.mark_pointer_dismiss();
@@ -311,33 +327,82 @@ pub fn SelectItem(props: SelectItemProps) -> Element {
         Some(EventHandler::new({
             let runtime = ctx.runtime.clone();
             let v = value.clone();
+            let pointer_type_slot = item_pointer_type;
             move |evt: PointerEvent| {
+                let coords = evt.client_coordinates();
+                if runtime.trigger_pointer_down_pos_untracked().is_some() {
+                    let exceeded = runtime.trigger_drag_exceeds_threshold(coords.x, coords.y);
+                    runtime.mark_content_saw_pointer_up();
+                    runtime.clear_trigger_pointer_down_pos();
+                    if is_dis {
+                        return;
+                    }
+                    if !exceeded {
+                        // Radix `select.tsx:774-776`: stationary release (<=10px) from the
+                        // trigger's opening pointerdown must not select the item beneath the
+                        // cursor; keep the listbox open.
+                        evt.prevent_default();
+                        runtime.set_suppress_next_click(true);
+                        runtime.clear_pressed_item();
+                        return;
+                    }
+                    let is_primary_mouse = evt.pointer_type() == "mouse"
+                        && evt
+                            .trigger_button()
+                            .is_none_or(|b| b == MouseButton::Primary);
+                    if is_primary_mouse {
+                        evt.stop_propagation();
+                        runtime.set_suppress_next_click(true);
+                        runtime.mark_pointer_dismiss();
+                        runtime.select_item(&v);
+                    }
+                    return;
+                }
+
                 if is_dis {
                     return;
                 }
-                if let Some(press) = runtime.take_pressed_item() {
-                    if press.value != v {
-                        let coords = evt.client_coordinates();
-                        let dx = coords.x - press.client_x;
-                        let dy = coords.y - press.client_y;
-                        if dx.hypot(dy) < 4.0 {
-                            evt.prevent_default();
-                            evt.stop_propagation();
-                            runtime.set_suppress_next_click(true);
-                            let selected_val = press.value;
-                            let rt_for_select = runtime.clone();
-                            // Keep Select open, topmost, and registered as a parent overlay
-                            // branch until after the trailing capture `click` event from this
-                            // pointerup turn finishes so enclosing Popover/DatePicker stays open (`L-4`).
-                            crate::foundation::browser::spawn_root_task(async move {
-                                let _ = oxidase::frame::next_frame().await;
-                                rt_for_select.set_suppress_next_click(false);
-                                if rt_for_select.state.open.try_peek().is_ok() {
-                                    rt_for_select.select_item(&selected_val);
-                                }
-                            });
-                        }
+
+                if let Some(press) = runtime.take_pressed_item()
+                    && press.value != v
+                {
+                    let dx = coords.x - press.client_x;
+                    let dy = coords.y - press.client_y;
+                    if dx.hypot(dy) < 4.0 {
+                        evt.prevent_default();
+                        evt.stop_propagation();
+                        runtime.set_suppress_next_click(true);
+                        let selected_val = press.value;
+                        let rt_for_select = runtime.clone();
+                        // Keep Select open, topmost, and registered as a parent overlay
+                        // branch until after the trailing capture `click` event from this
+                        // pointerup turn finishes so enclosing Popover/DatePicker stays open (`L-4`).
+                        crate::foundation::browser::spawn_root_task(async move {
+                            let _ = oxidase::frame::next_frame().await;
+                            rt_for_select.set_suppress_next_click(false);
+                            if rt_for_select.state.open.try_peek().is_ok() {
+                                rt_for_select.select_item(&selected_val);
+                            }
+                        });
+                        return;
                     }
+                }
+
+                // Radix `select.tsx:1475-1485`: mouse selects on `pointerup` (enabling
+                // press-drag-release across options), while touch/pen selects on `click`.
+                let recorded_mouse = pointer_type_slot
+                    .try_read()
+                    .is_ok_and(|p| p.as_str() == "mouse");
+                let is_primary_mouse = (recorded_mouse || evt.pointer_type() == "mouse")
+                    && evt.pointer_type() == "mouse"
+                    && evt
+                        .trigger_button()
+                        .is_none_or(|b| b == MouseButton::Primary);
+                if is_primary_mouse {
+                    evt.stop_propagation();
+                    runtime.set_suppress_next_click(true);
+                    runtime.mark_pointer_dismiss();
+                    runtime.select_item(&v);
                 }
             }
         })),
@@ -348,12 +413,21 @@ pub fn SelectItem(props: SelectItemProps) -> Element {
         Some(EventHandler::new({
             let runtime = ctx.runtime.clone();
             let v = value.clone();
+            let pointer_type_slot = item_pointer_type;
             move |evt: MouseEvent| {
                 if is_dis {
                     return;
                 }
                 evt.stop_propagation();
                 if runtime.take_suppress_next_click() {
+                    return;
+                }
+                // Radix `select.tsx:1465-1474`: only non-mouse (touch/pen/programmatic)
+                // interactions select on `click`; mouse selection is handled in `onpointerup`.
+                if pointer_type_slot
+                    .try_read()
+                    .is_ok_and(|p| p.as_str() == "mouse")
+                {
                     return;
                 }
                 runtime.select_item(&v);
@@ -366,10 +440,16 @@ pub fn SelectItem(props: SelectItemProps) -> Element {
         Some(EventHandler::new({
             let runtime = ctx.runtime.clone();
             let v = value.clone();
+            let mut pointer_type_slot = item_pointer_type;
             move |evt: PointerEvent| {
-                if evt.pointer_type() == "touch" {
+                let pt = evt.pointer_type();
+                let is_touch = pt == "touch";
+                let _ = pointer_type_slot.try_write().map(|mut w| *w = pt);
+                if is_touch {
                     return;
                 }
+                let coords = evt.client_coordinates();
+                runtime.record_trigger_drag_pos(coords.x, coords.y);
                 runtime.clear_initial_highlight_pending();
                 if is_dis {
                     return;

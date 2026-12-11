@@ -487,3 +487,194 @@ fn fm_w1_guard_select_cross_item_jitter_inside_popover_keeps_popover_open() {
         "L-4: Enclosing Popover must remain open after Select cross-item <4px release"
     );
 }
+
+#[cfg(feature = "native")]
+#[test]
+fn select_item_aligned_trigger_pointer_gating_and_drag_selection_contract() {
+    use crate::common::native_fixture::{
+        NATIVE_TEST_LOCK, advance_frame_and_pump, click_and_pump, drain_polls_and_resolve,
+        mount_native_scenario,
+    };
+    use blitz_traits::events::{UiEvent, UiEventData};
+    use dioxus::prelude::component;
+
+    let _guard = NATIVE_TEST_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+
+    #[component]
+    fn ItemAlignedPointerGatingScenario() -> dioxus::prelude::Element {
+        use dioxus::prelude::*;
+        use monoxus::select::{
+            SelectContent, SelectItem, SelectItemText, SelectPortal, SelectPosition, SelectRoot,
+            SelectTrigger, SelectValue, SelectViewport,
+        };
+
+        let mut selected = use_signal(|| Option::<String>::None);
+
+        rsx! {
+            div { style: "padding: 120px 60px;",
+                span {
+                    id: "r3-sel-value",
+                    "{selected().unwrap_or_else(|| \"none\".to_string())}"
+                }
+                div {
+                    id: "r3-sel-outside",
+                    style: "position: fixed; left: 10px; top: 10px; width: 40px; height: 40px;",
+                    "Outside"
+                }
+                SelectRoot {
+                    id: Some("r3-sel".to_string()),
+                    on_value_change: move |v: Option<String>| selected.set(v),
+                    SelectTrigger {
+                        class: "r3-sel-trig",
+                        style: "width: 160px; height: 32px;",
+                        SelectValue { placeholder: "Select a fruit" }
+                    }
+                    SelectPortal {
+                        SelectContent {
+                            class: "r3-sel-content",
+                            position: SelectPosition::ItemAligned,
+                            style: "width: 160px; background: white;",
+                            SelectViewport {
+                                SelectItem {
+                                    value: "apple".to_string(),
+                                    class: "r3-sel-apple",
+                                    style: "height: 32px; box-sizing: border-box;",
+                                    SelectItemText { "Apple" }
+                                }
+                                SelectItem {
+                                    value: "banana".to_string(),
+                                    class: "r3-sel-banana",
+                                    style: "height: 32px; box-sizing: border-box;",
+                                    SelectItemText { "Banana" }
+                                }
+                                SelectItem {
+                                    value: "grapes".to_string(),
+                                    class: "r3-sel-grapes",
+                                    style: "height: 32px; box-sizing: border-box;",
+                                    SelectItemText { "Grapes" }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    let mut harness = mount_native_scenario(ItemAlignedPointerGatingScenario);
+    advance_frame_and_pump(&mut harness, 0.02);
+
+    // 1. LMB-down on SelectTrigger -> mount & ItemAligned layout places first item over trigger ->
+    //    stationary LMB-up (<=10px) hits SelectItem directly under cursor -> must stay OPEN, unselected.
+    let (trig_x, trig_y) = harness.center_of(".r3-sel-trig");
+    harness.dispatch(UiEvent::untimed(UiEventData::PointerDown(
+        blitz_test_harness::mouse_pointer_event(trig_x, trig_y),
+    )));
+    drain_polls_and_resolve(&mut harness);
+    advance_frame_and_pump(&mut harness, 0.02);
+    advance_frame_and_pump(&mut harness, 0.02);
+    assert!(
+        harness.query(".r3-sel-content").is_some(),
+        "SelectContent must mount immediately on primary mouse PointerDown"
+    );
+
+    let apple_rect = harness.layout_rect(".r3-sel-apple");
+    assert!(
+        trig_x >= apple_rect.x
+            && trig_x <= apple_rect.x + apple_rect.width
+            && trig_y >= apple_rect.y
+            && trig_y <= apple_rect.y + apple_rect.height,
+        "ItemAligned must overlay first SelectItem over trigger (trig=({trig_x},{trig_y}), apple={apple_rect:?})"
+    );
+
+    // Small 4px micro-jitter (within 10px threshold) before LMB-up on the overlaid item
+    harness.dispatch(UiEvent::untimed(UiEventData::PointerMove(
+        blitz_test_harness::mouse_pointer_event(trig_x + 3.0, trig_y + 2.0),
+    )));
+    harness.dispatch(UiEvent::untimed(UiEventData::PointerUp(
+        blitz_test_harness::mouse_pointer_event(trig_x + 3.0, trig_y + 2.0),
+    )));
+    drain_polls_and_resolve(&mut harness);
+    advance_frame_and_pump(&mut harness, 0.02);
+
+    assert!(
+        harness.query(".r3-sel-content").is_some(),
+        "Stationary LMB-up (<=10px) over ItemAligned SelectItem must NOT close SelectContent"
+    );
+    assert_eq!(
+        harness.text_content("#r3-sel-value"),
+        "none",
+        "Stationary LMB-up (<=10px) from trigger open must NOT select item beneath cursor"
+    );
+
+    // 2. Subsequent normal mouse click on SelectItem selects and closes cleanly.
+    click_and_pump(&mut harness, ".r3-sel-apple");
+    advance_frame_and_pump(&mut harness, 0.02);
+    assert_eq!(harness.text_content("#r3-sel-value"), "apple");
+    assert!(
+        harness.query(".r3-sel-content").is_none(),
+        "Normal mouse click on SelectItem must close SelectContent"
+    );
+
+    // 3. Press LMB on trigger -> drag >10px onto another item ("grapes") -> release selects & closes.
+    harness.dispatch(UiEvent::untimed(UiEventData::PointerDown(
+        blitz_test_harness::mouse_pointer_event(trig_x, trig_y),
+    )));
+    drain_polls_and_resolve(&mut harness);
+    advance_frame_and_pump(&mut harness, 0.02);
+    advance_frame_and_pump(&mut harness, 0.02);
+    assert!(harness.query(".r3-sel-content").is_some());
+
+    let (grapes_x, grapes_y) = harness.center_of(".r3-sel-grapes");
+    assert!(
+        (grapes_y - trig_y).abs() > 10.0,
+        "Grapes item must be >10px away from trigger down position"
+    );
+    harness.dispatch(UiEvent::untimed(UiEventData::PointerMove(
+        blitz_test_harness::mouse_pointer_event(grapes_x, grapes_y),
+    )));
+    harness.dispatch(UiEvent::untimed(UiEventData::PointerUp(
+        blitz_test_harness::mouse_pointer_event(grapes_x, grapes_y),
+    )));
+    drain_polls_and_resolve(&mut harness);
+    advance_frame_and_pump(&mut harness, 0.02);
+
+    assert_eq!(
+        harness.text_content("#r3-sel-value"),
+        "grapes",
+        "Press-drag (>10px)-release over SelectItem must select dragged-to item"
+    );
+    assert!(
+        harness.query(".r3-sel-content").is_none(),
+        "Press-drag-release selection must close SelectContent"
+    );
+
+    // 4. Press LMB on trigger -> drag >10px OUTSIDE SelectContent -> release closes without changing value.
+    harness.dispatch(UiEvent::untimed(UiEventData::PointerDown(
+        blitz_test_harness::mouse_pointer_event(trig_x, trig_y),
+    )));
+    drain_polls_and_resolve(&mut harness);
+    advance_frame_and_pump(&mut harness, 0.02);
+    advance_frame_and_pump(&mut harness, 0.02);
+    assert!(harness.query(".r3-sel-content").is_some());
+
+    let (out_x, out_y) = harness.center_of("#r3-sel-outside");
+    harness.dispatch(UiEvent::untimed(UiEventData::PointerMove(
+        blitz_test_harness::mouse_pointer_event(out_x, out_y),
+    )));
+    harness.dispatch(UiEvent::untimed(UiEventData::PointerUp(
+        blitz_test_harness::mouse_pointer_event(out_x, out_y),
+    )));
+    drain_polls_and_resolve(&mut harness);
+    advance_frame_and_pump(&mut harness, 0.02);
+
+    assert!(
+        harness.query(".r3-sel-content").is_none(),
+        "Press-drag (>10px) and release outside SelectContent must close Select"
+    );
+    assert_eq!(
+        harness.text_content("#r3-sel-value"),
+        "grapes",
+        "Outside release after drag must keep prior selected value unchanged"
+    );
+}

@@ -52,6 +52,8 @@ pub type SelectValuesChangeHandler = Rc<dyn Fn(Vec<String>)>;
 pub type SelectOpenChangeHandler = Rc<dyn Fn(bool)>;
 pub type SelectOpenChangeCompleteHandler = Rc<dyn Fn(bool)>;
 
+pub(crate) const SELECT_TRIGGER_POINTER_MOVE_THRESHOLD_PX: f64 = 10.0;
+
 #[derive(Clone, Copy, PartialEq)]
 pub struct SelectRuntimeState {
     pub value: Signal<Option<String>>,
@@ -74,6 +76,9 @@ pub struct SelectRuntimeState {
     pub item_aligned_position: Signal<Option<ItemAlignedPosition>>,
     pub last_open_was_touch: CopyValue<bool>,
     pub trigger_opened_on_pointer_down: CopyValue<bool>,
+    pub trigger_pointer_down_pos: Signal<Option<(f64, f64)>>,
+    pub trigger_drag_last_pos: CopyValue<Option<(f64, f64)>>,
+    pub content_saw_pointer_up: CopyValue<bool>,
     pub value_id: Signal<Option<String>>,
     pub preferred_side: Signal<PlacementSide>,
     pub preferred_align: Signal<PlacementAlign>,
@@ -377,6 +382,9 @@ fn use_select_runtime_inner(
     let item_aligned_position_sig = use_signal(|| None::<ItemAlignedPosition>);
     let last_open_was_touch_slot = use_hook(|| CopyValue::new(false));
     let trigger_opened_on_pointer_down_slot = use_hook(|| CopyValue::new(false));
+    let trigger_pointer_down_pos_sig = use_signal(|| None::<(f64, f64)>);
+    let trigger_drag_last_pos_slot = use_hook(|| CopyValue::new(None::<(f64, f64)>));
+    let content_saw_pointer_up_slot = use_hook(|| CopyValue::new(false));
     let value_id_sig = use_signal(|| None::<String>);
     let preferred_side_sig = use_signal(|| PlacementSide::Bottom);
     let preferred_align_sig = use_signal(|| PlacementAlign::Start);
@@ -686,6 +694,9 @@ fn use_select_runtime_inner(
         item_aligned_position: item_aligned_position_sig,
         last_open_was_touch: last_open_was_touch_slot,
         trigger_opened_on_pointer_down: trigger_opened_on_pointer_down_slot,
+        trigger_pointer_down_pos: trigger_pointer_down_pos_sig,
+        trigger_drag_last_pos: trigger_drag_last_pos_slot,
+        content_saw_pointer_up: content_saw_pointer_up_slot,
         value_id: value_id_sig,
         preferred_side: preferred_side_sig,
         preferred_align: preferred_align_sig,
@@ -783,6 +794,9 @@ impl SelectRuntime {
             item_aligned_position: Signal::new(None),
             last_open_was_touch: CopyValue::new(false),
             trigger_opened_on_pointer_down: CopyValue::new(false),
+            trigger_pointer_down_pos: Signal::new(None),
+            trigger_drag_last_pos: CopyValue::new(None),
+            content_saw_pointer_up: CopyValue::new(false),
             value_id: Signal::new(None),
             preferred_side: Signal::new(PlacementSide::Bottom),
             preferred_align: Signal::new(PlacementAlign::Start),
@@ -978,6 +992,95 @@ impl SelectRuntime {
     pub(crate) fn take_trigger_opened_on_pointer_down(&self) -> bool {
         let mut slot = self.state.trigger_opened_on_pointer_down;
         slot.try_write()
+            .map(|mut w| {
+                let prev = *w;
+                *w = false;
+                prev
+            })
+            .unwrap_or(false)
+    }
+
+    pub(crate) fn set_trigger_pointer_down_pos(&self, pos: Option<(f64, f64)>) {
+        let mut sig = self.state.trigger_pointer_down_pos;
+        sync_signal(&mut sig, pos);
+        let mut last = self.state.trigger_drag_last_pos;
+        if let Ok(mut w) = last.try_write() {
+            *w = pos;
+        }
+        let mut saw = self.state.content_saw_pointer_up;
+        if let Ok(mut w) = saw.try_write() {
+            *w = false;
+        }
+    }
+
+    pub(crate) fn clear_trigger_pointer_down_pos(&self) {
+        let mut sig = self.state.trigger_pointer_down_pos;
+        if sig.try_peek().is_ok_and(|cur| cur.is_some())
+            && let Ok(mut w) = sig.try_write()
+        {
+            *w = None;
+        }
+        let mut last = self.state.trigger_drag_last_pos;
+        if let Ok(mut w) = last.try_write() {
+            *w = None;
+        }
+    }
+
+    pub(crate) fn trigger_pointer_down_pos(&self) -> Option<(f64, f64)> {
+        *self.state.trigger_pointer_down_pos.read()
+    }
+
+    pub(crate) fn trigger_pointer_down_pos_untracked(&self) -> Option<(f64, f64)> {
+        self.state
+            .trigger_pointer_down_pos
+            .try_peek()
+            .ok()
+            .and_then(|g| *g)
+    }
+
+    pub(crate) fn record_trigger_drag_pos(&self, x: f64, y: f64) {
+        if self.trigger_pointer_down_pos_untracked().is_none() {
+            return;
+        }
+        let mut last = self.state.trigger_drag_last_pos;
+        if let Ok(mut w) = last.try_write() {
+            *w = Some((x, y));
+        }
+    }
+
+    pub(crate) fn trigger_drag_exceeds_threshold(&self, x: f64, y: f64) -> bool {
+        let Some((down_x, down_y)) = self.trigger_pointer_down_pos_untracked() else {
+            return false;
+        };
+        let dx = (x.round() - down_x.round()).abs();
+        let dy = (y.round() - down_y.round()).abs();
+        dx > SELECT_TRIGGER_POINTER_MOVE_THRESHOLD_PX
+            || dy > SELECT_TRIGGER_POINTER_MOVE_THRESHOLD_PX
+    }
+
+    pub(crate) fn last_trigger_drag_exceeds_threshold(&self) -> bool {
+        let Some((x, y)) = self
+            .state
+            .trigger_drag_last_pos
+            .try_read()
+            .ok()
+            .and_then(|g| *g)
+        else {
+            return false;
+        };
+        self.trigger_drag_exceeds_threshold(x, y)
+    }
+
+    pub(crate) fn mark_content_saw_pointer_up(&self) {
+        let mut saw = self.state.content_saw_pointer_up;
+        if let Ok(mut w) = saw.try_write() {
+            *w = true;
+        }
+    }
+
+    pub(crate) fn take_content_saw_pointer_up(&self) -> bool {
+        let mut saw = self.state.content_saw_pointer_up;
+        saw.try_write()
             .map(|mut w| {
                 let prev = *w;
                 *w = false;
@@ -1784,6 +1887,8 @@ impl SelectRuntime {
         self.clear_pressed_item();
         self.set_suppress_next_click(false);
         self.set_trigger_opened_on_pointer_down(false);
+        self.clear_trigger_pointer_down_pos();
+        let _ = self.take_content_saw_pointer_up();
         self.set_last_open_was_touch(false);
         self.set_initial_highlight_target(SelectInitialHighlightTarget::SelectedOnly);
 

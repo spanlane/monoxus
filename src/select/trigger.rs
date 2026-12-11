@@ -621,6 +621,7 @@ pub fn SelectTrigger(props: SelectTriggerProps) -> Element {
                 runtime.set_last_open_was_touch(is_touch);
                 if runtime.is_open() {
                     runtime.set_trigger_opened_on_pointer_down(false);
+                    runtime.clear_trigger_pointer_down_pos();
                     runtime.mark_pointer_dismiss();
                     return;
                 }
@@ -631,10 +632,32 @@ pub fn SelectTrigger(props: SelectTriggerProps) -> Element {
                     && !evt.modifiers().ctrl();
                 if is_primary_mouse {
                     evt.prevent_default();
+                    let coords = evt.client_coordinates();
                     runtime.set_trigger_opened_on_pointer_down(true);
+                    runtime.set_trigger_pointer_down_pos(Some((coords.x, coords.y)));
                     runtime.open_dropdown();
                 } else {
                     runtime.set_trigger_opened_on_pointer_down(false);
+                    runtime.clear_trigger_pointer_down_pos();
+                }
+            }
+        })),
+    );
+    push_event_handler(
+        &mut base,
+        "onpointerup",
+        Some(EventHandler::new({
+            let runtime = ctx.runtime.clone();
+            move |evt: PointerEvent| {
+                if is_dis || runtime.trigger_pointer_down_pos_untracked().is_none() {
+                    return;
+                }
+                let coords = evt.client_coordinates();
+                let exceeded = runtime.trigger_drag_exceeds_threshold(coords.x, coords.y);
+                runtime.clear_trigger_pointer_down_pos();
+                if exceeded && runtime.is_open() {
+                    runtime.mark_pointer_dismiss();
+                    runtime.close_dropdown();
                 }
             }
         })),
@@ -649,6 +672,7 @@ pub fn SelectTrigger(props: SelectTriggerProps) -> Element {
                     return;
                 }
                 if runtime.take_trigger_opened_on_pointer_down() {
+                    runtime.clear_trigger_pointer_down_pos();
                     return;
                 }
                 runtime.toggle_open();
