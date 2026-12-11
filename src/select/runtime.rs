@@ -32,9 +32,20 @@ use super::{
     },
     registry::{MountedOptionRegistry, SelectItemRegistration},
     relationships::SelectRelationships,
-    state::Select,
-    types::{SelectItemData, SelectMode},
+    state::{Select, compute_item_aligned_position},
+    types::{
+        ItemAlignedPosition, ItemAlignedPositionInput, SELECT_ITEM_ALIGNED_CONTENT_MARGIN,
+        SelectItemData, SelectMode, SelectPosition,
+    },
 };
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub(crate) enum SelectInitialHighlightTarget {
+    #[default]
+    SelectedOnly,
+    SelectedOrFirst,
+    SelectedOrLast,
+}
 
 pub type SelectValueChangeHandler = Rc<dyn Fn(Option<String>)>;
 pub type SelectValuesChangeHandler = Rc<dyn Fn(Vec<String>)>;
@@ -54,10 +65,16 @@ pub struct SelectRuntimeState {
     pub disabled: Signal<bool>,
     pub highlighted_value: Signal<Option<String>>,
     pub initial_highlight_pending: Signal<bool>,
+    pub(crate) initial_highlight_target: CopyValue<SelectInitialHighlightTarget>,
     pub items: Signal<Vec<SelectItemData>>,
     pub registry: Signal<MountedOptionRegistry>,
     pub typeahead: Signal<TypeaheadBuffer>,
     pub last_key_timestamp_ms: Signal<f64>,
+    pub position: Signal<SelectPosition>,
+    pub item_aligned_position: Signal<Option<ItemAlignedPosition>>,
+    pub last_open_was_touch: CopyValue<bool>,
+    pub trigger_opened_on_pointer_down: CopyValue<bool>,
+    pub value_id: Signal<Option<String>>,
     pub preferred_side: Signal<PlacementSide>,
     pub preferred_align: Signal<PlacementAlign>,
     pub side_offset: Signal<f32>,
@@ -350,10 +367,17 @@ fn use_select_runtime_inner(
     sync_signal(&mut disabled_sig, select.is_disabled());
     let highlighted_value_sig = use_signal(|| None);
     let initial_highlight_pending_sig = use_signal(|| false);
+    let initial_highlight_target_slot =
+        use_hook(|| CopyValue::new(SelectInitialHighlightTarget::SelectedOnly));
     let items_sig = use_signal(|| select.items().to_vec());
     let mut registry_sig = use_signal(|| initial_registry);
     let typeahead_sig = use_signal(|| TypeaheadBuffer::new(TypeaheadConfig::SELECT));
     let last_key_timestamp_ms_sig = use_signal(|| 0.0);
+    let position_sig = use_signal(|| SelectPosition::Popper);
+    let item_aligned_position_sig = use_signal(|| None::<ItemAlignedPosition>);
+    let last_open_was_touch_slot = use_hook(|| CopyValue::new(false));
+    let trigger_opened_on_pointer_down_slot = use_hook(|| CopyValue::new(false));
+    let value_id_sig = use_signal(|| None::<String>);
     let preferred_side_sig = use_signal(|| PlacementSide::Bottom);
     let preferred_align_sig = use_signal(|| PlacementAlign::Start);
     let side_offset_sig = use_signal(|| 4.0);
@@ -500,11 +524,17 @@ fn use_select_runtime_inner(
 
     let floating = use_floating_layer(is_open && should_render && !is_static, floating_spec, None);
     let presence_state = presence.state();
+    let mut aligned_for_clear = item_aligned_position_sig;
     use_effect(use_reactive(
         (&is_open, &presence_state),
         move |(open_now, p_state)| {
             if !open_now && p_state == PresenceState::Unmounted {
                 floating.clear();
+                if aligned_for_clear.try_peek().is_ok_and(|v| v.is_some())
+                    && let Ok(mut w) = aligned_for_clear.try_write()
+                {
+                    *w = None;
+                }
             }
         },
     ));
@@ -647,10 +677,16 @@ fn use_select_runtime_inner(
         disabled: disabled_sig,
         highlighted_value: highlighted_value_sig,
         initial_highlight_pending: initial_highlight_pending_sig,
+        initial_highlight_target: initial_highlight_target_slot,
         items: items_sig,
         registry: registry_sig,
         typeahead: typeahead_sig,
         last_key_timestamp_ms: last_key_timestamp_ms_sig,
+        position: position_sig,
+        item_aligned_position: item_aligned_position_sig,
+        last_open_was_touch: last_open_was_touch_slot,
+        trigger_opened_on_pointer_down: trigger_opened_on_pointer_down_slot,
+        value_id: value_id_sig,
         preferred_side: preferred_side_sig,
         preferred_align: preferred_align_sig,
         side_offset: side_offset_sig,
@@ -738,10 +774,16 @@ impl SelectRuntime {
             disabled: Signal::new(select.is_disabled()),
             highlighted_value: Signal::new(None),
             initial_highlight_pending: Signal::new(false),
+            initial_highlight_target: CopyValue::new(SelectInitialHighlightTarget::SelectedOnly),
             items: Signal::new(select.items().to_vec()),
             registry: Signal::new(initial_registry),
             typeahead: Signal::new(TypeaheadBuffer::new(TypeaheadConfig::SELECT)),
             last_key_timestamp_ms: Signal::new(0.0),
+            position: Signal::new(SelectPosition::Popper),
+            item_aligned_position: Signal::new(None),
+            last_open_was_touch: CopyValue::new(false),
+            trigger_opened_on_pointer_down: CopyValue::new(false),
+            value_id: Signal::new(None),
             preferred_side: Signal::new(PlacementSide::Bottom),
             preferred_align: Signal::new(PlacementAlign::Start),
             side_offset: Signal::new(4.0),
@@ -865,6 +907,261 @@ impl SelectRuntime {
         };
         let mut sig = self.state.viewport_id;
         sync_signal(&mut sig, normalized);
+    }
+
+    pub fn value_id(&self) -> Option<String> {
+        self.state.value_id.read().clone()
+    }
+
+    pub fn set_value_id(&self, id: Option<String>) {
+        let mut sig = self.state.value_id;
+        sync_signal(&mut sig, id);
+    }
+
+    pub fn position(&self) -> SelectPosition {
+        *self.state.position.read()
+    }
+
+    pub fn set_position(&self, position: SelectPosition) {
+        let mut sig = self.state.position;
+        sync_signal(&mut sig, position);
+        if position.is_popper() {
+            self.set_item_aligned_position(None);
+        }
+    }
+
+    pub fn item_aligned_position(&self) -> Option<ItemAlignedPosition> {
+        *self.state.item_aligned_position.read()
+    }
+
+    pub fn set_item_aligned_position(&self, pos: Option<ItemAlignedPosition>) {
+        let mut sig = self.state.item_aligned_position;
+        let should_write = match (sig.try_peek().ok().and_then(|g| *g), pos) {
+            (None, None) => false,
+            (Some(prev), Some(next)) => {
+                prev.fell_back_to_popper != next.fell_back_to_popper
+                    || (prev.top - next.top).abs() > 0.5
+                    || (prev.left - next.left).abs() > 0.5
+                    || (prev.min_width - next.min_width).abs() > 0.5
+                    || (prev.height - next.height).abs() > 0.5
+                    || (prev.scroll_top - next.scroll_top).abs() > 0.5
+            }
+            _ => true,
+        };
+        if should_write && let Ok(mut w) = sig.try_write() {
+            *w = pos;
+        }
+    }
+
+    pub(crate) fn set_last_open_was_touch(&self, is_touch: bool) {
+        let mut slot = self.state.last_open_was_touch;
+        if let Ok(mut w) = slot.try_write() {
+            *w = is_touch;
+        }
+    }
+
+    pub(crate) fn last_open_was_touch(&self) -> bool {
+        self.state
+            .last_open_was_touch
+            .try_read()
+            .map(|v| *v)
+            .unwrap_or(false)
+    }
+
+    pub(crate) fn set_trigger_opened_on_pointer_down(&self, handled: bool) {
+        let mut slot = self.state.trigger_opened_on_pointer_down;
+        if let Ok(mut w) = slot.try_write() {
+            *w = handled;
+        }
+    }
+
+    pub(crate) fn take_trigger_opened_on_pointer_down(&self) -> bool {
+        let mut slot = self.state.trigger_opened_on_pointer_down;
+        slot.try_write()
+            .map(|mut w| {
+                let prev = *w;
+                *w = false;
+                prev
+            })
+            .unwrap_or(false)
+    }
+
+    pub(crate) fn set_initial_highlight_target(&self, target: SelectInitialHighlightTarget) {
+        let mut slot = self.state.initial_highlight_target;
+        if let Ok(mut w) = slot.try_write() {
+            *w = target;
+        }
+    }
+
+    pub(crate) fn initial_highlight_target(&self) -> SelectInitialHighlightTarget {
+        self.state
+            .initial_highlight_target
+            .try_read()
+            .map(|v| *v)
+            .unwrap_or(SelectInitialHighlightTarget::SelectedOnly)
+    }
+
+    fn item_aligned_target_item_id(&self, content_id: &str) -> Option<String> {
+        let current_val = match self.select.read().mode() {
+            SelectMode::Single => self.value(),
+            SelectMode::Multiple => self.values().first().cloned(),
+        };
+        if let Some(val) = current_val.filter(|v| !v.is_empty()) {
+            let id = self.relationships().item_id(&val);
+            if crate::foundation::browser::get_element_client_rect(&id)
+                .is_some_and(|r| r.height > 0.0)
+            {
+                return Some(id);
+            }
+        }
+        {
+            let reg = self.state.registry.read();
+            for item in reg.active_items() {
+                if !item.disabled
+                    && crate::foundation::browser::get_element_client_rect(&item.id)
+                        .is_some_and(|r| r.height > 0.0)
+                {
+                    return Some(item.id.clone());
+                }
+            }
+            for item in reg.active_items() {
+                if crate::foundation::browser::get_element_client_rect(&item.id)
+                    .is_some_and(|r| r.height > 0.0)
+                {
+                    return Some(item.id.clone());
+                }
+            }
+        }
+        {
+            let items = self.state.items.read();
+            for item in items.iter().filter(|i| !i.disabled) {
+                let id = self.relationships().item_id(&item.value);
+                if crate::foundation::browser::get_element_client_rect(&id)
+                    .is_some_and(|r| r.height > 0.0)
+                {
+                    return Some(id);
+                }
+            }
+        }
+        oxidase::dom::document()
+            .element_by_id(content_id)
+            .and_then(|content| {
+                content
+                    .query_selector("[role='option']:not([aria-disabled='true'])")
+                    .or_else(|| content.query_selector("[role='option']"))
+            })
+            .and_then(|el| el.get_attribute("id"))
+    }
+
+    /// Measures trigger, value, content, viewport, and selected (or first) item rects and computes
+    /// Radix-style [`SelectPosition::ItemAligned`] placement with clean Popper fallback.
+    pub fn compute_and_apply_item_aligned_position(
+        &self,
+        content_id: &str,
+    ) -> ItemAlignedPosition {
+        let fallback = ItemAlignedPosition {
+            top: 0.0,
+            left: 0.0,
+            min_width: 0.0,
+            height: 0.0,
+            scroll_top: 0.0,
+            fell_back_to_popper: true,
+        };
+        if self.last_open_was_touch() {
+            self.set_item_aligned_position(Some(fallback));
+            return fallback;
+        }
+
+        let anchor_id = self
+            .custom_anchor()
+            .unwrap_or_else(|| self.current_trigger_id());
+        let Some(trigger_rect) = crate::foundation::browser::get_element_client_rect(&anchor_id)
+        else {
+            self.set_item_aligned_position(Some(fallback));
+            return fallback;
+        };
+        let Some(content_rect) = crate::foundation::browser::get_element_client_rect(content_id)
+        else {
+            self.set_item_aligned_position(Some(fallback));
+            return fallback;
+        };
+
+        let target_item_id = self.item_aligned_target_item_id(content_id);
+        let selected_item_rect = target_item_id
+            .as_deref()
+            .and_then(crate::foundation::browser::get_element_client_rect);
+
+        let raw_value_rect = self
+            .value_id()
+            .as_deref()
+            .and_then(crate::foundation::browser::get_element_client_rect)
+            .filter(|r| r.width > 0.0 && r.height > 0.0);
+        let raw_item_text_rect = target_item_id
+            .as_deref()
+            .map(|id| format!("{id}-text"))
+            .and_then(|tid| crate::foundation::browser::get_element_client_rect(&tid))
+            .filter(|r| r.width > 0.0 && r.height > 0.0);
+        // Only pair text-to-text horizontal alignment when BOTH value and item-text rects exist;
+        // otherwise align trigger rect cleanly with selected item rect.
+        let (value_rect, selected_item_text_rect) = match (raw_value_rect, raw_item_text_rect) {
+            (Some(vr), Some(itr)) => (Some(vr), Some(itr)),
+            _ => (None, None),
+        };
+
+        let vp_id = self.current_viewport_id();
+        let viewport_rect = crate::foundation::browser::get_element_client_rect(&vp_id)
+            .filter(|r| r.width > 0.0 && r.height > 0.0);
+        let scroll_metrics = crate::foundation::browser::get_element_scroll_metrics(&vp_id);
+        let scroll_top_now = scroll_metrics.as_ref().map(|m| m.scroll_top).unwrap_or(0.0);
+        let viewport_scroll_height = scroll_metrics
+            .as_ref()
+            .map(|m| m.scroll_height)
+            .filter(|h| *h > 0.0)
+            .or_else(|| viewport_rect.map(|vp| vp.height))
+            .unwrap_or(content_rect.height);
+
+        let chrome_top = viewport_rect
+            .map(|vp| (vp.top() - content_rect.top()).max(0.0))
+            .unwrap_or(0.0);
+        let chrome_bottom = viewport_rect
+            .map(|vp| (content_rect.bottom() - vp.bottom()).max(0.0))
+            .unwrap_or(0.0);
+        let selected_item_offset_top = match (selected_item_rect, viewport_rect) {
+            (Some(item), Some(vp)) => (item.top() - vp.top() + scroll_top_now).max(0.0),
+            (Some(item), None) => (item.top() - content_rect.top()).max(0.0),
+            _ => 0.0,
+        };
+
+        let (window_width, window_height) = oxidase::dom::document().inner_size();
+        let direction = *self.state.dir.read();
+        let aligned = compute_item_aligned_position(&ItemAlignedPositionInput {
+            trigger_rect,
+            value_rect,
+            content_rect,
+            selected_item_rect,
+            selected_item_text_rect,
+            viewport_scroll_height,
+            selected_item_offset_top,
+            content_border_top: chrome_top,
+            content_padding_top: 0.0,
+            content_padding_bottom: 0.0,
+            content_border_bottom: chrome_bottom,
+            window_width,
+            window_height,
+            content_margin: SELECT_ITEM_ALIGNED_CONTENT_MARGIN,
+            direction,
+        });
+
+        self.set_item_aligned_position(Some(aligned));
+        if !aligned.fell_back_to_popper && aligned.scroll_top > 0.5 {
+            crate::foundation::browser::set_element_scroll_position(
+                &vp_id,
+                0.0,
+                aligned.scroll_top,
+            );
+            self.sync_viewport_scroll_state();
+        }
+        aligned
     }
 
     pub fn can_scroll_up(&self) -> bool {
@@ -1111,6 +1408,7 @@ impl SelectRuntime {
     }
 
     pub(crate) fn resolve_initial_highlight(&self) -> Option<String> {
+        let target = self.initial_highlight_target();
         let current_val = match self.select.read().mode() {
             SelectMode::Single => self.value(),
             SelectMode::Multiple => self.values().first().cloned(),
@@ -1118,35 +1416,50 @@ impl SelectRuntime {
         let reg = self.state.registry.read();
 
         if !reg.ordered_item_ids.is_empty() {
-            return current_val
-                .as_ref()
-                .and_then(|value| {
-                    reg.active_items()
-                        .find(|item| item.value == value.as_str() && !item.disabled)
-                        .map(|item| item.value.clone())
-                })
-                .or_else(|| {
+            let selected = current_val.as_ref().and_then(|value| {
+                reg.active_items()
+                    .find(|item| item.value == value.as_str() && !item.disabled)
+                    .map(|item| item.value.clone())
+            });
+            return match target {
+                SelectInitialHighlightTarget::SelectedOnly => selected,
+                SelectInitialHighlightTarget::SelectedOrFirst => selected.or_else(|| {
                     reg.active_items()
                         .find(|item| !item.disabled)
                         .map(|item| item.value.clone())
-                });
+                }),
+                SelectInitialHighlightTarget::SelectedOrLast => selected.or_else(|| {
+                    reg.active_items()
+                        .filter(|item| !item.disabled)
+                        .last()
+                        .map(|item| item.value.clone())
+                }),
+            };
         }
 
         let items = self.state.items.read();
-        current_val
-            .as_ref()
-            .and_then(|value| {
-                items
-                    .iter()
-                    .find(|item| item.value == value.as_str() && !item.disabled)
-                    .map(|item| item.value.clone())
-            })
-            .or_else(|| {
+        let selected = current_val.as_ref().and_then(|value| {
+            items
+                .iter()
+                .find(|item| item.value == value.as_str() && !item.disabled)
+                .map(|item| item.value.clone())
+        });
+        match target {
+            SelectInitialHighlightTarget::SelectedOnly => selected,
+            SelectInitialHighlightTarget::SelectedOrFirst => selected.or_else(|| {
                 items
                     .iter()
                     .find(|item| !item.disabled)
                     .map(|item| item.value.clone())
-            })
+            }),
+            SelectInitialHighlightTarget::SelectedOrLast => selected.or_else(|| {
+                items
+                    .iter()
+                    .rev()
+                    .find(|item| !item.disabled)
+                    .map(|item| item.value.clone())
+            }),
+        }
     }
 
     pub fn preferred_side(&self) -> PlacementSide {
@@ -1470,6 +1783,9 @@ impl SelectRuntime {
 
         self.clear_pressed_item();
         self.set_suppress_next_click(false);
+        self.set_trigger_opened_on_pointer_down(false);
+        self.set_last_open_was_touch(false);
+        self.set_initial_highlight_target(SelectInitialHighlightTarget::SelectedOnly);
 
         if restore_focus {
             self.trigger_close_auto_focus();
@@ -1485,15 +1801,34 @@ impl SelectRuntime {
     }
 
     pub fn open_dropdown(&self) {
+        self.set_initial_highlight_target(SelectInitialHighlightTarget::SelectedOnly);
         let _ = self.open_dropdown_with_context(ChangeContext::new(
             ChangeReason::Activation,
             ChangeSource::Mouse,
         ));
     }
 
+    pub fn open_dropdown_keyboard(&self, prefer_last: bool) {
+        self.set_last_open_was_touch(false);
+        self.set_initial_highlight_target(if prefer_last {
+            SelectInitialHighlightTarget::SelectedOrLast
+        } else {
+            SelectInitialHighlightTarget::SelectedOrFirst
+        });
+        let _ = self.open_dropdown_with_context(ChangeContext::new(
+            ChangeReason::Activation,
+            ChangeSource::Keyboard,
+        ));
+    }
+
     pub(crate) fn open_dropdown_with_context(&self, ctx: ChangeContext) -> ChangeOutcome {
         if self.is_disabled() || self.is_open() {
             return ChangeOutcome::Unchanged;
+        }
+        if ctx.source == ChangeSource::Keyboard
+            && self.initial_highlight_target() == SelectInitialHighlightTarget::SelectedOnly
+        {
+            self.set_initial_highlight_target(SelectInitialHighlightTarget::SelectedOrFirst);
         }
 
         if let Some(open_ctl) = self.state.open_ctl {
@@ -1655,13 +1990,26 @@ impl SelectRuntime {
         if let Ok(new_order) =
             crate::foundation::browser::query_descendant_order(content_id, &candidate_refs)
         {
-            let dom_first_value = if current_val.is_none() {
-                oxidase::dom::document()
-                    .element_by_id(content_id)
-                    .and_then(|content| {
-                        content.query_selector("[role='option']:not([aria-disabled='true'])")
-                    })
-                    .and_then(|item| item.get_attribute("data-value"))
+            let target = self.initial_highlight_target();
+            let dom_fallback_value = if current_val.is_none() {
+                match target {
+                    SelectInitialHighlightTarget::SelectedOnly => None,
+                    SelectInitialHighlightTarget::SelectedOrFirst => oxidase::dom::document()
+                        .element_by_id(content_id)
+                        .and_then(|content| {
+                            content.query_selector("[role='option']:not([aria-disabled='true'])")
+                        })
+                        .and_then(|item| item.get_attribute("data-value")),
+                    SelectInitialHighlightTarget::SelectedOrLast => oxidase::dom::document()
+                        .element_by_id(content_id)
+                        .and_then(|content| {
+                            content
+                                .query_selector_all("[role='option']:not([aria-disabled='true'])")
+                                .into_iter()
+                                .last()
+                        })
+                        .and_then(|item| item.get_attribute("data-value")),
+                }
             } else {
                 None
             };
@@ -1679,12 +2027,15 @@ impl SelectRuntime {
             } else {
                 None
             };
-            if self.is_open()
-                && *self.state.initial_highlight_pending.peek()
-                && let Some(value) = enabled_selected_value.or(dom_first_value)
-            {
-                self.set_highlighted(Some(value));
-                self.clear_initial_highlight_pending();
+            if self.is_open() && *self.state.initial_highlight_pending.peek() {
+                if let Some(value) = enabled_selected_value.or(dom_fallback_value) {
+                    self.set_highlighted(Some(value));
+                    self.clear_initial_highlight_pending();
+                } else if target == SelectInitialHighlightTarget::SelectedOnly
+                    && current_val.is_none()
+                {
+                    self.clear_initial_highlight_pending();
+                }
             }
 
             let registered_order: Vec<String> = {

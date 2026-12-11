@@ -1026,4 +1026,81 @@ mod native_tests {
             Some("")
         );
     }
+
+    #[test]
+    fn p4_dec_03_menubar_window_blur_policy() {
+        let _lock = NATIVE_TEST_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+
+        #[component]
+        fn MenubarBlurScenario(dismiss_on_window_blur: bool) -> Element {
+            rsx! {
+                div { style: "padding: 40px;",
+                    MenubarRoot {
+                        default_value: "file",
+                        dismiss_on_window_blur,
+                        MenubarMenu {
+                            value: "file",
+                            MenubarTrigger {
+                                id: "p4-mb-trigger",
+                                style: "width: 80px; height: 28px;",
+                                "File"
+                            }
+                            MenubarPortal {
+                                MenubarContent {
+                                    id: "p4-mb-content",
+                                    style: "width: 160px; background: white;",
+                                    MenubarItem { id: "p4-mb-item-1", "New Tab" }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+
+        // Default `dismiss_on_window_blur = false` stays open on window blur.
+        let mut harness = mount_native_scenario_with_props(
+            MenubarBlurScenario,
+            MenubarBlurScenarioProps {
+                dismiss_on_window_blur: false,
+            },
+        );
+        advance_frame_and_pump(&mut harness, 0.02);
+        assert_eq!(
+            harness.attr("#p4-mb-trigger", "data-state").as_deref(),
+            Some("open")
+        );
+        oxidase::dom::document().dispatch_window_blur();
+        drain_polls_and_resolve(&mut harness);
+        assert_eq!(
+            harness.attr("#p4-mb-trigger", "data-state").as_deref(),
+            Some("open"),
+            "Default MenubarRoot (dismiss_on_window_blur = false) must stay open on window blur"
+        );
+
+        // Opt-in `dismiss_on_window_blur = true` closes on window blur.
+        let mut harness_opt_in = mount_native_scenario_with_props(
+            MenubarBlurScenario,
+            MenubarBlurScenarioProps {
+                dismiss_on_window_blur: true,
+            },
+        );
+        advance_frame_and_pump(&mut harness_opt_in, 0.02);
+        assert_eq!(
+            harness_opt_in
+                .attr("#p4-mb-trigger", "data-state")
+                .as_deref(),
+            Some("open")
+        );
+        oxidase::dom::document().dispatch_window_blur();
+        drain_polls_and_resolve(&mut harness_opt_in);
+        advance_frame_and_pump(&mut harness_opt_in, 0.02);
+        assert_eq!(
+            harness_opt_in
+                .attr("#p4-mb-trigger", "data-state")
+                .as_deref(),
+            Some("closed"),
+            "MenubarRoot with dismiss_on_window_blur = true must close on window blur"
+        );
+    }
 }

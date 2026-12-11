@@ -978,12 +978,108 @@ pub fn DialogContent(props: DialogContentProps) -> Element {
         )
     });
 
+    let has_explicit_labelledby = aria_labelledby.is_some()
+        || attributes.iter().any(|attr| attr.name == "aria-labelledby");
+    let has_explicit_describedby = aria_describedby.is_some()
+        || attributes.iter().any(|attr| attr.name == "aria-describedby");
+    let mut applied_labelledby: CopyValue<Option<String>> = use_hook(|| CopyValue::new(None));
+    let mut applied_describedby: CopyValue<Option<String>> = use_hook(|| CopyValue::new(None));
+
+    // Sync `aria-labelledby` / `aria-describedby` from child `DialogTitle` / `DialogDescription`
+    // in a dedicated effect scope so mounting/unmounting title or description never dirties
+    // `DialogContent` or re-renders `{children}` (e.g. `CommandDialog` subtrees).
+    use_effect(use_reactive(
+        (
+            &should_render,
+            &content_id,
+            &has_explicit_labelledby,
+            &has_explicit_describedby,
+        ),
+        move |(rendered, cid, explicit_label, explicit_desc)| {
+            let title_val = ctx.title_id.read().clone();
+            let desc_val = ctx.description_id.read().clone();
+            if !rendered || cid.is_empty() {
+                if applied_labelledby.try_read().is_ok_and(|v| v.is_some()) {
+                    applied_labelledby.set(None);
+                }
+                if applied_describedby.try_read().is_ok_and(|v| v.is_some()) {
+                    applied_describedby.set(None);
+                }
+                return;
+            }
+            let Some(doc) = oxidase::dom::Document::current() else {
+                return;
+            };
+            let Some(el) = doc.element_by_id(&cid) else {
+                return;
+            };
+            if explicit_label {
+                if applied_labelledby.try_read().is_ok_and(|v| v.is_some()) {
+                    applied_labelledby.set(None);
+                }
+            } else {
+                match title_val {
+                    Some(val) if !val.is_empty() => {
+                        if el.get_attribute("aria-labelledby").as_deref() != Some(val.as_str()) {
+                            el.set_attribute("aria-labelledby", &val);
+                        }
+                        if applied_labelledby
+                            .try_read()
+                            .is_ok_and(|cur| cur.as_deref() != Some(val.as_str()))
+                        {
+                            applied_labelledby.set(Some(val));
+                        }
+                    }
+                    _ => {
+                        let had_applied = applied_labelledby
+                            .try_write()
+                            .ok()
+                            .and_then(|mut w| w.take())
+                            .is_some();
+                        if had_applied && el.get_attribute("aria-labelledby").is_some() {
+                            el.remove_attribute("aria-labelledby");
+                        }
+                    }
+                }
+            }
+            if explicit_desc {
+                if applied_describedby.try_read().is_ok_and(|v| v.is_some()) {
+                    applied_describedby.set(None);
+                }
+            } else {
+                match desc_val {
+                    Some(val) if !val.is_empty() => {
+                        if el.get_attribute("aria-describedby").as_deref() != Some(val.as_str()) {
+                            el.set_attribute("aria-describedby", &val);
+                        }
+                        if applied_describedby
+                            .try_read()
+                            .is_ok_and(|cur| cur.as_deref() != Some(val.as_str()))
+                        {
+                            applied_describedby.set(Some(val));
+                        }
+                    }
+                    _ => {
+                        let had_applied = applied_describedby
+                            .try_write()
+                            .ok()
+                            .and_then(|mut w| w.take())
+                            .is_some();
+                        if had_applied && el.get_attribute("aria-describedby").is_some() {
+                            el.remove_attribute("aria-describedby");
+                        }
+                    }
+                }
+            }
+        },
+    ));
+
     if !should_render {
         return rsx! {};
     }
 
-    let labelledby = aria_labelledby.or_else(|| ctx.title_id.read().clone());
-    let describedby = aria_describedby.or_else(|| ctx.description_id.read().clone());
+    let labelledby = aria_labelledby.or_else(|| ctx.title_id.peek().clone());
+    let describedby = aria_describedby.or_else(|| ctx.description_id.peek().clone());
     let role = content.role();
     let aria_modal = if content.aria_modal() {
         "true"
@@ -1103,15 +1199,25 @@ pub fn DialogTitle(props: DialogTitleProps) -> Element {
         children,
     } = props;
     let mut ctx = use_context::<DialogContext>();
-    let title_id = id.unwrap_or_else(|| ctx.runtime.read().title().id().to_string());
+    let title_id = id.unwrap_or_else(|| ctx.runtime.peek().title().id().to_string());
     if ctx.title_id.peek().as_deref() != Some(title_id.as_str()) {
         ctx.title_id.set(Some(title_id.clone()));
     }
-    let tid_drop = title_id.clone();
+    let mut tid_drop = use_hook(|| CopyValue::new(title_id.clone()));
+    if tid_drop
+        .try_read()
+        .is_ok_and(|cur| cur.as_str() != title_id.as_str())
+    {
+        tid_drop.set(title_id.clone());
+    }
     let mut title_sig = ctx.title_id;
     use_drop(move || {
-        if let Ok(mut sig) = title_sig.try_write()
-            && sig.as_deref() == Some(tid_drop.as_str())
+        let drop_id = tid_drop.try_read().map(|g| g.clone()).unwrap_or_default();
+        if title_sig
+            .try_peek()
+            .is_ok_and(|sig| sig.as_deref() == Some(drop_id.as_str()))
+            && let Ok(mut sig) = title_sig.try_write()
+            && sig.as_deref() == Some(drop_id.as_str())
         {
             *sig = None;
         }
@@ -1160,15 +1266,25 @@ pub fn DialogDescription(props: DialogDescriptionProps) -> Element {
         children,
     } = props;
     let mut ctx = use_context::<DialogContext>();
-    let desc_id = id.unwrap_or_else(|| ctx.runtime.read().description().id().to_string());
+    let desc_id = id.unwrap_or_else(|| ctx.runtime.peek().description().id().to_string());
     if ctx.description_id.peek().as_deref() != Some(desc_id.as_str()) {
         ctx.description_id.set(Some(desc_id.clone()));
     }
-    let did_drop = desc_id.clone();
+    let mut did_drop = use_hook(|| CopyValue::new(desc_id.clone()));
+    if did_drop
+        .try_read()
+        .is_ok_and(|cur| cur.as_str() != desc_id.as_str())
+    {
+        did_drop.set(desc_id.clone());
+    }
     let mut desc_sig = ctx.description_id;
     use_drop(move || {
-        if let Ok(mut sig) = desc_sig.try_write()
-            && sig.as_deref() == Some(did_drop.as_str())
+        let drop_id = did_drop.try_read().map(|g| g.clone()).unwrap_or_default();
+        if desc_sig
+            .try_peek()
+            .is_ok_and(|sig| sig.as_deref() == Some(drop_id.as_str()))
+            && let Ok(mut sig) = desc_sig.try_write()
+            && sig.as_deref() == Some(drop_id.as_str())
         {
             *sig = None;
         }

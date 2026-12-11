@@ -2,6 +2,7 @@ use std::borrow::Cow;
 use std::rc::Rc;
 
 use dioxus::core::AttributeValue;
+use dioxus::html::input_data::MouseButton;
 use dioxus::prelude::*;
 use ui_sdk::agent::{
     ActionDescriptor, ActionDispatch, AgentHints, AgentSurface, ComponentSnapshot, SnapshotValue,
@@ -612,9 +613,28 @@ pub fn SelectTrigger(props: SelectTriggerProps) -> Element {
         "onpointerdown",
         Some(EventHandler::new({
             let runtime = ctx.runtime.clone();
-            move |_evt: PointerEvent| {
-                if !is_dis && runtime.is_open() {
+            move |evt: PointerEvent| {
+                if is_dis {
+                    return;
+                }
+                let is_touch = evt.pointer_type() == "touch";
+                runtime.set_last_open_was_touch(is_touch);
+                if runtime.is_open() {
+                    runtime.set_trigger_opened_on_pointer_down(false);
                     runtime.mark_pointer_dismiss();
+                    return;
+                }
+                let is_primary_mouse = evt.pointer_type() == "mouse"
+                    && evt
+                        .trigger_button()
+                        .is_none_or(|b| b == MouseButton::Primary)
+                    && !evt.modifiers().ctrl();
+                if is_primary_mouse {
+                    evt.prevent_default();
+                    runtime.set_trigger_opened_on_pointer_down(true);
+                    runtime.open_dropdown();
+                } else {
+                    runtime.set_trigger_opened_on_pointer_down(false);
                 }
             }
         })),
@@ -625,9 +645,13 @@ pub fn SelectTrigger(props: SelectTriggerProps) -> Element {
         Some(EventHandler::new({
             let runtime = ctx.runtime.clone();
             move |_evt: MouseEvent| {
-                if !is_dis {
-                    runtime.toggle_open();
+                if is_dis {
+                    return;
                 }
+                if runtime.take_trigger_opened_on_pointer_down() {
+                    return;
+                }
+                runtime.toggle_open();
             }
         })),
     );
@@ -802,8 +826,32 @@ pub fn SelectValue(props: SelectValueProps) -> Element {
         text_content
     };
 
+    let resolved_value_id = id
+        .filter(|s| !s.trim().is_empty())
+        .unwrap_or_else(|| format!("{}-value", ctx.runtime.relationships().root_id()));
+    ctx.runtime.set_value_id(Some(resolved_value_id.clone()));
+    let mut owned_value_id = use_hook(|| CopyValue::new(resolved_value_id.clone()));
+    if owned_value_id
+        .try_read()
+        .is_ok_and(|cur| *cur != resolved_value_id)
+    {
+        owned_value_id.set(resolved_value_id.clone());
+    }
+    let drop_val_rt = ctx.runtime.clone();
+    use_drop(move || {
+        if let Ok(owned) = owned_value_id.try_read()
+            && drop_val_rt
+                .state
+                .value_id
+                .try_peek()
+                .is_ok_and(|cur| cur.as_deref() == Some(owned.as_str()))
+        {
+            drop_val_rt.set_value_id(None);
+        }
+    });
+
     let mut base = Vec::with_capacity(2);
-    push_attr_opt(&mut base, "id", id);
+    base.push(Attribute::new("id", resolved_value_id, None, false));
     base.push(Attribute::new(
         "data-placeholder",
         if is_empty { "true" } else { "false" },

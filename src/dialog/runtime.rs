@@ -687,16 +687,18 @@ impl DialogRuntime {
     pub fn register_overlay_id(&self, id: impl Into<String>) {
         let mut overlay_id = self.state.overlay_id;
         let id = id.into();
-        if overlay_id.peek().as_deref() != Some(id.as_str()) {
-            overlay_id.set(Some(id));
+        let desired = (id != self.dialog.relationships().overlay_id()).then_some(id);
+        if *overlay_id.peek() != desired {
+            overlay_id.set(desired);
         }
     }
 
     pub fn register_content_id(&self, id: impl Into<String>) {
         let mut content_id = self.state.content_id;
         let id = id.into();
-        if content_id.peek().as_deref() != Some(id.as_str()) {
-            content_id.set(Some(id.clone()));
+        let desired = (id != self.dialog.relationships().content_id()).then(|| id.clone());
+        if *content_id.peek() != desired {
+            content_id.set(desired);
         }
         self.state.dismiss_layer.rename_layer_id(&id);
         self.state.focus_scope.rename_container_id(&id);
@@ -704,7 +706,10 @@ impl DialogRuntime {
 
     pub fn unregister_content_id(&self, id: &str) {
         let mut content_id = self.state.content_id;
-        if let Ok(mut current) = content_id.try_write()
+        if content_id
+            .try_peek()
+            .is_ok_and(|cur| cur.as_deref() == Some(id))
+            && let Ok(mut current) = content_id.try_write()
             && current.as_deref() == Some(id)
         {
             *current = None;
@@ -839,8 +844,9 @@ impl DialogRuntime {
     pub fn register_trigger_id(&self, id: impl Into<String>) {
         let mut trigger_id = self.state.trigger_id;
         let id = id.into();
-        if trigger_id.peek().as_deref() != Some(id.as_str()) {
-            trigger_id.set(Some(id));
+        let desired = (id != self.dialog.relationships().trigger_id()).then_some(id);
+        if *trigger_id.peek() != desired {
+            trigger_id.set(desired);
         }
     }
 

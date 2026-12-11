@@ -74,6 +74,7 @@ pub struct MenuRootContext {
     pub open: Signal<bool>,
     pub on_open_change_complete: CopyValue<Option<EventHandler<bool>>>,
     pub modal: Signal<bool>,
+    pub dismiss_on_window_blur: Signal<bool>,
     pub dir: Signal<Direction>,
     pub loop_focus: Signal<bool>,
     pub trigger_id: Signal<String>,
@@ -137,6 +138,7 @@ impl MenuRootContext {
             open,
             on_open_change_complete: on_open_change_complete_slot,
             modal: use_signal(|| modal),
+            dismiss_on_window_blur: use_signal(|| false),
             dir: use_signal(|| dir),
             loop_focus: use_signal(|| loop_focus),
             trigger_id: use_signal(|| relationships.trigger_id().to_owned()),
@@ -1480,27 +1482,31 @@ pub fn use_menu_surface_lifecycle(surface: MenuSurfaceRuntime, root: MenuRootCon
     let mut focus_slot = surface.focus_scope;
     focus_slot.set(Some(focus_scope));
 
-    // 6. Window blur dismiss (`M-15`) via `WatcherSlot`
+    // 6. Window blur dismiss (`M-15`, opt-in via `dismiss_on_window_blur`; default `false` for shadcn-ui v4 parity)
     let blur_watcher = use_watcher_slot();
     {
         let blur_root = root.clone();
         let is_root_menu = !surface.is_submenu;
-        use_effect(use_reactive((&is_open,), move |(open_now,)| {
-            if is_root_menu && open_now {
-                let br = blur_root.clone();
-                blur_watcher.arm_with(move |_| {
-                    start_window_blur_monitor(move || {
-                        if let Some(bridge) = br.menubar_bridge.as_ref() {
-                            (bridge.close_menubar)();
-                        } else {
-                            br.close_menu_tree(false);
-                        }
-                    })
-                });
-            } else {
-                blur_watcher.clear();
-            }
-        }));
+        let dismiss_on_blur = *root.dismiss_on_window_blur.read();
+        use_effect(use_reactive(
+            (&is_open, &dismiss_on_blur),
+            move |(open_now, blur_enabled)| {
+                if is_root_menu && open_now && blur_enabled {
+                    let br = blur_root.clone();
+                    blur_watcher.arm_with(move |_| {
+                        start_window_blur_monitor(move || {
+                            if let Some(bridge) = br.menubar_bridge.as_ref() {
+                                (bridge.close_menubar)();
+                            } else {
+                                br.close_menu_tree(false);
+                            }
+                        })
+                    });
+                } else {
+                    blur_watcher.clear();
+                }
+            },
+        ));
     }
 
     // 7. Open/close focus transitions

@@ -78,27 +78,67 @@ fn select_initial_highlight_waits_for_pending_document_order_contract() {
     let mut dom = VirtualDom::new(|| rsx! {});
     dom.rebuild_in_place();
     dom.in_scope(ScopeId::APP, || {
-        for value in [Some("fast".to_string()), None] {
-            let scope = ScopeHandle::root("select-test").child("pending-document-order");
-            let select = Select::new(scope).with_value(value);
-            let runtime = SelectRuntime::new(select);
+        // 1. Selected value: pointer open resolves selected item once DOM order arrives.
+        let scope = ScopeHandle::root("select-test").child("pending-document-order-selected");
+        let select = Select::new(scope).with_value(Some("fast".to_string()));
+        let runtime = SelectRuntime::new(select);
 
-            runtime.open_dropdown();
-            runtime.register_item(SelectItemRegistration::new(
+        runtime.open_dropdown();
+        runtime.register_item(SelectItemRegistration::new(
+            "item-faster",
+            "faster",
+            "Faster",
+            false,
+        ));
+        runtime.register_item(SelectItemRegistration::new(
+            "item-fast",
+            "fast",
+            "Fast",
+            false,
+        ));
+        runtime.set_ordered_items(vec!["item-fast".to_string(), "item-faster".to_string()]);
+        assert_eq!(runtime.highlighted_value(), Some("fast".to_string()));
+
+        // 2. Unselected value + pointer open: keeps highlight None (no first-item auto-highlight).
+        let scope_ptr = ScopeHandle::root("select-test").child("pending-document-order-pointer");
+        let select_ptr = Select::new(scope_ptr).with_value(None);
+        let runtime_ptr = SelectRuntime::new(select_ptr);
+        runtime_ptr.open_dropdown();
+        runtime_ptr.register_item(SelectItemRegistration::new(
+            "item-faster",
+            "faster",
+            "Faster",
+            false,
+        ));
+        runtime_ptr.register_item(SelectItemRegistration::new(
+            "item-fast",
+            "fast",
+            "Fast",
+            false,
+        ));
+        runtime_ptr.set_ordered_items(vec!["item-fast".to_string(), "item-faster".to_string()]);
+        assert_eq!(runtime_ptr.highlighted_value(), None);
+
+        // 3. Unselected value + keyboard ArrowDown/ArrowUp open: resolves first/last in DOM order.
+        for (prefer_last, expected) in [(false, "fast"), (true, "faster")] {
+            let scope_kb = ScopeHandle::root("select-test").child("pending-document-order-kb");
+            let select_kb = Select::new(scope_kb).with_value(None);
+            let runtime_kb = SelectRuntime::new(select_kb);
+            runtime_kb.open_dropdown_keyboard(prefer_last);
+            runtime_kb.register_item(SelectItemRegistration::new(
                 "item-faster",
                 "faster",
                 "Faster",
                 false,
             ));
-            runtime.register_item(SelectItemRegistration::new(
+            runtime_kb.register_item(SelectItemRegistration::new(
                 "item-fast",
                 "fast",
                 "Fast",
                 false,
             ));
-            runtime.set_ordered_items(vec!["item-fast".to_string(), "item-faster".to_string()]);
-
-            assert_eq!(runtime.highlighted_value(), Some("fast".to_string()));
+            runtime_kb.set_ordered_items(vec!["item-fast".to_string(), "item-faster".to_string()]);
+            assert_eq!(runtime_kb.highlighted_value().as_deref(), Some(expected));
         }
     });
 }

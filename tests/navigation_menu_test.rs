@@ -1294,9 +1294,9 @@ mod native_tests {
             "Frame-0 unmeasured viewport must hold data-starting-style"
         );
         assert_eq!(
-            harness.attr("#p2-nm-viewport", "data-instant"),
-            None,
-            "Frame-0 unmeasured viewport must not emit data-instant before size commits"
+            harness.attr("#p2-nm-viewport", "data-instant").as_deref(),
+            Some(""),
+            "Frame-0 unmeasured viewport must emit data-instant to suppress initial size transition"
         );
 
         // (b-1) Frame 1 (None -> Some(220, 110)): emits data-instant="" + visibility: visible + pointer-events: auto + measured vars.
@@ -1387,6 +1387,144 @@ mod native_tests {
             harness.attr("#p2-nm-viewport", "data-instant"),
             None,
             "Active content resize (Some -> Some) must NOT emit data-instant"
+        );
+    }
+
+    #[test]
+    fn p4_navigation_menu_viewport_mid_exit_reopen_suppresses_starting_style() {
+        let _lock = NATIVE_TEST_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+
+        #[component]
+        fn NavViewportMidExitScenario() -> Element {
+            rsx! {
+                style {
+                    "#p4-nm-viewport {{ background: white; transition: opacity 200ms ease; }} #p4-nm-viewport[data-ending-style] {{ opacity: 0; }}"
+                }
+                div { style: "padding: 20px;",
+                    NavigationMenuRoot {
+                        id: "p4-nm-root",
+                        activation_mode: NavigationMenuActivationMode::Manual,
+                        NavigationMenuList {
+                            id: "p4-nm-list",
+                            style: "display: flex; flex-direction: row; gap: 12px; list-style: none; padding: 0; margin: 0;",
+                            NavigationMenuItem {
+                                value: Some("one".to_string()),
+                                NavigationMenuTrigger {
+                                    id: "p4-nm-trig-one",
+                                    style: "box-sizing: border-box; width: 90px; height: 28px;",
+                                    "One"
+                                }
+                                NavigationMenuContent {
+                                    id: "p4-nm-content-one",
+                                    style: "box-sizing: border-box; width: 220px; height: 110px;",
+                                    NavigationMenuLink {
+                                        id: "p4-nm-link-one",
+                                        href: "#one",
+                                        "One Link"
+                                    }
+                                }
+                            }
+                        }
+                        NavigationMenuViewport {
+                            id: "p4-nm-viewport",
+                        }
+                    }
+                }
+            }
+        }
+
+        let mut harness = mount_native_scenario(NavViewportMidExitScenario);
+        assert!(harness.query("#p4-nm-viewport").is_none());
+
+        // 1. Open and settle (Frame 0 -> Frame 1 -> Frame 2).
+        click_and_pump(&mut harness, "#p4-nm-trig-one");
+        advance_frame_and_pump(&mut harness, 0.02);
+        assert!(harness.query("#p4-nm-viewport").is_some());
+        assert_eq!(
+            harness.attr("#p4-nm-viewport", "data-state").as_deref(),
+            Some("open")
+        );
+        assert_eq!(harness.attr("#p4-nm-viewport", "data-starting-style"), None);
+        assert_eq!(harness.attr("#p4-nm-viewport", "data-instant"), None);
+
+        // 2. Close via Escape -> enters Suspended exit transition (still mounted with data-ending-style).
+        send_key_and_pump(&mut harness, Key::Named(NamedKey::Escape), Code::Escape);
+        assert!(
+            harness.query("#p4-nm-viewport").is_some(),
+            "Viewport must stay mounted during exit transition"
+        );
+        assert_eq!(
+            harness.attr("#p4-nm-viewport", "data-state").as_deref(),
+            Some("closed")
+        );
+        assert_eq!(
+            harness
+                .attr("#p4-nm-viewport", "data-ending-style")
+                .as_deref(),
+            Some(""),
+            "Closing viewport must emit data-ending-style while exiting"
+        );
+
+        // 3. Reopen mid-exit before transition completes -> MUST NOT snap back to data-starting-style or data-instant.
+        let (tx, ty) = harness.center_of("#p4-nm-trig-one");
+        let ptr = blitz_test_harness::mouse_pointer_event(tx, ty);
+        harness.dispatch(blitz_traits::events::UiEvent::untimed(
+            blitz_traits::events::UiEventData::PointerDown(ptr.clone()),
+        ));
+        harness.dispatch(blitz_traits::events::UiEvent::untimed(
+            blitz_traits::events::UiEventData::PointerUp(ptr),
+        ));
+        drain_polls_and_resolve(&mut harness);
+
+        assert_eq!(
+            harness.attr("#p4-nm-viewport", "data-state").as_deref(),
+            Some("open")
+        );
+        assert_eq!(
+            harness.attr("#p4-nm-viewport", "data-starting-style"),
+            None,
+            "Mid-exit reopen must suppress data-starting-style so CSS transition reverses smoothly"
+        );
+        assert_eq!(
+            harness.attr("#p4-nm-viewport", "data-ending-style"),
+            None,
+            "Mid-exit reopen must clear data-ending-style"
+        );
+        assert_eq!(
+            harness.attr("#p4-nm-viewport", "data-instant"),
+            None,
+            "Mid-exit reopen with retained size must not emit data-instant"
+        );
+
+        // 4. Close fully past transition duration -> unmounts, then fresh reopen emits data-starting-style + data-instant on Frame 0 again.
+        advance_frame_and_pump(&mut harness, 0.02);
+        send_key_and_pump(&mut harness, Key::Named(NamedKey::Escape), Code::Escape);
+        advance_frame_and_pump(&mut harness, 0.30);
+        assert!(
+            harness.query("#p4-nm-viewport").is_none(),
+            "Viewport must unmount once exit transition finishes"
+        );
+
+        let (tx, ty) = harness.center_of("#p4-nm-trig-one");
+        let ptr2 = blitz_test_harness::mouse_pointer_event(tx, ty);
+        harness.dispatch(blitz_traits::events::UiEvent::untimed(
+            blitz_traits::events::UiEventData::PointerDown(ptr2.clone()),
+        ));
+        harness.dispatch(blitz_traits::events::UiEvent::untimed(
+            blitz_traits::events::UiEventData::PointerUp(ptr2),
+        ));
+        drain_polls_and_resolve(&mut harness);
+        assert_eq!(
+            harness
+                .attr("#p4-nm-viewport", "data-starting-style")
+                .as_deref(),
+            Some(""),
+            "Fresh open after full close must restore Frame-0 data-starting-style"
+        );
+        assert_eq!(
+            harness.attr("#p4-nm-viewport", "data-instant").as_deref(),
+            Some(""),
+            "Fresh open after full close must emit Frame-0 data-instant"
         );
     }
 }

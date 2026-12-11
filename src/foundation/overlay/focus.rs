@@ -77,11 +77,36 @@ pub struct ModalLayerHandle {
     scroll_lock_held: CopyValue<bool>,
     pointer_lock_held: CopyValue<bool>,
     lock_id: CopyValue<String>,
+    pending_teleports: CopyValue<usize>,
 }
 
 impl ModalLayerHandle {
     pub fn should_force_pointer_events_auto(&self) -> bool {
         is_modal_pointer_lock_active()
+    }
+
+    pub(crate) fn increment_pending_teleports(&self) {
+        if !self.alive.try_read().map(|g| *g).unwrap_or(false) {
+            return;
+        }
+        let mut slot = self.pending_teleports;
+        if let Ok(mut w) = slot.try_write() {
+            *w = w.saturating_add(1);
+        }
+    }
+
+    pub(crate) fn decrement_pending_teleports(&self) {
+        let mut slot = self.pending_teleports;
+        if let Ok(mut w) = slot.try_write() {
+            *w = w.saturating_sub(1);
+        }
+    }
+
+    pub(crate) fn has_pending_teleports(&self) -> bool {
+        self.pending_teleports
+            .try_read()
+            .map(|g| *g > 0)
+            .unwrap_or(false)
     }
 
     /// Releases only the external DOM shield guard, preserving scroll and pointer locks.
@@ -95,7 +120,7 @@ impl ModalLayerHandle {
     pub(crate) fn reshield_sync(&self) {
         let is_alive = self.alive.try_read().map(|g| *g).unwrap_or(false);
         let is_active = self.active.try_read().map(|g| *g).unwrap_or(false);
-        if !is_alive || !is_active {
+        if !is_alive || !is_active || self.has_pending_teleports() {
             return;
         }
         let Ok(cur_cfg) = self.config.try_read().map(|g| g.clone()) else {
@@ -160,6 +185,18 @@ impl ModalLayerHandle {
 pub(crate) struct PortalTeleportReshieldContext(pub(crate) Rc<Vec<ModalLayerHandle>>);
 
 impl PortalTeleportReshieldContext {
+    pub(crate) fn increment_pending_teleports(&self) {
+        for handle in self.0.iter() {
+            handle.increment_pending_teleports();
+        }
+    }
+
+    pub(crate) fn decrement_pending_teleports(&self) {
+        for handle in self.0.iter() {
+            handle.decrement_pending_teleports();
+        }
+    }
+
     pub(crate) fn release_all_sync(&self) {
         for handle in self.0.iter().rev() {
             handle.release_shield_sync();
@@ -183,6 +220,7 @@ pub fn use_modal_layer(active: bool, config: ModalLayerConfig) -> ModalLayerHand
     let scroll_lock_held = use_hook(|| CopyValue::new(false));
     let mut pointer_lock_held = use_hook(|| CopyValue::new(false));
     let mut lock_id_slot = use_hook(|| CopyValue::new(config.lock_id.clone()));
+    let pending_teleports = use_hook(|| CopyValue::new(0usize));
 
     if active_slot.try_read().is_ok_and(|cur| *cur != active) {
         active_slot.set(active);
@@ -222,6 +260,7 @@ pub fn use_modal_layer(active: bool, config: ModalLayerConfig) -> ModalLayerHand
         scroll_lock_held,
         pointer_lock_held,
         lock_id: lock_id_slot,
+        pending_teleports,
     };
 
     let parent = use_hook(|| try_consume_context::<PortalTeleportReshieldContext>());
@@ -257,24 +296,9 @@ pub fn use_modal_layer(active: bool, config: ModalLayerConfig) -> ModalLayerHand
                 return;
             }
 
-            if let Some(mode) = cur_cfg.shield_policy.to_shield_mode() {
-                let keep_refs: Vec<&str> = cur_cfg
-                    .keep_ids
-                    .iter()
-                    .filter(|id| !id.is_empty())
-                    .map(String::as_str)
-                    .collect();
-                let old = shield_slot.try_write().ok().and_then(|mut w| w.take());
-                drop(old);
-                let next_guard = shield_external_dom(&keep_refs, mode);
-                if let Ok(mut w) = shield_slot.try_write() {
-                    *w = Some(next_guard);
-                }
-            } else {
-                let old = shield_slot.try_write().ok().and_then(|mut w| w.take());
-                drop(old);
-            }
-
+            // Acquire or release scroll lock BEFORE mutating external DOM shield attributes
+            // so Web `getComputedStyle` + `documentElement.clientWidth` scrollbar measurement
+            // runs on a clean layout tree without triggering a forced synchronous layout.
             if cur_cfg.prevent_scroll && !cur_cfg.lock_id.is_empty() {
                 acquire_scroll_lock_with_options(
                     &cur_cfg.lock_id,
@@ -295,6 +319,29 @@ pub fn use_modal_layer(active: bool, config: ModalLayerConfig) -> ModalLayerHand
                 if was_held && !cur_cfg.lock_id.is_empty() {
                     release_scroll_lock(&cur_cfg.lock_id, None);
                 }
+            }
+
+            if let Some(mode) = cur_cfg.shield_policy.to_shield_mode() {
+                // Defer initial shielding while an enclosing portal is scheduled to teleport
+                // during this same effect flush so `shield_external_dom` runs once at top level
+                // (`body` / `#main`) instead of walking the pre-teleport tree and reshielding.
+                if !handle.has_pending_teleports() {
+                    let keep_refs: Vec<&str> = cur_cfg
+                        .keep_ids
+                        .iter()
+                        .filter(|id| !id.is_empty())
+                        .map(String::as_str)
+                        .collect();
+                    let old = shield_slot.try_write().ok().and_then(|mut w| w.take());
+                    drop(old);
+                    let next_guard = shield_external_dom(&keep_refs, mode);
+                    if let Ok(mut w) = shield_slot.try_write() {
+                        *w = Some(next_guard);
+                    }
+                }
+            } else {
+                let old = shield_slot.try_write().ok().and_then(|mut w| w.take());
+                drop(old);
             }
         },
     ));

@@ -1471,3 +1471,71 @@ fn test_command_item_optional_handler_toggle_vdom() {
     dom.in_scope(ScopeId::APP, || step.set(2));
     dom.render_immediate(&mut dioxus::core::NoOpMutations);
 }
+
+#[cfg(feature = "native")]
+#[test]
+fn p4_dec_06_command_viewport_passive_resize_observer_tracks_height_and_preserves_on_mounted() {
+    use crate::common::native_fixture::*;
+
+    let _guard = NATIVE_TEST_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+
+    #[component]
+    fn PassiveViewportScenario() -> Element {
+        let mut mounted_count = use_signal(|| 0usize);
+        let mut tall = use_signal(|| false);
+        let height_style = if tall() {
+            "height: 180px; box-sizing: border-box;"
+        } else {
+            "height: 96px; box-sizing: border-box;"
+        };
+
+        rsx! {
+            div { style: "padding: 16px;",
+                span { id: "p4-cmd-vp-mounted", "{mounted_count()}" }
+                button {
+                    id: "p4-cmd-vp-grow",
+                    r#type: "button",
+                    style: "width: 90px; height: 24px;",
+                    onclick: move |_| tall.set(true),
+                    "Grow"
+                }
+                CommandRoot {
+                    id: "p4-cmd-vp-root",
+                    CommandInput { id: "p4-cmd-vp-input" }
+                    CommandList {
+                        id: "p4-cmd-vp-list",
+                        CommandViewport {
+                            id: "p4-cmd-vp",
+                            style: height_style,
+                            on_mounted: move |_| mounted_count += 1,
+                            CommandItem { value: "alpha", "Alpha" }
+                            CommandItem { value: "beta", "Beta" }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    let mut harness = mount_native_scenario(PassiveViewportScenario);
+    advance_frame_and_pump(&mut harness, 0.05);
+
+    assert_eq!(
+        harness.text_content("#p4-cmd-vp-mounted"),
+        "1",
+        "CommandViewport must invoke user on_mounted once without mount_rev observer churn"
+    );
+
+    // Resizing viewport height from 96px -> 180px fires passive ResizeObserver and updates
+    // `--monoxus-command-list-height` on CommandList.
+    click_and_pump(&mut harness, "#p4-cmd-vp-grow");
+    advance_frame_and_pump(&mut harness, 0.05);
+
+    let list_style = harness
+        .attr("#p4-cmd-vp-list", "style")
+        .unwrap_or_default();
+    assert!(
+        list_style.contains("--monoxus-command-list-height: 180px"),
+        "CommandViewport passive ResizeObserver must propagate updated height to CommandList, got: {list_style}"
+    );
+}

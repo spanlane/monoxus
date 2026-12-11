@@ -1,7 +1,10 @@
+use std::cell::RefCell;
+use std::rc::Rc;
+
 use dioxus::prelude::*;
 
 use crate::foundation::{
-    browser::{ResizeObserverBox, use_element_size_with_mount},
+    browser::{ResizeObserverBox, WatcherGuard, start_resize_monitor},
     compose::{collect_user_attrs, merge_props, push_attr_opt, push_event_handler},
     state::sync_signal,
 };
@@ -38,24 +41,43 @@ pub fn CommandViewport(props: CommandViewportProps) -> Element {
         .unwrap_or_else(|| ctx.relationships.peek().viewport_id());
     sync_signal(&mut ctx.viewport_id, resolved_id.clone());
 
-    let mut mount_rev = use_signal(|| 0u64);
-    let size_sig =
-        use_element_size_with_mount(&resolved_id, ResizeObserverBox::BorderBox, mount_rev);
+    // Observe border-box size passively via pooled `ResizeObserver` so mounting
+    // `CommandViewport` never mutates styles or forces synchronous layout reflows.
+    let guard_cell = use_hook(|| Rc::new(RefCell::new(WatcherGuard::noop())));
+    use_effect(use_reactive((&resolved_id,), {
+        let guard_cell = Rc::clone(&guard_cell);
+        let mut list_height = ctx.list_height;
+        move |(id,)| {
+            let next_guard =
+                start_resize_monitor(&id, ResizeObserverBox::BorderBox, move |new_size| {
+                    if new_size.height <= 0.0 {
+                        return;
+                    }
+                    let next_height = Some(new_size.height);
+                    if list_height.try_peek().is_ok_and(|cur| *cur != next_height)
+                        && let Ok(mut w) = list_height.try_write()
+                    {
+                        *w = next_height;
+                    }
+                });
+            let prev_guard = std::mem::replace(&mut *guard_cell.borrow_mut(), next_guard);
+            prev_guard.stop();
+        }
+    }));
 
-    use_effect(move || {
-        let next_height = size_sig().map(|s| s.height).filter(|&h| h > 0.0);
-        sync_signal(&mut ctx.list_height, next_height);
+    use_drop({
+        let guard_cell = Rc::clone(&guard_cell);
+        move || {
+            let prev_guard = std::mem::replace(&mut *guard_cell.borrow_mut(), WatcherGuard::noop());
+            prev_guard.stop();
+        }
     });
 
     let attrs = CommandViewportAttrs::new(resolved_id);
     let is_grid = ctx.columns.read().is_some();
     let base_style = merge_flex_column_style(None, is_grid);
-    let base_mounted = EventHandler::new(move |_evt: MountedEvent| {
-        let next = mount_rev.peek().wrapping_add(1);
-        mount_rev.set(next);
-    });
 
-    let mut base = Vec::with_capacity(4);
+    let mut base = Vec::with_capacity(3);
     base.push(Attribute::new("id", attrs.id, None, false));
     base.push(Attribute::new(
         "data-command-viewport",
@@ -64,7 +86,6 @@ pub fn CommandViewport(props: CommandViewportProps) -> Element {
         false,
     ));
     push_attr_opt(&mut base, "style", base_style);
-    push_event_handler(&mut base, "onmounted", Some(base_mounted));
 
     let mut user = collect_user_attrs(props.class, props.style, props.attributes);
     push_event_handler(&mut user, "onmounted", props.on_mounted);

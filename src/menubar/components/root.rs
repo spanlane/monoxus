@@ -37,6 +37,8 @@ pub struct MenubarRootProps {
     pub dir: Option<Direction>,
     #[props(default = true)]
     pub loop_focus: bool,
+    #[props(default = false)]
+    pub dismiss_on_window_blur: bool,
     #[props(default)]
     pub submenu_open_delay_ms: Option<u64>,
     #[props(default)]
@@ -77,6 +79,10 @@ pub fn MenubarRoot(props: MenubarRootProps) -> Element {
         props.submenu_open_delay_ms,
     );
     runtime.set_root_id(root_id.clone());
+    {
+        let mut dwb = runtime.dismiss_on_window_blur;
+        crate::foundation::state::sync_signal(&mut dwb, props.dismiss_on_window_blur);
+    }
 
     if let Some(controlled) = props.value.as_deref() {
         runtime.sync_controlled_value(Some(controlled));

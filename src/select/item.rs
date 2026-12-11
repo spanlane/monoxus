@@ -419,8 +419,17 @@ pub fn SelectItemText(props: SelectItemTextProps) -> Element {
         attributes,
         children,
     } = props;
+    let resolved_id = id.filter(|s| !s.trim().is_empty()).or_else(|| {
+        let select_ctx = try_use_context::<SelectContext>()?;
+        let item_ctx = try_use_context::<SelectItemContext>()?;
+        let item_val = item_ctx.value.read().clone();
+        Some(format!(
+            "{}-text",
+            select_ctx.runtime.relationships().item_id(&item_val)
+        ))
+    });
     let mut base = Vec::with_capacity(1);
-    push_attr_opt(&mut base, "id", id);
+    push_attr_opt(&mut base, "id", resolved_id);
     let user = collect_user_attrs(class, style, attributes);
     let merged = merge_props(base, user);
 

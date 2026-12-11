@@ -1293,6 +1293,96 @@ mod native_tests {
             Some("")
         );
     }
+
+    #[test]
+    fn p4_dec_03_dropdown_menu_measuring_gate_and_window_blur_policy() {
+        let _lock = NATIVE_TEST_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+
+        #[component]
+        fn DropdownMeasuringAndBlurScenario(dismiss_on_window_blur: bool) -> Element {
+            rsx! {
+                div { style: "padding: 40px;",
+                    DropdownMenuRoot {
+                        default_open: true,
+                        dismiss_on_window_blur,
+                        DropdownMenuTrigger {
+                            id: "p4-dm-trigger",
+                            style: "width: 100px; height: 32px;",
+                            "Actions"
+                        }
+                        DropdownMenuPortal {
+                            DropdownMenuContent {
+                                id: "p4-dm-content",
+                                style: "width: 160px; background: white;",
+                                DropdownMenuItem { id: "p4-dm-item-1", "Profile" }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+
+        // 1. Default (`dismiss_on_window_blur = false`): Frame-0 Measuring hides content & suppresses animation,
+        // Frame 1 Ready reveals it, and window blur keeps it open (shadcn-ui v4 parity).
+        let mut harness = mount_native_scenario_with_props(
+            DropdownMeasuringAndBlurScenario,
+            DropdownMeasuringAndBlurScenarioProps {
+                dismiss_on_window_blur: false,
+            },
+        );
+        let frame0_style = harness.attr("#p4-dm-content", "style").unwrap_or_default();
+        assert!(
+            frame0_style.contains("visibility: hidden;")
+                && !frame0_style.contains("visibility: visible;")
+                && frame0_style.contains("animation-name: none;"),
+            "Frame-0 Measuring DropdownMenuContent must emit visibility: hidden and animation-name: none, got: {frame0_style}"
+        );
+
+        advance_frame_and_pump(&mut harness, 0.02);
+        advance_frame_and_pump(&mut harness, 0.02);
+        let ready_style = harness.attr("#p4-dm-content", "style").unwrap_or_default();
+        assert!(
+            ready_style.contains("visibility: visible;")
+                && !ready_style.contains("visibility: hidden;")
+                && !ready_style.contains("animation-name: none;"),
+            "Ready DropdownMenuContent must flip to visibility: visible and clear animation-name: none, got: {ready_style}"
+        );
+
+        oxidase::dom::document().dispatch_window_blur();
+        drain_polls_and_resolve(&mut harness);
+        assert_eq!(
+            harness.attr("#p4-dm-trigger", "data-state").as_deref(),
+            Some("open"),
+            "Default DropdownMenuRoot (dismiss_on_window_blur = false) must stay open on window blur"
+        );
+        assert!(harness.query("#p4-dm-content").is_some());
+
+        // 2. Opt-in (`dismiss_on_window_blur = true`): window blur dismisses the open menu (Radix 2.2.1 parity).
+        let mut harness_opt_in = mount_native_scenario_with_props(
+            DropdownMeasuringAndBlurScenario,
+            DropdownMeasuringAndBlurScenarioProps {
+                dismiss_on_window_blur: true,
+            },
+        );
+        advance_frame_and_pump(&mut harness_opt_in, 0.02);
+        assert_eq!(
+            harness_opt_in
+                .attr("#p4-dm-trigger", "data-state")
+                .as_deref(),
+            Some("open")
+        );
+
+        oxidase::dom::document().dispatch_window_blur();
+        drain_polls_and_resolve(&mut harness_opt_in);
+        advance_frame_and_pump(&mut harness_opt_in, 0.02);
+        assert_eq!(
+            harness_opt_in
+                .attr("#p4-dm-trigger", "data-state")
+                .as_deref(),
+            Some("closed"),
+            "DropdownMenuRoot with dismiss_on_window_blur = true must close on window blur"
+        );
+    }
 }
 
 #[test]

@@ -847,4 +847,159 @@ mod native_tests {
             assert_eq!(ext.attr("inert".into()), None);
         }
     }
+
+    #[component]
+    fn DeepNestedTeleportAndInlinePortalScenario() -> Element {
+        let mut teleport_open = use_signal(|| false);
+        let mut inline_open = use_signal(|| false);
+
+        rsx! {
+            div {
+                id: "p4-app-shell",
+                div { id: "p4-top-sidebar", "Sidebar" }
+                div {
+                    id: "p4-deep-container",
+                    div { id: "p4-deep-sibling", "Deep sibling" }
+                    DialogRoot {
+                        id: "p4-teleport-dlg",
+                        open: teleport_open(),
+                        on_open_change: move |v| teleport_open.set(v),
+                        DialogTrigger {
+                            id: "p4-teleport-trigger",
+                            style: "width: 100px; height: 28px;",
+                            "Open Teleported"
+                        }
+                        DialogPortal {
+                            DialogOverlay { id: "p4-teleport-overlay" }
+                            DialogContent {
+                                id: "p4-teleport-content",
+                                DialogTitle { "Teleported Dialog" }
+                                DialogClose { id: "p4-teleport-close", "Close" }
+                            }
+                        }
+                    }
+                    DialogRoot {
+                        id: "p4-inline-dlg",
+                        open: inline_open(),
+                        on_open_change: move |v| inline_open.set(v),
+                        DialogTrigger {
+                            id: "p4-inline-trigger",
+                            style: "width: 100px; height: 28px;",
+                            "Open Inline"
+                        }
+                        DialogPortal {
+                            disabled: true,
+                            DialogOverlay { id: "p4-inline-overlay" }
+                            DialogContent {
+                                id: "p4-inline-content",
+                                DialogTitle { "Inline Dialog" }
+                                DialogClose { id: "p4-inline-close", "Close" }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn p4_dec_06_dialog_defers_shield_until_after_portal_teleport_and_keeps_inline_shield() {
+        use monoxus::foundation::overlay::{
+            PortalOp, start_portal_op_recording, stop_portal_op_recording, take_portal_ops,
+        };
+
+        let _lock = NATIVE_TEST_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+        let mut harness = mount_native_scenario(DeepNestedTeleportAndInlinePortalScenario);
+
+        let sidebar_id = harness.node("#p4-top-sidebar");
+        let deep_sibling_id = harness.node("#p4-deep-sibling");
+
+        // 1. Opening a teleported DialogPortal defers initial shielding until after
+        //    `use_portal_teleport` runs (`PortalOp::Teleport`), acquires scroll/pointer locks,
+        //    shields external siblings cleanly, and keeps dialog content/overlay unshielded.
+        start_portal_op_recording();
+        click_and_pump(&mut harness, "#p4-teleport-trigger");
+        advance_frame_and_pump(&mut harness, 0.02);
+        let teleport_ops = take_portal_ops();
+        stop_portal_op_recording();
+        assert!(
+            teleport_ops
+                .iter()
+                .any(|op| matches!(op, PortalOp::Teleport { .. })),
+            "Teleported DialogPortal must emit PortalOp::Teleport before reshielding, got: {teleport_ops:?}"
+        );
+        assert!(oxidase::dom::is_scroll_locked());
+        assert!(oxidase::dom::is_body_pointer_events_locked());
+        {
+            let content_id = harness.node("#p4-teleport-content");
+            let overlay_id = harness.node("#p4-teleport-overlay");
+            let base = harness.base();
+
+            let sidebar = base.get_node(sidebar_id).unwrap();
+            assert_eq!(sidebar.attr("aria-hidden".into()), Some("true"));
+            assert!(sidebar.attr("inert".into()).is_some());
+
+            let deep_sibling = base.get_node(deep_sibling_id).unwrap();
+            assert_eq!(deep_sibling.attr("aria-hidden".into()), Some("true"));
+            assert!(deep_sibling.attr("inert".into()).is_some());
+
+            let content = base.get_node(content_id).unwrap();
+            assert_eq!(content.attr("aria-hidden".into()), None);
+            assert_eq!(content.attr("inert".into()), None);
+
+            let overlay = base.get_node(overlay_id).unwrap();
+            assert_eq!(overlay.attr("aria-hidden".into()), Some("true"));
+            assert_eq!(overlay.attr("inert".into()), None);
+        }
+
+        click_and_pump(&mut harness, "#p4-teleport-close");
+        advance_frame_and_pump(&mut harness, 0.25);
+        {
+            let base = harness.base();
+            let sidebar = base.get_node(sidebar_id).unwrap();
+            assert_eq!(sidebar.attr("aria-hidden".into()), None);
+            assert_eq!(sidebar.attr("inert".into()), None);
+
+            let deep_sibling = base.get_node(deep_sibling_id).unwrap();
+            assert_eq!(deep_sibling.attr("aria-hidden".into()), None);
+            assert_eq!(deep_sibling.attr("inert".into()), None);
+        }
+
+        // 2. Inline (non-teleported) DialogPortal { disabled: true } emits no teleport op
+        //    and shields immediately inside `use_modal_layer`.
+        start_portal_op_recording();
+        click_and_pump(&mut harness, "#p4-inline-trigger");
+        advance_frame_and_pump(&mut harness, 0.02);
+        let inline_ops = take_portal_ops();
+        stop_portal_op_recording();
+        assert!(
+            !inline_ops
+                .iter()
+                .any(|op| matches!(op, PortalOp::Teleport { .. })),
+            "Disabled/inline DialogPortal must not emit PortalOp::Teleport, got: {inline_ops:?}"
+        );
+        {
+            let base = harness.base();
+            let deep_sibling = base.get_node(deep_sibling_id).unwrap();
+            assert_eq!(deep_sibling.attr("aria-hidden".into()), Some("true"));
+            assert!(deep_sibling.attr("inert".into()).is_some());
+
+            let sidebar = base.get_node(sidebar_id).unwrap();
+            assert_eq!(sidebar.attr("aria-hidden".into()), Some("true"));
+            assert!(sidebar.attr("inert".into()).is_some());
+        }
+
+        click_and_pump(&mut harness, "#p4-inline-close");
+        advance_frame_and_pump(&mut harness, 0.25);
+        {
+            let base = harness.base();
+            let deep_sibling = base.get_node(deep_sibling_id).unwrap();
+            assert_eq!(deep_sibling.attr("aria-hidden".into()), None);
+            assert_eq!(deep_sibling.attr("inert".into()), None);
+
+            let sidebar = base.get_node(sidebar_id).unwrap();
+            assert_eq!(sidebar.attr("aria-hidden".into()), None);
+            assert_eq!(sidebar.attr("inert".into()), None);
+        }
+    }
 }

@@ -5,7 +5,7 @@ use dioxus::prelude::*;
 use ui_sdk::agent::{
     ActionDescriptor, ActionDispatch, AgentHints, AgentSurface, ComponentSnapshot, SnapshotValue,
 };
-use ui_sdk::kernel::ChangeEvent;
+use ui_sdk::kernel::{ChangeContext, ChangeEvent, ChangeReason};
 
 use crate::agent::{
     DispatchExecResult, SurfaceMetaDefaults, cancel_current_agent_action, use_agent_surface,
@@ -428,7 +428,9 @@ pub fn ComboboxRoot(props: ComboboxRootProps) -> Element {
             let _ = highlighted_value.try_write().map(|mut w| *w = None);
             handle_region_dismiss.call(());
         } else if !was_open && is_open {
-            if query_freeze_sig.try_peek().is_ok_and(|f| f.is_frozen())
+            if query_freeze_sig
+                .try_peek()
+                .is_ok_and(|f| f.is_frozen() || f.query_changed_after_open())
                 && let Ok(mut w) = query_freeze_sig.try_write()
             {
                 w.release();
@@ -462,6 +464,40 @@ pub fn ComboboxRoot(props: ComboboxRootProps) -> Element {
                 }
                 if let Some(rt) = rt_slot.try_read().ok().and_then(|g| g.clone()) {
                     rt.release_query_freeze();
+                    if rt.mode_untracked().is_single()
+                        && !rt.state.input_value_ctl.is_controlled()
+                    {
+                        let input_in_content = rt
+                            .state
+                            .input_in_content
+                            .try_peek()
+                            .map(|g| *g)
+                            .unwrap_or(false);
+                        let target_input = if input_in_content {
+                            String::new()
+                        } else if let Some(val) = rt.value_untracked() {
+                            rt.state
+                                .registry
+                                .try_peek()
+                                .ok()
+                                .and_then(|r| r.label_for(&val).map(str::to_owned))
+                                .unwrap_or(val)
+                        } else {
+                            String::new()
+                        };
+                        if rt.input_value_untracked() != target_input {
+                            let reason = if target_input.is_empty() {
+                                ChangeReason::Reset
+                            } else {
+                                ChangeReason::Programmatic
+                            };
+                            let _ = rt.set_input_value_with_context(
+                                target_input,
+                                true,
+                                ChangeContext::programmatic(reason),
+                            );
+                        }
+                    }
                 }
             }
             if let Some(cb) = on_open_change_complete_slot

@@ -19,7 +19,9 @@ use crate::foundation::{
     state::sync_signal,
 };
 
-use super::types::SelectContext;
+use super::types::{
+    SELECT_ITEM_ALIGNED_CONTENT_MARGIN, SelectContext, SelectPosition,
+};
 
 pub(crate) enum SelectSurfaceChild {
     Floating(Option<Callback<FloatingContentChildProps, Element>>),
@@ -32,6 +34,7 @@ pub(crate) struct SelectSurfaceSpec {
     pub ctx: SelectContext,
     pub id: Option<String>,
     pub is_floating: bool,
+    pub position: SelectPosition,
     pub class: Option<String>,
     pub style: Option<String>,
     pub same_width: bool,
@@ -113,25 +116,98 @@ pub(crate) fn render_select_surface(spec: SelectSurfaceSpec) -> Element {
         },
     ));
 
-    // Align focus & scroll highlighted item into view once open and ready.
+    // Compute ItemAligned geometry once the floating layer has resolved initial layout,
+    // and recompute if the trigger moves (e.g. window resize/scroll).
+    let is_item_aligned_requested = spec.is_floating && spec.position.is_item_aligned();
     let readiness_now = ctx.runtime.content_readiness();
-    let has_placement = !spec.is_floating || ctx.runtime.placement().is_some();
+    let placement_now = if spec.is_floating {
+        ctx.runtime.placement()
+    } else {
+        None
+    };
+    let has_placement = !spec.is_floating || placement_now.is_some();
+    let aligned_cid = content_id.clone();
+    let aligned_runtime = ctx.runtime.clone();
+    let mut last_aligned_trigger = use_hook(|| CopyValue::new(None::<crate::foundation::overlay::Rect2D>));
+    use_effect(use_reactive(
+        (
+            &is_open,
+            &is_item_aligned_requested,
+            &readiness_now,
+            &placement_now,
+        ),
+        move |(open, item_aligned, readiness, placement)| {
+            if !open || !item_aligned {
+                let _ = last_aligned_trigger.try_write().map(|mut w| *w = None);
+                return;
+            }
+            if readiness != FloatingReadiness::Ready || placement.is_none() {
+                return;
+            }
+            let anchor_id = aligned_runtime
+                .custom_anchor()
+                .unwrap_or_else(|| aligned_runtime.current_trigger_id());
+            let trigger_rect = crate::foundation::browser::get_element_client_rect(&anchor_id);
+            let already_computed = aligned_runtime
+                .state
+                .item_aligned_position
+                .try_peek()
+                .is_ok_and(|g| g.is_some());
+            let trigger_moved = match (
+                last_aligned_trigger.try_read().ok().and_then(|g| *g),
+                trigger_rect,
+            ) {
+                (Some(prev), Some(curr)) => {
+                    (prev.x - curr.x).abs() > 0.5
+                        || (prev.y - curr.y).abs() > 0.5
+                        || (prev.width - curr.width).abs() > 0.5
+                        || (prev.height - curr.height).abs() > 0.5
+                }
+                _ => true,
+            };
+            if !already_computed || trigger_moved {
+                let _ = last_aligned_trigger.try_write().map(|mut w| *w = trigger_rect);
+                let _ = aligned_runtime.compute_and_apply_item_aligned_position(&aligned_cid);
+            }
+        },
+    ));
+
+    // Align focus & scroll highlighted item into view once open and ready.
+    let item_aligned_ready = !is_item_aligned_requested
+        || ctx.runtime.item_aligned_position().is_some();
     let focus_cid = content_id.clone();
     let scroll_runtime = ctx.runtime.clone();
     let mut aligned_for_open = use_signal(|| false);
     use_effect(use_reactive(
-        (&is_open, &readiness_now, &has_placement),
-        move |(open, readiness, positioned)| {
+        (&is_open, &readiness_now, &has_placement, &item_aligned_ready),
+        move |(open, readiness, positioned, aligned_ready)| {
             if !open {
                 if *aligned_for_open.peek() {
                     aligned_for_open.set(false);
                 }
                 return;
             }
-            if readiness == FloatingReadiness::Ready && positioned && !*aligned_for_open.peek() {
+            if readiness == FloatingReadiness::Ready
+                && positioned
+                && aligned_ready
+                && !*aligned_for_open.peek()
+            {
                 aligned_for_open.set(true);
-                crate::foundation::browser::restore_focus_element_by_id(&focus_cid);
-                if let Some(ref v) = scroll_runtime.highlighted_value_untracked() {
+                crate::foundation::browser::focus_element_reliable(
+                    &focus_cid,
+                    crate::foundation::browser::FocusOptions::new(true),
+                );
+                let item_aligned_owns_scroll = scroll_runtime.position().is_item_aligned()
+                    && scroll_runtime
+                        .state
+                        .item_aligned_position
+                        .try_peek()
+                        .ok()
+                        .and_then(|g| *g)
+                        .is_some_and(|p| !p.fell_back_to_popper);
+                if !item_aligned_owns_scroll
+                    && let Some(ref v) = scroll_runtime.highlighted_value_untracked()
+                {
                     let item_id = scroll_runtime.relationships().item_id(v);
                     let vp_id = scroll_runtime.current_viewport_id();
                     super::viewport::scroll_item_within_container(&vp_id, &focus_cid, &item_id);
@@ -333,28 +409,66 @@ pub(crate) fn render_select_surface(spec: SelectSurfaceSpec) -> Element {
 
     let placement_opt = ctx.runtime.placement();
     let readiness = ctx.runtime.content_readiness();
-    let is_ready = readiness == FloatingReadiness::Ready && placement_opt.is_some();
+    let item_aligned_opt = if is_item_aligned_requested {
+        ctx.runtime.item_aligned_position()
+    } else {
+        None
+    };
+    let is_ready = readiness == FloatingReadiness::Ready
+        && placement_opt.is_some()
+        && (!is_item_aligned_requested || item_aligned_opt.is_some());
+    let effective_position = match (spec.position, item_aligned_opt) {
+        (SelectPosition::ItemAligned, Some(pos)) if pos.fell_back_to_popper => {
+            SelectPosition::Popper
+        }
+        (pos, _) => pos,
+    };
 
-    let css_vars = ctx.runtime.content_css_custom_properties();
+    let css_vars = if is_ready {
+        ctx.runtime.content_css_custom_properties()
+    } else {
+        String::new()
+    };
     let content_z_index = ctx.runtime.content_z_index();
 
     let (wrapper_style, width_style, ref_hidden_str) = if is_ready {
         let placement = placement_opt.unwrap();
         let geom = placement.geometry();
         let anchor_w = geom.anchor_width();
-
-        let w_style = if spec.same_width {
-            format!("width: {anchor_w}px; min-width: {anchor_w}px;")
-        } else {
-            String::new()
-        };
-        let w_pos_style = placement.wrapper_style(readiness, content_z_index.as_deref());
         let ref_hidden = if placement.reference_hidden() {
             "true"
         } else {
             "false"
         };
-        (w_pos_style, w_style, ref_hidden)
+
+        if let Some(aligned) = item_aligned_opt.filter(|p| !p.fell_back_to_popper) {
+            let (_, window_h) = oxidase::dom::document().inner_size();
+            let max_h = (window_h - SELECT_ITEM_ALIGNED_CONTENT_MARGIN * 2.0)
+                .max(aligned.height)
+                .max(0.0);
+            let z_part = content_z_index
+                .as_deref()
+                .map(|z| format!(" z-index: {z};"))
+                .unwrap_or_default();
+            let w_pos_style = format!(
+                "position: fixed; left: {}px; top: {}px; min-width: {}px; height: {}px; max-height: {}px; display: flex; flex-direction: column; visibility: visible; pointer-events: auto;{z_part}",
+                aligned.left, aligned.top, aligned.min_width, aligned.height, max_h,
+            );
+            let w_style = if spec.same_width {
+                "width: 100%; min-width: 100%; max-height: 100%;".to_string()
+            } else {
+                "max-height: 100%;".to_string()
+            };
+            (w_pos_style, w_style, ref_hidden)
+        } else {
+            let w_style = if spec.same_width {
+                format!("width: {anchor_w}px; min-width: {anchor_w}px;")
+            } else {
+                String::new()
+            };
+            let w_pos_style = placement.wrapper_style(readiness, content_z_index.as_deref());
+            (w_pos_style, w_style, ref_hidden)
+        }
     } else {
         let w_pos_style = FloatingReadiness::wrapper_measuring_style(content_z_index.as_deref());
         let w_style = if spec.same_width {
@@ -374,20 +488,24 @@ pub(crate) fn render_select_surface(spec: SelectSurfaceSpec) -> Element {
         "--monoxus-select-arrow-padding: {}px; --bits-select-arrow-padding: {}px;",
         spec.arrow_padding, spec.arrow_padding
     );
-    let pointer_events_style = if !is_open {
+    let pointer_events_style = if !is_ready || !is_open {
         "pointer-events: none;"
     } else {
         "pointer-events: auto;"
     };
 
-    let base_inner_style = join_styles([
-        display_style,
-        "flex-direction: column; box-sizing: border-box;",
-        width_style.as_str(),
-        css_vars.as_str(),
-        arrow_pad_style.as_str(),
-        pointer_events_style,
-    ]);
+    let mut inner_style_parts: Vec<&str> = Vec::with_capacity(7);
+    inner_style_parts.push(display_style);
+    inner_style_parts.push("flex-direction: column; box-sizing: border-box; outline: none;");
+    inner_style_parts.push(width_style.as_str());
+    inner_style_parts.push(css_vars.as_str());
+    inner_style_parts.push(arrow_pad_style.as_str());
+    inner_style_parts.push(pointer_events_style);
+    #[cfg(not(target_arch = "wasm32"))]
+    if !is_ready {
+        inner_style_parts.push("animation-name: none;");
+    }
+    let base_inner_style = join_styles(inner_style_parts);
 
     let sticky_attr = match spec.sticky {
         Some(StickyStrategy::Always) => "always",
@@ -420,16 +538,26 @@ pub(crate) fn render_select_surface(spec: SelectSurfaceSpec) -> Element {
     let focus_in_rt = ctx.runtime.clone();
     let focus_out_rt = ctx.runtime.clone();
 
-    let mut base = Vec::with_capacity(22);
+    let mut base = Vec::with_capacity(24);
     base.push(Attribute::new("id", content_id, None, false));
     base.push(Attribute::new("role", role_str, None, false));
     base.push(Attribute::new("tabindex", tabindex_str, None, false));
     base.push(Attribute::new("dir", effective_dir.as_str(), None, false));
     push_attr_opt(&mut base, "aria-activedescendant", aria_activedescendant);
     push_attr_opt(&mut base, "style", base_inner_style);
+    #[cfg(target_arch = "wasm32")]
+    if !is_ready {
+        base.push(Attribute::new("animation-name", "none", Some("style"), false));
+    }
     base.push(Attribute::new(
         "data-state",
         if is_open { "open" } else { "closed" },
+        None,
+        false,
+    ));
+    base.push(Attribute::new(
+        "data-position",
+        effective_position.as_str(),
         None,
         false,
     ));
@@ -450,7 +578,11 @@ pub(crate) fn render_select_surface(spec: SelectSurfaceSpec) -> Element {
     }
     base.push(Attribute::new(
         "data-positioning-state",
-        ctx.runtime.content_positioning_state(),
+        if is_ready {
+            FloatingReadiness::Ready.positioning_state()
+        } else {
+            FloatingReadiness::Measuring.positioning_state()
+        },
         None,
         false,
     ));
@@ -527,6 +659,8 @@ pub struct SelectContentProps {
     pub class: Option<String>,
     #[props(default, into)]
     pub style: Option<String>,
+    #[props(default = SelectPosition::Popper)]
+    pub position: SelectPosition,
     #[props(default = PlacementSide::Bottom)]
     pub side: PlacementSide,
     #[props(default = 4.0)]
@@ -582,6 +716,7 @@ pub fn SelectContent(props: SelectContentProps) -> Element {
         id,
         class,
         style,
+        position,
         side,
         side_offset,
         align,
@@ -610,6 +745,7 @@ pub fn SelectContent(props: SelectContentProps) -> Element {
     let ctx = use_context::<SelectContext>();
 
     // Sync placement props and non-reactive callbacks to runtime state
+    ctx.runtime.set_position(position);
     ctx.runtime.set_side(side);
     ctx.runtime.set_align(align);
     ctx.runtime.set_side_offset(side_offset);
@@ -639,6 +775,7 @@ pub fn SelectContent(props: SelectContentProps) -> Element {
         ctx,
         id,
         is_floating: true,
+        position,
         class,
         style,
         same_width,

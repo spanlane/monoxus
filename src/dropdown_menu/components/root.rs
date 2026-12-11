@@ -32,6 +32,8 @@ pub struct DropdownMenuRootProps {
     pub on_open_change_complete: Option<EventHandler<bool>>,
     #[props(default = true)]
     pub modal: bool,
+    #[props(default = false)]
+    pub dismiss_on_window_blur: bool,
     #[props(default)]
     pub dir: Option<Direction>,
     #[props(default = true)]
@@ -74,6 +76,8 @@ pub fn DropdownMenuRoot(props: DropdownMenuRootProps) -> Element {
     {
         let mut m = root.modal;
         sync_signal(&mut m, props.modal);
+        let mut dwb = root.dismiss_on_window_blur;
+        sync_signal(&mut dwb, props.dismiss_on_window_blur);
         let mut d = root.dir;
         sync_signal(&mut d, effective_dir);
         let mut lf = root.loop_focus;

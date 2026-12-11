@@ -87,6 +87,7 @@ pub fn MenubarMenu(props: MenubarMenuProps) -> Element {
     let dir = menubar.state.read().direction();
     let loop_focus = menubar.state.read().loop_focus();
     let open_delay = *menubar.submenu_open_delay_ms.read();
+    let dismiss_on_window_blur = *menubar.dismiss_on_window_blur.read();
 
     let root = MenuRootContext::new(
         MenuVariant::Menubar,
@@ -105,6 +106,8 @@ pub fn MenubarMenu(props: MenubarMenuProps) -> Element {
         sync_signal(&mut d, dir);
         let mut lf = root.loop_focus;
         sync_signal(&mut lf, loop_focus);
+        let mut dwb = root.dismiss_on_window_blur;
+        sync_signal(&mut dwb, dismiss_on_window_blur);
     }
 
     let disabled_sig = use_signal(|| false);

@@ -795,6 +795,68 @@ mod native_tests {
             Some("")
         );
     }
+
+    #[test]
+    fn p4_dec_03_context_menu_window_blur_policy() {
+        let _lock = NATIVE_TEST_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+
+        #[component]
+        fn ContextMenuBlurScenario(dismiss_on_window_blur: bool) -> Element {
+            rsx! {
+                div { style: "padding: 40px;",
+                    ContextMenuRoot {
+                        default_open: true,
+                        dismiss_on_window_blur,
+                        ContextMenuTrigger {
+                            id: "p4-cm-trigger",
+                            style: "width: 120px; height: 60px;",
+                            "Canvas"
+                        }
+                        ContextMenuPortal {
+                            ContextMenuContent {
+                                id: "p4-cm-content",
+                                style: "width: 160px; background: white;",
+                                ContextMenuItem { id: "p4-cm-item-1", "Back" }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+
+        // Default `dismiss_on_window_blur = false` stays open on window blur.
+        let mut harness = mount_native_scenario_with_props(
+            ContextMenuBlurScenario,
+            ContextMenuBlurScenarioProps {
+                dismiss_on_window_blur: false,
+            },
+        );
+        advance_frame_and_pump(&mut harness, 0.02);
+        assert!(harness.query("#p4-cm-content").is_some());
+        oxidase::dom::document().dispatch_window_blur();
+        drain_polls_and_resolve(&mut harness);
+        assert!(
+            harness.query("#p4-cm-content").is_some(),
+            "Default ContextMenuRoot (dismiss_on_window_blur = false) must stay open on window blur"
+        );
+
+        // Opt-in `dismiss_on_window_blur = true` closes on window blur.
+        let mut harness_opt_in = mount_native_scenario_with_props(
+            ContextMenuBlurScenario,
+            ContextMenuBlurScenarioProps {
+                dismiss_on_window_blur: true,
+            },
+        );
+        advance_frame_and_pump(&mut harness_opt_in, 0.02);
+        assert!(harness_opt_in.query("#p4-cm-content").is_some());
+        oxidase::dom::document().dispatch_window_blur();
+        drain_polls_and_resolve(&mut harness_opt_in);
+        advance_frame_and_pump(&mut harness_opt_in, 0.02);
+        assert!(
+            harness_opt_in.query("#p4-cm-content").is_none(),
+            "ContextMenuRoot with dismiss_on_window_blur = true must close on window blur"
+        );
+    }
 }
 
 #[test]

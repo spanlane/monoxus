@@ -385,3 +385,195 @@ fn p1_dec_11c_non_modal_dialog_suppresses_overlay_even_with_force_mount() {
         "P1-DEC-11c: Non-modal Dialog must suppress DialogOverlay even with force_mount"
     );
 }
+
+#[cfg(feature = "native")]
+#[test]
+fn p4_dec_06_dialog_default_ids_and_title_desc_avoid_redundant_rerenders_and_sync_aria() {
+    use std::{cell::Cell, rc::Rc};
+
+    use crate::common::native_fixture::*;
+
+    let _lock = NATIVE_TEST_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+
+    #[derive(Clone)]
+    struct AlwaysDiffCounter(Rc<Cell<usize>>);
+
+    impl PartialEq for AlwaysDiffCounter {
+        fn eq(&self, _other: &Self) -> bool {
+            false
+        }
+    }
+
+    #[component]
+    fn CountingProbe(counter: AlwaysDiffCounter, id: &'static str) -> Element {
+        counter.0.set(counter.0.get() + 1);
+        rsx! { span { id: "{id}", "{counter.0.get()}" } }
+    }
+
+    #[derive(Clone, Props)]
+    struct DialogPerfScenarioProps {
+        root_renders: Rc<Cell<usize>>,
+        content_renders: Rc<Cell<usize>>,
+    }
+
+    impl PartialEq for DialogPerfScenarioProps {
+        fn eq(&self, other: &Self) -> bool {
+            Rc::ptr_eq(&self.root_renders, &other.root_renders)
+                && Rc::ptr_eq(&self.content_renders, &other.content_renders)
+        }
+    }
+
+    #[component]
+    fn DialogAriaToggleBody() -> Element {
+        let mut show_title = use_signal(|| true);
+        let mut show_desc = use_signal(|| true);
+
+        rsx! {
+            if show_title() {
+                DialogTitle { class: "p4-perf-title", "Perf Title" }
+            }
+            if show_desc() {
+                DialogDescription { class: "p4-perf-desc", "Perf Description" }
+            }
+            button {
+                id: "p4-perf-hide-aria",
+                r#type: "button",
+                style: "width: 100px; height: 24px;",
+                onclick: move |_| {
+                    show_title.set(false);
+                    show_desc.set(false);
+                },
+                "Hide Aria"
+            }
+            button {
+                id: "p4-perf-show-aria",
+                r#type: "button",
+                style: "width: 100px; height: 24px;",
+                onclick: move |_| {
+                    show_title.set(true);
+                    show_desc.set(true);
+                },
+                "Show Aria"
+            }
+        }
+    }
+
+    #[component]
+    fn DialogPerfScenario(props: DialogPerfScenarioProps) -> Element {
+        let mut open = use_signal(|| false);
+
+        rsx! {
+            div { style: "padding: 24px;",
+                DialogRoot {
+                    id: "p4-perf-dlg",
+                    open: open(),
+                    on_open_change: move |v| open.set(v),
+                    CountingProbe {
+                        counter: AlwaysDiffCounter(Rc::clone(&props.root_renders)),
+                        id: "p4-perf-root-probe",
+                    }
+                    DialogTrigger {
+                        class: "p4-perf-trigger",
+                        style: "width: 100px; height: 28px;",
+                        "Open Dialog"
+                    }
+                    DialogPortal {
+                        DialogOverlay { class: "p4-perf-overlay" }
+                        DialogContent {
+                            class: "p4-perf-content",
+                            style: "width: 280px; height: 180px; padding: 12px; background: white;",
+                            DialogAriaToggleBody {}
+                            CountingProbe {
+                                counter: AlwaysDiffCounter(Rc::clone(&props.content_renders)),
+                                id: "p4-perf-content-probe",
+                            }
+                            DialogClose { class: "p4-perf-close", "Close" }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    let root_renders = Rc::new(Cell::new(0usize));
+    let content_renders = Rc::new(Cell::new(0usize));
+    let mut harness = mount_native_scenario_with_props(
+        DialogPerfScenario,
+        DialogPerfScenarioProps {
+            root_renders: Rc::clone(&root_renders),
+            content_renders: Rc::clone(&content_renders),
+        },
+    );
+
+    assert_eq!(
+        root_renders.get(),
+        1,
+        "DialogRoot must render once on closed mount without default trigger_id_sig churn"
+    );
+
+    // Open Dialog with default overlay/content/title/description IDs
+    click_and_pump(&mut harness, ".p4-perf-trigger");
+    advance_frame_and_pump(&mut harness, 0.05);
+
+    assert_eq!(
+        root_renders.get(),
+        2,
+        "Opening Dialog with default IDs must not trigger redundant DialogRoot re-renders"
+    );
+
+    let title_id = harness
+        .attr(".p4-perf-title", "id")
+        .expect("DialogTitle must render deterministic id");
+    let desc_id = harness
+        .attr(".p4-perf-desc", "id")
+        .expect("DialogDescription must render deterministic id");
+    assert_eq!(
+        harness.attr(".p4-perf-content", "aria-labelledby").as_deref(),
+        Some(title_id.as_str()),
+        "DialogContent must sync aria-labelledby to DialogTitle id via effect"
+    );
+    assert_eq!(
+        harness.attr(".p4-perf-content", "aria-describedby").as_deref(),
+        Some(desc_id.as_str()),
+        "DialogContent must sync aria-describedby to DialogDescription id via effect"
+    );
+
+    // Unmounting and remounting DialogTitle/DialogDescription must update DOM ARIA
+    // attributes without re-rendering DialogContent or its sibling children.
+    let renders_before_aria_toggle = content_renders.get();
+    click_and_pump(&mut harness, "#p4-perf-hide-aria");
+    advance_frame_and_pump(&mut harness, 0.02);
+    assert_eq!(
+        harness.attr(".p4-perf-content", "aria-labelledby"),
+        None,
+        "Unmounting DialogTitle must remove aria-labelledby"
+    );
+    assert_eq!(
+        harness.attr(".p4-perf-content", "aria-describedby"),
+        None,
+        "Unmounting DialogDescription must remove aria-describedby"
+    );
+
+    click_and_pump(&mut harness, "#p4-perf-show-aria");
+    advance_frame_and_pump(&mut harness, 0.02);
+    assert_eq!(
+        harness.attr(".p4-perf-content", "aria-labelledby").as_deref(),
+        Some(title_id.as_str()),
+        "Remounting DialogTitle must restore aria-labelledby"
+    );
+    assert_eq!(
+        harness.attr(".p4-perf-content", "aria-describedby").as_deref(),
+        Some(desc_id.as_str()),
+        "Remounting DialogDescription must restore aria-describedby"
+    );
+    assert_eq!(
+        content_renders.get(),
+        renders_before_aria_toggle,
+        "Toggling DialogTitle/DialogDescription must not re-render DialogContent or its children"
+    );
+    assert_eq!(
+        root_renders.get(),
+        2,
+        "Toggling DialogTitle/DialogDescription must not re-render DialogRoot"
+    );
+}

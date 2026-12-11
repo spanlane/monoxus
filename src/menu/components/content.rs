@@ -119,6 +119,7 @@ pub(crate) fn render_menu_surface(spec: MenuSurfaceViewSpec) -> Element {
     } else {
         FloatingReadiness::Ready
     };
+    let is_measuring = spec.is_floating && readiness == FloatingReadiness::Measuring;
     let hidden_detached = spec.is_floating
         && spec.hide_when_detached
         && placement
@@ -163,21 +164,33 @@ pub(crate) fn render_menu_surface(spec: MenuSurfaceViewSpec) -> Element {
         .as_deref()
         .is_some_and(|s| s.contains("pointer-events:"));
     let base_content_style = if spec.is_floating {
-        let vars_inline = placement
-            .as_ref()
-            .map(|pl| serialize_css_custom_properties(&spec.root.css_vars(pl)))
-            .unwrap_or_default();
-        let visibility_part = if hidden_detached {
+        let vars_inline = if is_measuring {
+            String::new()
+        } else {
+            placement
+                .as_ref()
+                .map(|pl| serialize_css_custom_properties(&spec.root.css_vars(pl)))
+                .unwrap_or_default()
+        };
+        let visibility_part = if hidden_detached || is_measuring {
             "visibility: hidden;"
         } else {
             "visibility: visible;"
         };
-        let pointer_events_part = if spec.is_open {
+        let pointer_events_part = if !is_measuring && spec.is_open {
             "pointer-events: auto; outline: none;"
         } else {
             "pointer-events: none; outline: none;"
         };
-        join_styles([vars_inline.as_str(), pointer_events_part, visibility_part])
+        let mut style_parts: Vec<&str> = Vec::with_capacity(4);
+        style_parts.push(vars_inline.as_str());
+        style_parts.push(pointer_events_part);
+        style_parts.push(visibility_part);
+        #[cfg(not(target_arch = "wasm32"))]
+        if is_measuring {
+            style_parts.push("animation-name: none;");
+        }
+        join_styles(style_parts)
     } else {
         let pointer_events_part = if !spec.is_open {
             "pointer-events: none;"
@@ -198,9 +211,13 @@ pub(crate) fn render_menu_surface(spec: MenuSurfaceViewSpec) -> Element {
     let part_attr = spec.part.static_data_attr_name(spec.root.variant);
     let data_state_str = attrs.data_state.as_str();
 
-    let mut base = Vec::with_capacity(20);
+    let mut base = Vec::with_capacity(21);
     base.push(Attribute::new("id", attrs.id, None, false));
     push_attr_opt(&mut base, "style", base_content_style);
+    #[cfg(target_arch = "wasm32")]
+    if is_measuring {
+        base.push(Attribute::new("animation-name", "none", Some("style"), false));
+    }
     if is_presence_hidden {
         base.push(Attribute::new("hidden", true, None, false));
     }

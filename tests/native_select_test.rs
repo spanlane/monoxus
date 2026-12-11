@@ -293,7 +293,12 @@ fn test_native_select_scrollable_viewport_keyboard_auto_scroll() {
     let _lock = NATIVE_TEST_LOCK.lock().unwrap_or_else(|e| e.into_inner());
     let mut harness = mount_native_scenario(StyledScrollableViewportSection);
 
-    click_and_pump(&mut harness, ".select-trigger-scrollable");
+    focus_node(&mut harness, ".select-trigger-scrollable");
+    send_key_and_pump(
+        &mut harness,
+        Key::Named(NamedKey::ArrowDown),
+        Code::ArrowDown,
+    );
     advance_frame_and_pump(&mut harness, 0.25);
     advance_frame_and_pump(&mut harness, 0.02);
 
@@ -376,7 +381,12 @@ fn test_native_select_manual_scroll_does_not_snap_back_to_boundary_active_item()
     let _lock = NATIVE_TEST_LOCK.lock().unwrap_or_else(|e| e.into_inner());
     let mut harness = mount_native_scenario(StyledScrollableViewportSection);
 
-    click_and_pump(&mut harness, ".select-trigger-scrollable");
+    focus_node(&mut harness, ".select-trigger-scrollable");
+    send_key_and_pump(
+        &mut harness,
+        Key::Named(NamedKey::ArrowDown),
+        Code::ArrowDown,
+    );
     advance_frame_and_pump(&mut harness, 0.25);
     advance_frame_and_pump(&mut harness, 0.02);
     advance_frame_and_pump(&mut harness, 0.22);
@@ -476,7 +486,12 @@ fn test_native_select_outer_page_scroll_preserves_inner_viewport_scroll() {
     }
 
     let mut harness = mount_native_scenario(OuterScrollableSelectScenario);
-    click_and_pump(&mut harness, ".select-trigger-scrollable");
+    focus_node(&mut harness, ".select-trigger-scrollable");
+    send_key_and_pump(
+        &mut harness,
+        Key::Named(NamedKey::ArrowDown),
+        Code::ArrowDown,
+    );
     advance_frame_and_pump(&mut harness, 0.25);
     advance_frame_and_pump(&mut harness, 0.02);
     advance_frame_and_pump(&mut harness, 0.22);
@@ -828,9 +843,269 @@ fn test_native_select_reopen_deterministic_highlight_across_unmounts() {
         ".select-trigger-grouped",
         "carrot",
     );
-    assert_native_select_reopen_highlight(
-        playground_select::ScrollableViewportSection,
-        ".select-trigger-scrollable",
-        "argentina",
+    // Unselected ScrollableViewportSection: mouse open keeps highlight None; keyboard ArrowDown
+    // deterministically highlights "argentina" across repeated unmounts.
+    {
+        let mut harness = mount_native_scenario(playground_select::ScrollableViewportSection);
+        click_and_pump(&mut harness, ".select-trigger-scrollable");
+        advance_frame_and_pump(&mut harness, 0.02);
+        advance_frame_and_pump(&mut harness, 0.02);
+        assert!(harness.query("[role='listbox']").is_some());
+        assert_eq!(
+            harness.attr("[role='listbox']", "aria-activedescendant"),
+            None,
+            "Unselected select opened by mouse click must not auto-highlight an item"
+        );
+        assert!(
+            harness
+                .query_all("[role='option'][data-highlighted='true']")
+                .is_empty(),
+            "Unselected select opened by mouse click must have zero highlighted options"
+        );
+        send_key_and_pump(&mut harness, Key::Named(NamedKey::Escape), Code::Escape);
+        advance_frame_and_pump(&mut harness, 0.30);
+
+        for cycle in 1..=3 {
+            focus_node(&mut harness, ".select-trigger-scrollable");
+            send_key_and_pump(
+                &mut harness,
+                Key::Named(NamedKey::ArrowDown),
+                Code::ArrowDown,
+            );
+            advance_frame_and_pump(&mut harness, 0.02);
+            advance_frame_and_pump(&mut harness, 0.02);
+            assert!(
+                harness.query("[role='listbox']").is_some(),
+                "Listbox should mount on keyboard reopen cycle {cycle}"
+            );
+            assert_native_select_highlighted_value(&harness, "argentina");
+            send_key_and_pump(&mut harness, Key::Named(NamedKey::Escape), Code::Escape);
+            advance_frame_and_pump(&mut harness, 0.30);
+            assert!(
+                harness.query("[role='listbox']").is_none(),
+                "Listbox should unmount after Escape on keyboard reopen cycle {cycle}"
+            );
+        }
+    }
+}
+
+/// Phase 4 (`P4-DEC-02`): Mouse primary pointerdown opens immediately without double-toggle,
+/// floating SelectContent sets `outline: none;` + Frame-0 `animation-name: none;`,
+/// unselected mouse open keeps highlight `None`, and keyboard ArrowDown/ArrowUp open highlights first/last.
+#[test]
+fn test_native_select_p4_pointerdown_measuring_outline_and_highlight_contract() {
+    use monoxus::select::{
+        SelectContent, SelectItem, SelectItemText, SelectPortal, SelectPosition, SelectRoot,
+        SelectTrigger, SelectValue, SelectViewport,
+    };
+
+    let _lock = NATIVE_TEST_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+
+    #[component]
+    fn UnselectedSelectScenario() -> Element {
+        rsx! {
+            div { style: "padding: 40px;",
+                SelectRoot {
+                    id: "p4-sel-root",
+                    SelectTrigger {
+                        id: "p4-sel-trigger",
+                        style: "width: 180px; height: 36px; display: flex; align-items: center; padding: 0 12px;",
+                        SelectValue { placeholder: "Pick fruit" }
+                    }
+                    SelectPortal {
+                        SelectContent {
+                            id: "p4-sel-content",
+                            position: SelectPosition::Popper,
+                            style: "width: 180px; background: white;",
+                            SelectViewport {
+                                SelectItem { value: "apple", text: "Apple", style: "height: 32px;", SelectItemText { "Apple" } }
+                                SelectItem { value: "banana", text: "Banana", style: "height: 32px;", SelectItemText { "Banana" } }
+                                SelectItem { value: "cherry", text: "Cherry", style: "height: 32px;", SelectItemText { "Cherry" } }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    let mut harness = mount_native_scenario(UnselectedSelectScenario);
+    assert!(harness.query("#p4-sel-content").is_none());
+
+    // 1. Mouse primary PointerDown alone opens immediately and holds Frame-0 measuring suppression + outline: none.
+    let (tx, ty) = harness.center_of("#p4-sel-trigger");
+    let ptr = blitz_test_harness::mouse_pointer_event(tx, ty);
+    harness.dispatch(UiEvent::untimed(
+        blitz_traits::events::UiEventData::PointerDown(ptr.clone()),
+    ));
+    drain_polls_and_resolve(&mut harness);
+
+    assert_eq!(
+        harness.attr("#p4-sel-trigger", "data-state").as_deref(),
+        Some("open"),
+        "Mouse primary PointerDown must open SelectTrigger immediately"
+    );
+    assert!(harness.query("#p4-sel-content").is_some());
+    let frame0_style = harness.attr("#p4-sel-content", "style").unwrap_or_default();
+    assert!(
+        frame0_style.contains("outline: none;"),
+        "Floating SelectContent must include outline: none;, got: {frame0_style}"
+    );
+    assert!(
+        frame0_style.contains("animation-name: none;"),
+        "Frame-0 Measuring SelectContent must suppress entrance animation via animation-name: none;, got: {frame0_style}"
+    );
+
+    // 2. Trailing PointerUp (which synthesizes Click) must NOT double-toggle closed.
+    harness.dispatch(UiEvent::untimed(
+        blitz_traits::events::UiEventData::PointerUp(ptr),
+    ));
+    drain_polls_and_resolve(&mut harness);
+    advance_frame_and_pump(&mut harness, 0.02);
+    advance_frame_and_pump(&mut harness, 0.02);
+
+    assert_eq!(
+        harness.attr("#p4-sel-trigger", "data-state").as_deref(),
+        Some("open"),
+        "Synthesized Click after mouse PointerDown must not double-toggle Select closed"
+    );
+    assert_eq!(
+        harness.attr("#p4-sel-content", "data-position").as_deref(),
+        Some("popper")
+    );
+    assert_eq!(
+        harness
+            .attr("#p4-sel-content", "data-positioning-state")
+            .as_deref(),
+        Some("positioned")
+    );
+    let ready_style = harness.attr("#p4-sel-content", "style").unwrap_or_default();
+    assert!(
+        ready_style.contains("outline: none;") && !ready_style.contains("animation-name: none;"),
+        "Ready SelectContent must retain outline: none; and clear animation-name: none;, got: {ready_style}"
+    );
+    assert_eq!(
+        harness.attr("#p4-sel-content", "aria-activedescendant"),
+        None,
+        "Mouse open on unselected Select must keep initial highlight None"
+    );
+    assert!(
+        harness
+            .query_all("[role='option'][data-highlighted='true']")
+            .is_empty()
+    );
+
+    // 3. Close via Escape, open via ArrowDown -> highlights first item ("apple").
+    send_key_and_pump(&mut harness, Key::Named(NamedKey::Escape), Code::Escape);
+    advance_frame_and_pump(&mut harness, 0.05);
+    assert!(harness.query("#p4-sel-content").is_none());
+
+    focus_node(&mut harness, "#p4-sel-trigger");
+    send_key_and_pump(
+        &mut harness,
+        Key::Named(NamedKey::ArrowDown),
+        Code::ArrowDown,
+    );
+    advance_frame_and_pump(&mut harness, 0.02);
+    assert_native_select_highlighted_value(&harness, "apple");
+
+    // 4. Close via Escape, open via ArrowUp -> highlights last item ("cherry").
+    send_key_and_pump(&mut harness, Key::Named(NamedKey::Escape), Code::Escape);
+    advance_frame_and_pump(&mut harness, 0.05);
+    focus_node(&mut harness, "#p4-sel-trigger");
+    send_key_and_pump(&mut harness, Key::Named(NamedKey::ArrowUp), Code::ArrowUp);
+    advance_frame_and_pump(&mut harness, 0.02);
+    assert_native_select_highlighted_value(&harness, "cherry");
+}
+
+/// Phase 4 (`P4-DEC-02`): `SelectPosition::ItemAligned` overlays the selected option over
+/// the trigger, preserves trigger min-width, clamps within viewport margins, and emits
+/// `data-position="item-aligned"`.
+#[test]
+fn test_native_select_p4_item_aligned_positions_selected_item_over_trigger() {
+    use monoxus::select::{
+        SelectContent, SelectItem, SelectItemText, SelectPortal, SelectPosition, SelectRoot,
+        SelectTrigger, SelectValue, SelectViewport,
+    };
+
+    let _lock = NATIVE_TEST_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+
+    #[component]
+    fn ItemAlignedSelectScenario() -> Element {
+        rsx! {
+            div { style: "position: relative; width: 800px; height: 600px;",
+                div { style: "position: fixed; left: 160px; top: 240px; width: 180px;",
+                    SelectRoot {
+                        id: "p4-ia-root",
+                        default_value: "cherry",
+                        SelectTrigger {
+                            id: "p4-ia-trigger",
+                            style: "box-sizing: border-box; width: 180px; height: 36px; display: flex; align-items: center; padding: 0 12px;",
+                            SelectValue { placeholder: "Pick fruit" }
+                        }
+                        SelectPortal {
+                            SelectContent {
+                                id: "p4-ia-content",
+                                position: SelectPosition::ItemAligned,
+                                style: "background: white; padding: 4px;",
+                                SelectViewport {
+                                    SelectItem { value: "apple", text: "Apple", style: "box-sizing: border-box; height: 36px; padding: 0 8px; display: flex; align-items: center;", SelectItemText { "Apple" } }
+                                    SelectItem { value: "banana", text: "Banana", style: "box-sizing: border-box; height: 36px; padding: 0 8px; display: flex; align-items: center;", SelectItemText { "Banana" } }
+                                    SelectItem { value: "cherry", text: "Cherry", style: "box-sizing: border-box; height: 36px; padding: 0 8px; display: flex; align-items: center;", SelectItemText { "Cherry" } }
+                                    SelectItem { value: "date", text: "Date", style: "box-sizing: border-box; height: 36px; padding: 0 8px; display: flex; align-items: center;", SelectItemText { "Date" } }
+                                    SelectItem { value: "elderberry", text: "Elderberry", style: "box-sizing: border-box; height: 36px; padding: 0 8px; display: flex; align-items: center;", SelectItemText { "Elderberry" } }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    let mut harness = mount_native_scenario(ItemAlignedSelectScenario);
+    let trigger_rect = harness.layout_rect("#p4-ia-trigger");
+
+    click_and_pump(&mut harness, "#p4-ia-trigger");
+    advance_frame_and_pump(&mut harness, 0.02);
+    advance_frame_and_pump(&mut harness, 0.02);
+
+    assert!(harness.query("#p4-ia-content").is_some());
+    assert_eq!(
+        harness.attr("#p4-ia-content", "data-position").as_deref(),
+        Some("item-aligned"),
+        "ItemAligned SelectContent must emit data-position='item-aligned'"
+    );
+    assert_eq!(
+        harness
+            .attr("#p4-ia-content", "data-positioning-state")
+            .as_deref(),
+        Some("positioned")
+    );
+
+    let content_rect = harness.layout_rect("#p4-ia-content");
+    let selected_item_rect = harness.layout_rect("[data-value='cherry']");
+    let trigger_mid_y = trigger_rect.y + trigger_rect.height * 0.5;
+    let item_mid_y = selected_item_rect.y + selected_item_rect.height * 0.5;
+
+    assert!(
+        (item_mid_y - trigger_mid_y).abs() <= 4.0,
+        "Selected item midpoint ({item_mid_y}) must align directly over trigger midpoint ({trigger_mid_y}); trigger={trigger_rect:?}, content={content_rect:?}, item={selected_item_rect:?}"
+    );
+    assert!(
+        content_rect.y < trigger_rect.y,
+        "ItemAligned content (y={}) should extend above trigger (y={}) when middle item is selected",
+        content_rect.y,
+        trigger_rect.y
+    );
+    assert!(
+        content_rect.width >= trigger_rect.width - 1.0,
+        "ItemAligned content width ({}) must be >= trigger width ({})",
+        content_rect.width,
+        trigger_rect.width
+    );
+    assert!(
+        content_rect.x >= 9.0 && content_rect.y >= 9.0,
+        "ItemAligned content must remain clamped within viewport padding: {content_rect:?}"
     );
 }

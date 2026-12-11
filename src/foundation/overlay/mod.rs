@@ -727,21 +727,65 @@ pub(crate) fn use_portal_teleport(
 ) {
     use dioxus::prelude::*;
 
-    let state: Rc<RefCell<(String, bool)>> =
-        use_hook(|| Rc::new(RefCell::new((pid.clone(), false))));
+    struct PortalTeleportState {
+        pid: String,
+        host: PortalHost,
+        teleported: bool,
+        pending_ctx: Option<focus::PortalTeleportReshieldContext>,
+    }
+
+    let state: Rc<RefCell<PortalTeleportState>> = use_hook(|| {
+        Rc::new(RefCell::new(PortalTeleportState {
+            pid: pid.clone(),
+            host: resolved_host.clone(),
+            teleported: false,
+            pending_ctx: None,
+        }))
+    });
     let floating_recalc = try_use_context::<floating::PortalTeleportRecalcContext>();
     let modal_reshield = try_use_context::<focus::PortalTeleportReshieldContext>();
+
+    // Coordinate with enclosing modal layers before their parent `use_effect` runs so
+    // initial shielding defers until after `teleport_element_to_host` moves this portal
+    // to its top-level host (`body` / `#main`).
+    let will_teleport = should_render && !disabled && !resolved_host.is_inline();
+    {
+        let mut tracked = state.borrow_mut();
+        let needs_teleport_effect = will_teleport
+            && (!tracked.teleported || tracked.pid != pid || tracked.host != *resolved_host);
+        if needs_teleport_effect {
+            if tracked.pending_ctx.is_none()
+                && let Some(ref ctx) = modal_reshield
+            {
+                ctx.increment_pending_teleports();
+                tracked.pending_ctx = Some(ctx.clone());
+            }
+        } else if let Some(prev_ctx) = tracked.pending_ctx.take() {
+            prev_ctx.decrement_pending_teleports();
+        }
+    }
 
     {
         let state_effect = Rc::clone(&state);
         use_effect(use_reactive(
             (&should_render, &disabled, &pid, resolved_host),
             move |(render, is_disabled, cur_pid, host)| {
-                let mut tracked = state_effect.borrow_mut();
+                let pending_ctx = {
+                    let mut tracked = state_effect.borrow_mut();
+                    tracked.pending_ctx.take()
+                };
+                if let Some(ref ctx) = pending_ctx {
+                    ctx.decrement_pending_teleports();
+                }
+
                 let should_teleport = render && !is_disabled && !host.is_inline();
                 if should_teleport {
-                    if tracked.1 && tracked.0 != cur_pid {
-                        crate::foundation::browser::remove_element_by_id(&tracked.0);
+                    let prev_to_remove = {
+                        let tracked = state_effect.borrow();
+                        (tracked.teleported && tracked.pid != cur_pid).then(|| tracked.pid.clone())
+                    };
+                    if let Some(old_pid) = prev_to_remove {
+                        crate::foundation::browser::remove_element_by_id(&old_pid);
                     }
                     let host_id = match &host {
                         PortalHost::Default => None,
@@ -758,14 +802,27 @@ pub(crate) fn use_portal_teleport(
                     if let Some(ctx) = floating_recalc {
                         let _ = ctx.0.recalculate_sync();
                     }
-                    tracked.0 = cur_pid;
-                    tracked.1 = true;
+                    let mut tracked = state_effect.borrow_mut();
+                    tracked.pid = cur_pid;
+                    tracked.host = host;
+                    tracked.teleported = true;
                 } else {
-                    if tracked.1 && tracked.0 != cur_pid {
-                        crate::foundation::browser::remove_element_by_id(&tracked.0);
+                    let prev_to_remove = {
+                        let tracked = state_effect.borrow();
+                        (tracked.teleported && tracked.pid != cur_pid).then(|| tracked.pid.clone())
+                    };
+                    if let Some(old_pid) = prev_to_remove {
+                        crate::foundation::browser::remove_element_by_id(&old_pid);
                     }
-                    tracked.0 = cur_pid;
-                    tracked.1 = false;
+                    {
+                        let mut tracked = state_effect.borrow_mut();
+                        tracked.pid = cur_pid;
+                        tracked.host = host;
+                        tracked.teleported = false;
+                    }
+                    if let Some(ref ctx) = pending_ctx {
+                        ctx.reshield_all_sync();
+                    }
                 }
             },
         ));
@@ -774,7 +831,18 @@ pub(crate) fn use_portal_teleport(
     {
         let state_drop = Rc::clone(&state);
         use_drop(move || {
-            let (cur_pid, was_teleported) = state_drop.borrow().clone();
+            let (cur_pid, was_teleported, pending_ctx) = {
+                let mut tracked = state_drop.borrow_mut();
+                (
+                    tracked.pid.clone(),
+                    tracked.teleported,
+                    tracked.pending_ctx.take(),
+                )
+            };
+            if let Some(prev_ctx) = pending_ctx {
+                prev_ctx.decrement_pending_teleports();
+                prev_ctx.reshield_all_sync();
+            }
             if was_teleported {
                 crate::foundation::browser::remove_element_by_id(&cur_pid);
             }

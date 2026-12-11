@@ -96,6 +96,8 @@ pub fn NavigationMenuViewport(props: NavigationMenuViewportProps) -> Element {
         use_hook(|| CopyValue::new(Option::<oxidase::frame::FrameRequestGuard>::None));
     let measure_gen = use_hook(|| CopyValue::new(0_u64));
     let mut active_cid_slot = use_hook(|| CopyValue::new(Option::<String>::None));
+    let mut prev_is_open = use_hook(|| CopyValue::new(is_open));
+    let mut reopened_from_exit = use_hook(|| CopyValue::new(false));
 
     let drop_ctx = ctx.clone();
     let drop_vp_id = viewport_id.clone();
@@ -118,6 +120,7 @@ pub fn NavigationMenuViewport(props: NavigationMenuViewportProps) -> Element {
                 {
                     *w = None;
                 }
+                let _ = reopened_from_exit.try_write().map(|mut w| *w = false);
             }
         })
     });
@@ -192,6 +195,7 @@ pub fn NavigationMenuViewport(props: NavigationMenuViewportProps) -> Element {
                 {
                     *w = None;
                 }
+                let _ = reopened_from_exit.try_write().map(|mut w| *w = false);
                 return;
             }
             let Some(cid) = cid_opt else {
@@ -267,6 +271,17 @@ pub fn NavigationMenuViewport(props: NavigationMenuViewportProps) -> Element {
         }
     }));
 
+    let was_open = prev_is_open.try_read().map(|v| *v).unwrap_or(is_open);
+    if was_open != is_open {
+        let _ = prev_is_open.try_write().map(|mut w| *w = is_open);
+        let had_size = size.try_peek().is_ok_and(|s| s.is_some());
+        if is_open && had_size && !is_instant {
+            let _ = reopened_from_exit.try_write().map(|mut w| *w = true);
+        } else if !is_open {
+            let _ = reopened_from_exit.try_write().map(|mut w| *w = false);
+        }
+    }
+
     if !should_render {
         return rsx! {};
     }
@@ -317,14 +332,15 @@ pub fn NavigationMenuViewport(props: NavigationMenuViewportProps) -> Element {
         }
     };
 
-    let data_starting_style = if presence.data_starting_style().is_some()
-        || (is_open && (!has_size || is_instant))
+    let suppress_starting_style = reopened_from_exit.try_read().map(|v| *v).unwrap_or(false);
+    let data_starting_style = if !suppress_starting_style
+        && (presence.data_starting_style().is_some() || (is_open && (!has_size || is_instant)))
     {
         Some("")
     } else {
         None
     };
-    let data_instant = is_instant.then_some("");
+    let data_instant = (is_open && (!has_size || is_instant)).then_some("");
 
     let mut base = Vec::with_capacity(11);
     base.push(Attribute::new("id", vp_attrs.id().to_owned(), None, false));

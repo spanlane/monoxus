@@ -137,9 +137,13 @@ impl SelectRuntime {
         let key = event.key();
 
         match translate_nav_key(&key) {
-            Some(NavKey::ArrowDown | NavKey::ArrowUp | NavKey::Space | NavKey::Enter) => {
+            Some(NavKey::ArrowDown | NavKey::Space | NavKey::Enter) => {
                 event.prevent_default();
-                self.open_dropdown();
+                self.open_dropdown_keyboard(false);
+            }
+            Some(NavKey::ArrowUp) => {
+                event.prevent_default();
+                self.open_dropdown_keyboard(true);
             }
             _ => {
                 if let Key::Character(ref s) = key {

@@ -72,7 +72,7 @@ fn combobox_single_and_multiple_selection_and_keyboard_contracts() {
 
     let no_desel = apply_single_toggle(Some("apple"), "apple", "Apple", false, true);
     assert_eq!(no_desel.next_value.as_deref(), Some("apple"));
-    assert_eq!(no_desel.next_input_value, None);
+    assert_eq!(no_desel.next_input_value.as_deref(), Some("Apple"));
     assert!(no_desel.should_close);
     assert!(!no_desel.changed);
 
@@ -3170,5 +3170,217 @@ fn p1_combobox_chips_clear_boundaries_backspace_pop_and_group_filter_clear() {
     assert!(
         !visible_group_style.contains("display: none"),
         "clearing filter must remove display: none from ComboboxGroup, got: {visible_group_style}"
+    );
+}
+
+#[cfg(feature = "native")]
+#[test]
+fn p4_dec_04_combobox_reselect_and_partial_typing_close_reconcile_shows_all_items() {
+    use common::native_fixture::*;
+    use keyboard_types::{Code, Key, NamedKey};
+
+    let _guard = NATIVE_TEST_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+
+    #[component]
+    fn ReselectNoDeselectScenario() -> Element {
+        rsx! {
+            div { style: "padding: 24px;",
+                ComboboxRoot {
+                    id: Some("p4-cbx".to_string()),
+                    allow_deselect: false,
+                    ComboboxInput {
+                        id: Some("p4-cbx-input".to_string()),
+                        style: Some("width: 200px; height: 32px;".to_string()),
+                    }
+                    ComboboxTrigger {
+                        id: Some("p4-cbx-trigger".to_string()),
+                        style: Some("width: 32px; height: 32px;".to_string()),
+                        "v"
+                    }
+                    ComboboxContentStatic {
+                        id: Some("p4-cbx-content".to_string()),
+                        ComboboxViewport {
+                            ComboboxItem {
+                                id: Some("p4-cbx-opt-dioxus".to_string()),
+                                value: "dioxus".to_string(),
+                                label: Some("Dioxus".to_string()),
+                                style: Some("width: 200px; height: 28px;".to_string()),
+                                "Dioxus"
+                            }
+                            ComboboxItem {
+                                id: Some("p4-cbx-opt-leptos".to_string()),
+                                value: "leptos".to_string(),
+                                label: Some("Leptos".to_string()),
+                                style: Some("width: 200px; height: 28px;".to_string()),
+                                "Leptos"
+                            }
+                            ComboboxItem {
+                                id: Some("p4-cbx-opt-yew".to_string()),
+                                value: "yew".to_string(),
+                                label: Some("Yew".to_string()),
+                                style: Some("width: 200px; height: 28px;".to_string()),
+                                "Yew"
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    let mut harness = mount_native_scenario(ReselectNoDeselectScenario);
+
+    // 1. Open and select "Dioxus"
+    click_and_pump(&mut harness, "#p4-cbx-trigger");
+    assert!(harness.query("#p4-cbx-opt-dioxus").is_some());
+    assert!(harness.query("#p4-cbx-opt-leptos").is_some());
+    assert!(harness.query("#p4-cbx-opt-yew").is_some());
+
+    click_and_pump(&mut harness, "#p4-cbx-opt-dioxus");
+    advance_frame_and_pump(&mut harness, 0.05);
+    assert!(harness.query("#p4-cbx-content").is_none());
+    assert_eq!(
+        harness.attr("#p4-cbx-input", "value").as_deref(),
+        Some("Dioxus")
+    );
+
+    // 2. Reopen -> all 3 items visible, then re-select the already-selected item ("Dioxus")
+    click_and_pump(&mut harness, "#p4-cbx-trigger");
+    assert!(harness.query("#p4-cbx-opt-dioxus").is_some());
+    assert!(harness.query("#p4-cbx-opt-leptos").is_some());
+    assert!(harness.query("#p4-cbx-opt-yew").is_some());
+
+    click_and_pump(&mut harness, "#p4-cbx-opt-dioxus");
+    advance_frame_and_pump(&mut harness, 0.05);
+    assert!(harness.query("#p4-cbx-content").is_none());
+    assert_eq!(
+        harness.attr("#p4-cbx-input", "value").as_deref(),
+        Some("Dioxus")
+    );
+
+    // 3. Reopen after re-selecting -> all 3 items MUST still be visible (not filtered to 1!)
+    click_and_pump(&mut harness, "#p4-cbx-trigger");
+    assert!(
+        harness.query("#p4-cbx-opt-dioxus").is_some()
+            && harness.query("#p4-cbx-opt-leptos").is_some()
+            && harness.query("#p4-cbx-opt-yew").is_some(),
+        "reopening after re-selecting currently selected item must show all items"
+    );
+
+    // 4. Partially edit input ("Dioxus" -> "Dio") so list filters to 1 item, then re-select "Dioxus"
+    send_backspace_and_pump(&mut harness);
+    send_backspace_and_pump(&mut harness);
+    send_backspace_and_pump(&mut harness);
+    assert!(harness.query("#p4-cbx-opt-dioxus").is_some());
+    assert!(harness.query("#p4-cbx-opt-leptos").is_none());
+    assert!(harness.query("#p4-cbx-opt-yew").is_none());
+
+    click_and_pump(&mut harness, "#p4-cbx-opt-dioxus");
+    advance_frame_and_pump(&mut harness, 0.05);
+    assert!(harness.query("#p4-cbx-content").is_none());
+    assert_eq!(
+        harness.attr("#p4-cbx-input", "value").as_deref(),
+        Some("Dioxus"),
+        "re-selecting already-selected item after partial typing must restore full selected label"
+    );
+
+    // 5. Reopen -> all 3 items MUST be visible
+    click_and_pump(&mut harness, "#p4-cbx-trigger");
+    assert!(
+        harness.query("#p4-cbx-opt-dioxus").is_some()
+            && harness.query("#p4-cbx-opt-leptos").is_some()
+            && harness.query("#p4-cbx-opt-yew").is_some(),
+        "reopening after partial typing + re-select must show all items"
+    );
+
+    // 6. Partially edit input ("Dioxus" -> "Dio") and press Escape without selecting ->
+    //    exit completion reconciles input_value back to "Dioxus" and next open shows all items.
+    send_backspace_and_pump(&mut harness);
+    send_backspace_and_pump(&mut harness);
+    send_backspace_and_pump(&mut harness);
+    assert!(harness.query("#p4-cbx-opt-leptos").is_none());
+
+    send_key_and_pump(&mut harness, Key::Named(NamedKey::Escape), Code::Escape);
+    advance_frame_and_pump(&mut harness, 0.05);
+    assert!(harness.query("#p4-cbx-content").is_none());
+    assert_eq!(
+        harness.attr("#p4-cbx-input", "value").as_deref(),
+        Some("Dioxus"),
+        "closing single-mode combobox after partial typing must reconcile input_value to selected label"
+    );
+
+    click_and_pump(&mut harness, "#p4-cbx-trigger");
+    assert!(
+        harness.query("#p4-cbx-opt-dioxus").is_some()
+            && harness.query("#p4-cbx-opt-leptos").is_some()
+            && harness.query("#p4-cbx-opt-yew").is_some(),
+        "reopening after Escape close must show all items"
+    );
+
+    // 7. allow_deselect = true + clear_on_deselect = false: deselecting and closing reconciles
+    //    uncontrolled input_value to "" so subsequent opens show all items instead of 1.
+    #[component]
+    fn DeselectCloseReconcileScenario() -> Element {
+        rsx! {
+            div { style: "padding: 24px;",
+                ComboboxRoot {
+                    id: Some("p4-desel-cbx".to_string()),
+                    allow_deselect: true,
+                    default_value: Some("dioxus".to_string()),
+                    default_input_value: Some("Dioxus".to_string()),
+                    ComboboxInput {
+                        id: Some("p4-desel-input".to_string()),
+                        style: Some("width: 200px; height: 32px;".to_string()),
+                    }
+                    ComboboxTrigger {
+                        id: Some("p4-desel-trigger".to_string()),
+                        style: Some("width: 32px; height: 32px;".to_string()),
+                        "v"
+                    }
+                    ComboboxContentStatic {
+                        id: Some("p4-desel-content".to_string()),
+                        ComboboxViewport {
+                            ComboboxItem {
+                                id: Some("p4-desel-opt-dioxus".to_string()),
+                                value: "dioxus".to_string(),
+                                label: Some("Dioxus".to_string()),
+                                style: Some("width: 200px; height: 28px;".to_string()),
+                                "Dioxus"
+                            }
+                            ComboboxItem {
+                                id: Some("p4-desel-opt-leptos".to_string()),
+                                value: "leptos".to_string(),
+                                label: Some("Leptos".to_string()),
+                                style: Some("width: 200px; height: 28px;".to_string()),
+                                "Leptos"
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    let mut desel_harness = mount_native_scenario(DeselectCloseReconcileScenario);
+    click_and_pump(&mut desel_harness, "#p4-desel-trigger");
+    click_and_pump(&mut desel_harness, "#p4-desel-opt-dioxus");
+    send_key_and_pump(
+        &mut desel_harness,
+        Key::Named(NamedKey::Escape),
+        Code::Escape,
+    );
+    advance_frame_and_pump(&mut desel_harness, 0.05);
+    assert!(desel_harness.query("#p4-desel-content").is_none());
+    assert_eq!(
+        desel_harness.attr("#p4-desel-input", "value").as_deref(),
+        Some(""),
+        "closing single-mode combobox with value=None must reconcile input_value to empty string"
+    );
+
+    click_and_pump(&mut desel_harness, "#p4-desel-trigger");
+    assert!(
+        desel_harness.query("#p4-desel-opt-dioxus").is_some()
+            && desel_harness.query("#p4-desel-opt-leptos").is_some(),
+        "reopening after deselect + close must show all items"
     );
 }

@@ -4,7 +4,7 @@ use crate::foundation::{overlay::DismissBehavior, shared::EscapeKeyDownEvent};
 
 use super::{
     content::{SelectSurfaceChild, SelectSurfaceSpec, render_select_surface},
-    types::SelectContext,
+    types::{SelectContext, SelectPosition},
 };
 
 #[derive(Props, Clone, PartialEq)]
@@ -60,6 +60,7 @@ pub fn SelectContentStatic(props: SelectContentStaticProps) -> Element {
         ctx,
         id,
         is_floating: false,
+        position: SelectPosition::Popper,
         class,
         style,
         same_width: false,

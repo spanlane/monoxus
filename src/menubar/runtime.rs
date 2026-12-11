@@ -32,6 +32,7 @@ pub struct MenubarRuntimeContext {
     pub state: Signal<MenubarState>,
     pub handles: Signal<Vec<MenubarMenuHandles>>,
     pub submenu_open_delay_ms: Signal<Option<u64>>,
+    pub dismiss_on_window_blur: Signal<bool>,
 }
 
 impl MenubarRuntimeContext {
@@ -57,6 +58,7 @@ impl MenubarRuntimeContext {
             state: use_signal(|| initial_state),
             handles: use_signal(Vec::new),
             submenu_open_delay_ms: delay_sig,
+            dismiss_on_window_blur: use_signal(|| false),
         }
     }
 
