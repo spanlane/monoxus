@@ -58,7 +58,6 @@ fn test_native_presence_exit_animation_unmount() {
 
     // Step 2: Advance simulated animation clock past 0.2s duration (zero thread::sleep!)
     harness.tick(0.25);
-    harness.doc.flush_animation_events();
     harness.pump();
 
     // Step 3: Verify node is completely unmounted via native onanimationend event

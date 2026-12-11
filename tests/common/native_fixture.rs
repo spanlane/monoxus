@@ -77,15 +77,14 @@ pub fn drain_polls_and_resolve<D: Document>(harness: &mut Harness<D>) {
     doc.resolve_frame(ts);
 }
 
-/// Advances simulated animation clock by `dt_seconds`, flushes queued native animation and
-/// transition events into the Dioxus VirtualDom, ticks the oxidase frame, and pumps layout.
+/// Advances simulated animation clock by `dt_seconds`, resolves native animation/transition
+/// events through the unified pending queue, ticks the oxidase frame, and pumps layout.
 pub fn advance_frame_and_pump(harness: &mut Harness<DioxusDocument>, dt_seconds: f64) {
     let native_doc = oxidase::dom::Document::from_base(harness.doc.inner.clone());
     oxidase::dom::Document::set_current(Some(native_doc.clone()));
     let next_time = harness.time() + dt_seconds;
     native_doc.resolve(next_time);
     harness.tick(dt_seconds);
-    harness.doc.flush_animation_events();
     oxidase::frame::tick(std::time::Duration::from_secs_f64(dt_seconds));
     harness.pump();
 }

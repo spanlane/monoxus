@@ -1387,7 +1387,6 @@ fn onanimationend_ignores_active_toast_and_evicts_only_dismissing_toast_test() {
 
     // Advance past the 40ms entrance keyframe animation and flush real AnimationEnd into Dioxus
     harness.tick(0.06);
-    harness.doc.flush_animation_events();
     harness.pump();
 
     assert!(
@@ -1406,7 +1405,6 @@ fn onanimationend_ignores_active_toast_and_evicts_only_dismissing_toast_test() {
     assert_eq!(harness.attr(&sel, "data-state").as_deref(), Some("closed"));
 
     harness.tick(0.06);
-    harness.doc.flush_animation_events();
     harness.pump();
 
     assert!(

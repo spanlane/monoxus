@@ -468,7 +468,7 @@ fn test_native_collapsible_sw2b_dimensions_and_animation_lifecycle() {
         "expected --radix-collapsible-content-height: 120px in style, got: {open_style}"
     );
     assert!(
-        harness.base().node_has_active_animations(content_node_id),
+        harness.base().has_active_animations(content_node_id),
         "CollapsibleContent must have active open animation after opening"
     );
 
@@ -504,7 +504,7 @@ fn test_native_collapsible_sw2b_dimensions_and_animation_lifecycle() {
         Some("closed")
     );
     assert!(
-        harness.base().node_has_active_animations(closing_node_id),
+        harness.base().has_active_animations(closing_node_id),
         "CollapsibleContent must have active exit animation after closing"
     );
 
