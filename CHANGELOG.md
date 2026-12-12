@@ -7,6 +7,40 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.2.4](https://github.com/spanlane/monoxus/compare/v0.2.3...v0.2.4) - 2026-12-12
+
+### Added
+
+- *(calendar,site)* export Calendar::TodayProvider and sync site api_schema
+- *(select,menu,navigation_menu,combobox,dialog,command)* Phase 4 QA Round-2 fidelity and Web perf fixes
+- *(scroll_area,carousel,resizable,date_field,tabs,toolbar)* Phase 3 fidelity and Native runtime fixes
+- *(monoxus)* Phase 2 Drawer retain_mount/swipe/modal/handle, Select min-width, NavigationMenu viewport Frame-0/data-instant
+- *(monoxus)* add deferred ending presence, auto-height disclosure sizing, and mid-flight reversal
+- *(calendar,pin_input,resizable,tooltip)* hydration-safe local_today, input_class, resizable sizing, and tooltip suppression
+- *(toast)* add ref-counted multi-viewport watcher, position filtering, ToastPortal, toaster_id isolation, and toast::update
+- *(combobox)* wire built-in filtering, auto_highlight, QueryFreeze, and ComboboxEmpty
+- *(primitives)* add headless drawer, resizable, carousel, message_scroller, and questionnaire primitives
+
+### Fixed
+
+- *(select)* port Radix triggerPointerDownPosRef 10px guard and mouse pointerup gating
+- *(monoxus)* Phase 1 overlay style hygiene, Radix arrow, Combobox, Command scroll, portal dir, and presence guard
+- *(overlay)* bracket portal teleportation with synchronous modal reshielding
+- *(collapsible,menu)* align force_mount hidden, dual trigger IDs, and Web Enter link click
+- *(popover,command)* align popover sizing/scroll-lock and fix command web style updates
+- *(range_calendar)* memoize highlighted_range, add O(1) span fast-path, and share cell attrs with Day (D4)
+- *(calendar)* guard day_id_overrides with monotonic owner tokens and defer controlled pending focus until target month mounts (D1, D2)
+
+### Other
+
+- *(deps)* point monoxus at published ui-sdk 0.2.5, oxidase 0.4.13, blitz v0.3.14 and untrack Cargo.lock
+- *(monoxus)* adapt native animation test helpers to upstream blitz 0b16c296e APIs
+- *(monoxus)* adapt native test harnesses to Blitz #1831 Timestamp and #1866 UiEvent APIs
+- migrate monoxus references and metadata from techton to spanlane
+- *(readme)* align 45-primitive surface, fix MIT license badge, and state upstream-first policy
+- *(deps)* bump blitz-host dev-dependency to blitz-host-v0.3.12 and refresh playground tailwind.css
+- *(primitives)* remove message_scroller/questionnaire and remediate drawer, resizable, and carousel
+
 ## [0.2.3](https://github.com/techton7/monoxus/compare/v0.2.2...v0.2.3) - 2026-12-02
 
 ### Added
