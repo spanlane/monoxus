@@ -46,7 +46,8 @@ pub mod Calendar {
         Cell, CellProps, Day, DayProps, Grid, GridBody, GridBodyProps, GridHead, GridHeadProps,
         GridProps, GridRow, GridRowProps, HeadCell, HeadCellProps, Header, HeaderProps, Heading,
         HeadingProps, MonthSelect, MonthSelectProps, NextButton, NextButtonProps, PrevButton,
-        PrevButtonProps, Root, RootProps, YearSelect, YearSelectProps,
+        PrevButtonProps, Root, RootProps, TodayProvider, TodayProviderProps, YearSelect,
+        YearSelectProps,
     };
 }
 

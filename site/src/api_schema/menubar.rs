@@ -25,6 +25,7 @@ pub(super) const MENUBAR_DOC: ComponentDoc = ComponentDoc {
                     PropDoc { name: "on_value_change_details", type_simple: "EventHandler<ChangeEvent<String>>", type_full: "Option<EventHandler<ChangeEvent<String>>>", default: None, required: false, description: "Called with full ChangeEvent details (reason, source, cancelation) when the active top-level menu value changes." },
                     PropDoc { name: "dir", type_simple: "Direction", type_full: "Option<Direction>", default: None, required: false, description: "Reading direction (Ltr | Rtl) inherited from DirectionProvider when omitted." },
                     PropDoc { name: "loop_focus", type_simple: "bool", type_full: "bool", default: Some("true"), required: false, description: "Wraps horizontal trigger and vertical menu keyboard navigation." },
+                    PropDoc { name: "dismiss_on_window_blur", type_simple: "bool", type_full: "bool", default: Some("false"), required: false, description: "Dismisses the active menubar menu automatically when the host window loses focus." },
                     PropDoc { name: "submenu_open_delay_ms", type_simple: "u64", type_full: "Option<u64>", default: Some("100"), required: false, description: "Default hover delay in milliseconds before nested submenus open." },
                 ],
                 data_attrs: &[

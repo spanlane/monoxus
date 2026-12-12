@@ -17,6 +17,7 @@ pub use self::{
     CalendarNextButton as NextButton, CalendarPrevButton as PrevButton, CalendarRoot as Root,
     CalendarRootProps as RootProps, CalendarSubpartProps as GridHeadProps,
     CalendarSubpartProps as GridBodyProps, CalendarSubpartProps as GridRowProps,
-    CalendarSubpartProps as HeadCellProps, CalendarYearSelect as YearSelect,
+    CalendarSubpartProps as HeadCellProps, CalendarTodayProvider as TodayProvider,
+    CalendarTodayProviderProps as TodayProviderProps, CalendarYearSelect as YearSelect,
     CalendarYearSelectProps as YearSelectProps,
 };

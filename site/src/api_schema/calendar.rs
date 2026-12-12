@@ -215,6 +215,7 @@ pub(super) const CALENDAR_DOC: ComponentDoc = ComponentDoc {
                 PropDoc { name: "max_days", type_simple: "usize", type_full: "Option<usize>", default: None, required: false, description: "Maximum number of selected dates in Multiple mode." },
                 PropDoc { name: "placeholder", type_simple: "CalendarDate", type_full: "Option<CalendarDate>", default: None, required: false, description: "Controlled focused/visible placeholder date." },
                 PropDoc { name: "default_placeholder", type_simple: "CalendarDate", type_full: "Option<CalendarDate>", default: None, required: false, description: "Initial focused/visible placeholder date when uncontrolled." },
+                PropDoc { name: "today", type_simple: "CalendarDate", type_full: "Option<CalendarDate>", default: None, required: false, description: "Explicit pinned \"today\" date override for deterministic SSR/hydration." },
                 PropDoc { name: "on_placeholder_change", type_simple: "EventHandler<CalendarDate>", type_full: "Option<EventHandler<CalendarDate>>", default: None, required: false, description: "Called when the visible/focused placeholder date changes." },
                 PropDoc { name: "on_placeholder_change_details", type_simple: "EventHandler<ChangeEvent<CalendarDate>>", type_full: "Option<EventHandler<ChangeEvent<CalendarDate>>>", default: None, required: false, description: "Called with ChangeEvent metadata (value, origin, reason) when the visible/focused placeholder date changes." },
                 PropDoc { name: "min_value", type_simple: "CalendarDate", type_full: "Option<CalendarDate>", default: None, required: false, description: "Earliest selectable date (inclusive)." },
@@ -259,6 +260,15 @@ pub(super) const CALENDAR_DOC: ComponentDoc = ComponentDoc {
         CALENDAR_DAY_PART,
         CALENDAR_MONTH_SELECT_PART,
         CALENDAR_YEAR_SELECT_PART,
+        PartDoc {
+            name: "CalendarTodayProvider",
+            description: "Zero-wrapper-DOM context provider pinning the resolved local \"today\" date for descendant calendar and date-time primitives so SSR and client hydration remain deterministic.",
+            props: &[
+                PropDoc { name: "today", type_simple: "CalendarDate", type_full: "Option<CalendarDate>", default: None, required: false, description: "Explicit pinned \"today\" date; inherits any ancestor pinned date when None." },
+            ],
+            data_attrs: &[],
+            css_vars: &[],
+        },
     ],
     keyboard: &[
         KeyboardDoc { key: "ArrowLeft / ArrowRight", description: "Moves focus to the previous or next day (direction-aware in RTL)." },

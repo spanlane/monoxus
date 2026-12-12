@@ -31,6 +31,7 @@ pub(super) const TOOLTIP_DOC: ComponentDoc = ComponentDoc {
             props: &[
                 PropDoc { name: "open", type_simple: "bool", type_full: "Option<bool>", default: None, required: false, description: "Controlled open state value." },
                 PropDoc { name: "default_open", type_simple: "bool", type_full: "bool", default: Some("false"), required: false, description: "Initial open state when uncontrolled." },
+                PropDoc { name: "disabled", type_simple: "bool", type_full: "bool", default: Some("false"), required: false, description: "Suppresses tooltip opening and trigger interactions when true." },
                 PropDoc { name: "on_open_change", type_simple: "EventHandler<bool>", type_full: "Option<EventHandler<bool>>", default: None, required: false, description: "Called when open state changes." },
                 PropDoc { name: "on_open_change_details", type_simple: "EventHandler<ChangeEvent<bool>>", type_full: "Option<EventHandler<ChangeEvent<bool>>>", default: None, required: false, description: "Called with full ChangeEvent details (reason, source, cancelation) when open state changes." },
                 PropDoc { name: "on_open_change_complete", type_simple: "EventHandler<bool>", type_full: "Option<EventHandler<bool>>", default: None, required: false, description: "Called after open/close presence transitions complete." },
@@ -78,6 +79,7 @@ pub(super) const TOOLTIP_DOC: ComponentDoc = ComponentDoc {
             props: &[
                 PropDoc { name: "force_mount", type_simple: "bool", type_full: "bool", default: Some("false"), required: false, description: "Keeps content mounted when closed." },
                 PropDoc { name: "keep_mounted", type_simple: "bool", type_full: "bool", default: Some("false"), required: false, description: "Keeps content mounted with `hidden` after exit transitions complete." },
+                PropDoc { name: "hidden", type_simple: "bool", type_full: "bool", default: Some("false"), required: false, description: "Suppresses rendering/visibility of the tooltip content while preserving trigger wiring." },
                 PropDoc { name: "side", type_simple: "PlacementSide", type_full: "PlacementSide", default: Some("PlacementSide::Top"), required: false, description: "Preferred placement side relative to the trigger." },
                 PropDoc { name: "side_offset", type_simple: "f32", type_full: "f32", default: Some("8.0"), required: false, description: "Distance in pixels from the trigger." },
                 PropDoc { name: "align", type_simple: "PlacementAlign", type_full: "PlacementAlign", default: Some("PlacementAlign::Center"), required: false, description: "Preferred alignment along the trigger axis." },

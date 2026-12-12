@@ -35,6 +35,7 @@ pub(super) const PIN_INPUT_DOC: ComponentDoc = ComponentDoc {
                 PropDoc { name: "auto_focus", type_simple: "bool", type_full: "bool", default: Some("false"), required: false, description: "Focuses the overlaid input automatically on mount." },
                 PropDoc { name: "name", type_simple: "String", type_full: "Option<String>", default: None, required: false, description: "Form submission field name." },
                 PropDoc { name: "form", type_simple: "String", type_full: "Option<String>", default: None, required: false, description: "Associates the input with an external <form> ID." },
+                PropDoc { name: "input_class", type_simple: "String", type_full: "Option<String>", default: None, required: false, description: "Optional CSS class string applied directly to the overlaid <input> element." },
                 PropDoc { name: "render_children", type_simple: "Callback<PinInputSnapshot, Element>", type_full: "Option<Callback<PinInputSnapshot, Element>>", default: None, required: false, description: "Render callback receiving live PinInputSnapshot (value, cells, is_focused, is_hovering, disabled, mask)." },
             ],
             data_attrs: &[

@@ -158,8 +158,10 @@ pub(super) const DRAWER_DOC: ComponentDoc = ComponentDoc {
         },
         PartDoc {
             name: "DrawerHandle",
-            description: "Interactive grab bar button that cycles snap points on click and steps snap points via keyboard arrows, Home, and End.",
-            props: &[],
+            description: "Grab bar that drags the sheet and, when `interactive` is true, renders as a focusable button cycling snap points on click and keyboard arrows, Home, and End.",
+            props: &[
+                PropDoc { name: "interactive", type_simple: "bool", type_full: "bool", default: Some("false"), required: false, description: "Makes the handle a focusable interactive snap-point button; false renders a decorative drag bar so FocusScope does not steal initial focus on open." },
+            ],
             data_attrs: &[
                 DataAttrDoc { name: "data-drawer-handle", values: "\"\"", description: "Marks the element as a drawer drag handle." },
                 DataAttrDoc { name: "data-drawer-direction", values: "\"bottom\" | \"top\" | \"left\" | \"right\"", description: "Configured drawer edge direction." },

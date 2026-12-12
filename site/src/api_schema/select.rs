@@ -94,6 +94,7 @@ pub(super) const SELECT_DOC: ComponentDoc = ComponentDoc {
             name: "SelectContent",
             description: "Floating listbox container with collision-aware placement, typeahead, transition hooks, and 4-way dismiss handling.",
             props: &[
+                PropDoc { name: "position", type_simple: "SelectPosition", type_full: "monoxus::select::SelectPosition (Popper | ItemAligned)", default: Some("SelectPosition::Popper"), required: false, description: "Positioning mode: floating popper relative to trigger or Radix item-aligned overlay." },
                 PropDoc { name: "side", type_simple: "PlacementSide", type_full: "PlacementSide", default: Some("PlacementSide::Bottom"), required: false, description: "Preferred side relative to trigger." },
                 PropDoc { name: "side_offset", type_simple: "f32", type_full: "f32", default: Some("4.0"), required: false, description: "Distance in pixels from the trigger." },
                 PropDoc { name: "align", type_simple: "PlacementAlign", type_full: "PlacementAlign", default: Some("PlacementAlign::Start"), required: false, description: "Preferred alignment along the trigger axis." },
