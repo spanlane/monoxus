@@ -67,10 +67,10 @@ pub fn ComboboxItem(props: ComboboxItemProps) -> Element {
             (&v, &l, &dom_id, &dis, &gid),
             move |(val, lbl, id, disabled, grp)| {
                 let prev = tracked.borrow().clone();
-                if let Some(prev_id) = prev {
-                    if prev_id != id {
-                        rt.unregister_item(&prev_id);
-                    }
+                if let Some(prev_id) = prev
+                    && prev_id != id
+                {
+                    rt.unregister_item(&prev_id);
                 }
                 *tracked.borrow_mut() = Some(id.clone());
                 rt.register_item_with_group(val, lbl, id, disabled, grp);

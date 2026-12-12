@@ -65,12 +65,14 @@ impl OverlayHandleKind for HoverCardKind {
     const ALLOWS_TRIGGERLESS_OPEN: bool = false;
 }
 
+type PayloadEqFn = fn(&dyn Any, &dyn Any) -> bool;
+
 /// Type-erased payload carried by detached overlay triggers and [`OverlayHandle`].
 #[derive(Clone)]
 pub struct OverlayPayload {
     id: u64,
     value: Rc<dyn Any>,
-    eq_fn: Option<fn(&dyn Any, &dyn Any) -> bool>,
+    eq_fn: Option<PayloadEqFn>,
 }
 
 impl OverlayPayload {
@@ -950,8 +952,8 @@ pub fn use_hover_card_handle<P: 'static>() -> HoverCardHandle<P> {
 
 pub fn use_overlay_handle_version<K: 'static>(handle: Option<&AnyOverlayHandle<K>>) -> u64 {
     let version = use_signal(|| handle.map(|h| h.core.borrow().version).unwrap_or(0));
-    let sub: Rc<RefCell<Option<(AnyOverlayHandle<K>, u64)>>> =
-        use_hook(|| Rc::new(RefCell::new(None)));
+    type SubscriptionSlot<K> = Rc<RefCell<Option<(AnyOverlayHandle<K>, u64)>>>;
+    let sub: SubscriptionSlot<K> = use_hook(|| Rc::new(RefCell::new(None)));
 
     {
         let mut slot = sub.borrow_mut();

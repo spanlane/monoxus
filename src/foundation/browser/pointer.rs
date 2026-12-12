@@ -74,7 +74,7 @@ pub(crate) fn start_document_pointer_up_observer(
     oxidase::dom::observe_pointer_up(move || {
         if let Some(rt) = &runtime {
             let scope = scope_id.unwrap_or(dioxus::core::ScopeId::ROOT);
-            rt.in_scope(scope, || on_pointer_up());
+            rt.in_scope(scope, &mut on_pointer_up);
         } else {
             on_pointer_up();
         }

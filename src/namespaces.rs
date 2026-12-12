@@ -159,10 +159,11 @@ pub mod Dialog {
 #[allow(non_snake_case)]
 pub mod Drawer {
     pub use crate::drawer::{
-        Close, CloseProps, Content, ContentProps, Description, DescriptionProps,
-        DrawerOutlet as Outlet, DrawerOutletProps as OutletProps, Handle, HandleProps, NestedRoot,
-        NestedRootProps, Overlay, OverlayProps, Portal, PortalProps, Root, RootProps, Title,
-        TitleProps, Trigger, TriggerProps,
+        Backdrop, BackdropProps, Close, CloseProps, Content, ContentProps, Description,
+        DescriptionProps, Indent, IndentBackground, IndentBackgroundProps, IndentProps, NestedRoot,
+        NestedRootProps, Outlet, OutletProps, Overlay, OverlayProps, Popup, PopupProps, Portal,
+        PortalProps, Provider, ProviderProps, Root, RootProps, SwipeHandle, SwipeHandleProps,
+        Title, TitleProps, Trigger, TriggerProps, Viewport, ViewportProps,
     };
 }
 
@@ -211,8 +212,10 @@ pub mod Menubar {
 #[allow(non_snake_case)]
 pub mod NavigationMenu {
     pub use crate::navigation_menu::{
-        Content, ContentProps, Indicator, IndicatorProps, Item, ItemProps, Link, LinkProps, List,
-        ListProps, Root, RootProps, Sub, SubProps, Trigger, TriggerProps, Viewport, ViewportProps,
+        Arrow, ArrowProps, Backdrop, BackdropProps, Content, ContentProps, Icon, IconProps,
+        Indicator, IndicatorProps, Item, ItemProps, Link, LinkProps, List, ListProps, Popup,
+        PopupProps, Portal, PortalProps, Positioner, PositionerProps, Root, RootProps, Sub,
+        SubProps, Trigger, TriggerProps, Viewport, ViewportProps,
     };
 }
 
@@ -327,8 +330,9 @@ pub mod TimeRangeField {
 #[allow(non_snake_case)]
 pub mod Toast {
     pub use crate::toast::{
-        Action, ActionProps, Close, CloseProps, Description, DescriptionProps, Portal, PortalProps,
-        Provider, ProviderProps, Root, RootProps, Title, TitleProps, Viewport, ViewportProps,
+        Action, ActionProps, Close, CloseProps, Content, ContentProps, Description,
+        DescriptionProps, Portal, PortalProps, Provider, ProviderProps, Root, RootProps, Title,
+        TitleProps, Viewport, ViewportProps,
     };
 }
 

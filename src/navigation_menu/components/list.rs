@@ -1,6 +1,10 @@
+use dioxus::prelude::keyboard_types::{Key, NamedKey};
 use dioxus::prelude::*;
 
-use crate::foundation::compose::{collect_user_attrs, merge_props, push_event_handler};
+use crate::foundation::{
+    compose::{collect_user_attrs, merge_props, push_attr_opt, push_event_handler},
+    shared::Orientation,
+};
 
 use super::{
     super::runtime::{NavigationMenuContext, NavigationMenuInContent},
@@ -33,6 +37,7 @@ pub fn NavigationMenuList(props: NavigationMenuListProps) -> Element {
     let track_attrs = ctx.list_track_attributes(None);
     let track_id = track_attrs.id().to_owned();
     let list_id = list_attrs.id().to_owned();
+    let is_open = ctx.is_open();
 
     ctx.register_track_id(track_id.clone());
     ctx.roving.set_root_dom_id(&list_id);
@@ -43,21 +48,51 @@ pub fn NavigationMenuList(props: NavigationMenuListProps) -> Element {
         cleanup_ctx.unregister_track_id(&cleanup_track_id);
     });
 
-    let base = vec![
-        Attribute::new("id", list_attrs.id().to_owned(), None, false),
-        Attribute::new(
-            "data-orientation",
-            list_attrs.data_orientation(),
-            None,
-            false,
-        ),
-        Attribute::new(
-            "data-monoxus-navigation-menu-list",
-            list_attrs.data_monoxus_navigation_menu_list(),
-            None,
-            false,
-        ),
-    ];
+    // Top-level list stops boundary arrow propagation (`NavigationMenuList.tsx:77-90`).
+    // Nested lists skip this guard so arrow keys reach parent Content composite navigation.
+    let on_key_down = (!ctx.nested).then(|| {
+        let ctx = ctx.clone();
+        EventHandler::new(move |evt: KeyboardEvent| {
+            let orientation = ctx.current_orientation();
+            let should_stop = match orientation {
+                Orientation::Vertical => {
+                    matches!(evt.key(), Key::Named(NamedKey::ArrowUp | NamedKey::ArrowDown))
+                }
+                Orientation::Horizontal | Orientation::Both => {
+                    matches!(
+                        evt.key(),
+                        Key::Named(NamedKey::ArrowLeft | NamedKey::ArrowRight)
+                    )
+                }
+            };
+            if should_stop {
+                evt.stop_propagation();
+            }
+        })
+    });
+
+    let mut base = Vec::with_capacity(6);
+    base.push(Attribute::new(
+        "id",
+        list_attrs.id().to_owned(),
+        None,
+        false,
+    ));
+    base.push(Attribute::new(
+        "data-orientation",
+        list_attrs.data_orientation(),
+        None,
+        false,
+    ));
+    push_attr_opt(&mut base, "data-open", is_open.then_some(""));
+    base.push(Attribute::new(
+        "data-monoxus-navigation-menu-list",
+        list_attrs.data_monoxus_navigation_menu_list(),
+        None,
+        false,
+    ));
+    push_event_handler::<KeyboardData>(&mut base, "onkeydown", on_key_down);
+
     let mut user = collect_user_attrs(props.class, props.style, props.attributes);
     push_event_handler::<MountedData>(&mut user, "onmounted", props.on_mounted);
     let merged = merge_props(base, user);

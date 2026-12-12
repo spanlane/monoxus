@@ -71,10 +71,10 @@ pub fn ComboboxViewport(props: ComboboxViewportProps) -> Element {
                 let r_guard =
                     start_resize_monitor(&cur_vid, ResizeObserverBox::BorderBox, move |_| {
                         resize_rt.refresh_scroll_buttons();
-                        if !resize_rt.user_has_scrolled_untracked() {
-                            if let Some(hl) = resize_rt.highlighted_value_untracked() {
-                                resize_rt.scroll_value_into_view(&hl);
-                            }
+                        if !resize_rt.user_has_scrolled_untracked()
+                            && let Some(hl) = resize_rt.highlighted_value_untracked()
+                        {
+                            resize_rt.scroll_value_into_view(&hl);
                         }
                     });
                 *r_slot.borrow_mut() = Some(r_guard);

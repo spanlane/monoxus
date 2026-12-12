@@ -1,13 +1,21 @@
-use super::state::ToastStore;
+use super::state::{ToastStore, fire_on_remove_if_needed};
 use super::types::*;
+use crate::foundation::browser::spawn_root_task;
 use dioxus::prelude::*;
 use serde::{Deserialize, Serialize};
 use std::cell::RefCell;
 use std::collections::{BTreeMap, BTreeSet};
 use std::rc::Rc;
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::Duration;
 
 pub use oxidase::WatcherGuard;
+
+const LOCAL_PROVIDER_STORE_PREFIX: &str = "__monoxus-toast-local-";
+const MANAGER_STORE_PREFIX: &str = "__monoxus-toast-mgr-";
+
+static NEXT_TOAST_MANAGER_ID: AtomicU64 = AtomicU64::new(1);
+static NEXT_LOCAL_PROVIDER_ID: AtomicU64 = AtomicU64::new(1);
 
 /// Options bag historically passed to browser monitor bindings.
 #[derive(Clone, Debug, Serialize, Deserialize)]
@@ -96,7 +104,7 @@ impl ToastBrowserOptions {
 pub enum ToastEventPayload {
     /// Window/tab visibility state changed (`true` = visible, `false` = hidden).
     Visibility { visible: bool },
-    /// Hotkey pressed (e.g. "F8") navigating focus to the landmark viewport.
+    /// Hotkey pressed (e.g. "F6" / "F8") navigating focus to/from the landmark viewport.
     Hotkey { key: String },
     /// Viewport hover state entered or left.
     Hover { hovered: bool },
@@ -119,11 +127,8 @@ pub fn parse_toast_browser_event(
     oxidase::serde_json::from_str(json)
 }
 
-/// Launches the browser monitor for visibility change, focus tracking, `Escape` dismissal,
-/// and landmark hotkey (`F8`) focus.
-///
-/// Uses `oxidase::dom::observer::{observe_capture_events, observe_visibility_change}` across
-/// Web and Blitz Native substrates without custom JS files or target-conditional branches.
+/// Launches the browser monitor for visibility change, symmetric window blur/focus, focus
+/// tracking, `Escape` dismissal, and landmark hotkey (`F6`) toggle focus.
 pub fn start_toast_browser_monitor(
     config: &ToastConfig,
     viewport_id: &str,
@@ -131,16 +136,16 @@ pub fn start_toast_browser_monitor(
 ) -> Option<WatcherGuard> {
     use oxidase::dom::observer::{
         CaptureEvent, CaptureEventKind, observe_capture_events, observe_visibility_change,
+        observe_window_blur, observe_window_focus,
     };
-    use std::rc::Rc;
 
-    let runtime_weak = dioxus::core::Runtime::try_current().map(|rt| std::rc::Rc::downgrade(&rt));
+    let runtime_weak = dioxus::core::Runtime::try_current().map(|rt| Rc::downgrade(&rt));
     let vp_id = viewport_id.to_string();
     let fallback_hotkey = config.hotkey.clone();
     let fallback_pause = config.pause_when_page_is_hidden;
 
-    let on_event_cell: Rc<RefCell<Box<dyn FnMut(ToastBrowserEvent)>>> =
-        Rc::new(RefCell::new(Box::new(on_event)));
+    type ToastEventCallbackCell = Rc<RefCell<Box<dyn FnMut(ToastBrowserEvent)>>>;
+    let on_event_cell: ToastEventCallbackCell = Rc::new(RefCell::new(Box::new(on_event)));
 
     let capture_guard = {
         let vp_id = vp_id.clone();
@@ -231,6 +236,7 @@ pub fn start_toast_browser_monitor(
                     if !currently_focused && inside_viewport {
                         if TOAST_STORE.peek().has_active_toasts()
                             && !TOAST_STORE.peek().pointer_down_in_viewport
+                            && crate::toast::hotkey::is_active_element_focus_visible()
                         {
                             TOAST_STORE.write().set_focused(true);
                             if let Ok(mut cb) = on_event_cell.try_borrow_mut() {
@@ -243,12 +249,13 @@ pub fn start_toast_browser_monitor(
                             store.last_focused_element_id = None;
                             store.set_focused(false);
                         }
+                        crate::toast::hotkey::clear_prev_focus_element(None);
                         if let Ok(mut cb) = on_event_cell.try_borrow_mut() {
                             cb(ToastBrowserEvent::Focus { focused: false });
                         }
                     }
                 }
-                CaptureEventKind::PointerDown { .. } => {
+                CaptureEventKind::PointerDown { pointer_type, .. } => {
                     if dioxus::core::Runtime::try_current().is_none() {
                         return;
                     }
@@ -258,6 +265,9 @@ pub fn start_toast_browser_monitor(
                     } else {
                         if TOAST_STORE.peek().pointer_down_in_viewport {
                             TOAST_STORE.write().clear_viewport_pointer_press();
+                        }
+                        if pointer_type == "touch" {
+                            TOAST_STORE.write().handle_touch_outside();
                         }
                         if TOAST_STORE.peek().interaction_state.focused {
                             let vp_check = vp_id.clone();
@@ -272,6 +282,7 @@ pub fn start_toast_browser_monitor(
                                         store.last_focused_element_id = None;
                                         store.set_focused(false);
                                     }
+                                    crate::toast::hotkey::clear_prev_focus_element(None);
                                     if let Ok(mut cb) = on_event_check.try_borrow_mut() {
                                         cb(ToastBrowserEvent::Focus { focused: false });
                                     }
@@ -318,6 +329,40 @@ pub fn start_toast_browser_monitor(
         .unwrap_or_else(|_| WatcherGuard::noop())
     };
 
+    let window_blur_guard = {
+        let runtime_for_blur = runtime_weak.clone();
+        observe_window_blur(move || {
+            let run = || {
+                if dioxus::core::Runtime::try_current().is_some() {
+                    TOAST_STORE.write().set_window_focused(false);
+                }
+            };
+            if let Some(rt) = runtime_for_blur.as_ref().and_then(|w| w.upgrade()) {
+                rt.in_scope(dioxus::core::ScopeId::ROOT, run);
+            } else if runtime_for_blur.is_none() {
+                run();
+            }
+        })
+        .unwrap_or_else(|_| WatcherGuard::noop())
+    };
+
+    let window_focus_guard = {
+        let runtime_for_focus = runtime_weak.clone();
+        observe_window_focus(move || {
+            let run = || {
+                if dioxus::core::Runtime::try_current().is_some() {
+                    TOAST_STORE.write().set_window_focused(true);
+                }
+            };
+            if let Some(rt) = runtime_for_focus.as_ref().and_then(|w| w.upgrade()) {
+                rt.in_scope(dioxus::core::ScopeId::ROOT, run);
+            } else if runtime_for_focus.is_none() {
+                run();
+            }
+        })
+        .unwrap_or_else(|_| WatcherGuard::noop())
+    };
+
     Some(WatcherGuard::with_cleanup(
         "toast_browser_monitor",
         0,
@@ -326,6 +371,8 @@ pub fn start_toast_browser_monitor(
             let _ = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
                 capture_guard.stop();
                 visibility_guard.stop();
+                window_blur_guard.stop();
+                window_focus_guard.stop();
                 if let Ok(mut cb) = on_event_cell.try_borrow_mut() {
                     cb(ToastBrowserEvent::Stopped);
                 }
@@ -343,10 +390,11 @@ pub fn stop_toast_browser_monitor(watcher: WatcherGuard) {
 pub const TIME_BEFORE_UNMOUNT: Duration = Duration::from_millis(200);
 
 /// Canonical global signal store powering imperative `toast::*` calls across the application
-/// when no isolated `toaster_id` is specified.
+/// when no isolated `toaster_id` or `ToastManager` is specified.
 pub static TOAST_STORE: GlobalSignal<ToastStore> = GlobalSignal::new(ToastStore::default);
 
-/// Per-`VirtualDom` registry holding isolated named [`Signal<ToastStore>`] instances keyed by `toaster_id`.
+/// Per-`VirtualDom` registry holding isolated named [`Signal<ToastStore>`] instances keyed by
+/// `toaster_id`, `ToastManager` ID, or provider-local ID.
 #[derive(Clone, Default)]
 struct NamedToastStoreRegistry(Rc<RefCell<BTreeMap<String, Signal<ToastStore>>>>);
 
@@ -356,6 +404,57 @@ fn named_toast_store_registry() -> Option<NamedToastStoreRegistry> {
         try_consume_context::<NamedToastStoreRegistry>()
             .unwrap_or_else(|| provide_context(NamedToastStoreRegistry::default()))
     }))
+}
+
+/// Allocates a unique isolated store key and [`Signal<ToastStore>`] for a provider-local
+/// `ToastProvider` instance (when neither `toast_manager` nor `toaster_id` is supplied).
+pub(crate) fn allocate_local_provider_store() -> (String, Signal<ToastStore>) {
+    let seq = NEXT_LOCAL_PROVIDER_ID.fetch_add(1, Ordering::Relaxed);
+    let local_id = format!("{LOCAL_PROVIDER_STORE_PREFIX}{seq}");
+    let sig = if let Some(rt) = dioxus::core::Runtime::try_current() {
+        rt.in_scope(dioxus::core::ScopeId::ROOT, || {
+            Signal::new(ToastStore::with_toaster_id(local_id.clone()))
+        })
+    } else {
+        Signal::new(ToastStore::with_toaster_id(local_id.clone()))
+    };
+    if let Some(reg) = named_toast_store_registry() {
+        reg.0.borrow_mut().insert(local_id.clone(), sig);
+    }
+    (local_id, sig)
+}
+
+/// Unregisters a provider-local store ID on `ToastProvider` unmount so background timers and
+/// watchers stop addressing it cleanly.
+pub(crate) fn unregister_local_provider_store(local_id: &str) {
+    if let Some(reg) = named_toast_store_registry() {
+        reg.0.borrow_mut().remove(local_id);
+    }
+}
+
+/// Resolves the reactive [`Signal<ToastStore>`] for `toaster_id` without lazily re-creating
+/// an already-unregistered provider-local store.
+pub(crate) fn try_toast_store_signal(toaster_id: Option<&str>) -> Option<Signal<ToastStore>> {
+    dioxus::core::Runtime::try_current()?;
+    let Some(tid) = normalize_toaster_id(toaster_id) else {
+        return Some(TOAST_STORE.signal());
+    };
+    let reg = named_toast_store_registry()?;
+    if let Some(&existing) = reg.0.borrow().get(&tid) {
+        return Some(existing);
+    }
+    if tid.starts_with(LOCAL_PROVIDER_STORE_PREFIX) {
+        return None;
+    }
+    let sig = if let Some(rt) = dioxus::core::Runtime::try_current() {
+        rt.in_scope(dioxus::core::ScopeId::ROOT, || {
+            Signal::new(ToastStore::with_toaster_id(tid.clone()))
+        })
+    } else {
+        Signal::new(ToastStore::with_toaster_id(tid.clone()))
+    };
+    reg.0.borrow_mut().insert(tid, sig);
+    Some(sig)
 }
 
 /// Resolves the reactive [`Signal<ToastStore>`] for the given optional `toaster_id`.
@@ -464,6 +563,7 @@ fn parse_toast_dom_id_for_toaster(dom_id: &str, toaster_id: Option<&str>) -> Opt
 fn start_multi_viewport_toast_monitor() -> Option<WatcherGuard> {
     use oxidase::dom::observer::{
         CaptureEvent, CaptureEventKind, observe_capture_events, observe_visibility_change,
+        observe_window_blur, observe_window_focus,
     };
 
     let runtime_weak = dioxus::core::Runtime::try_current().map(|rt| Rc::downgrade(&rt));
@@ -507,20 +607,25 @@ fn start_multi_viewport_toast_monitor() -> Option<WatcherGuard> {
                             return;
                         }
                         for (_, mut store_sig) in all_toast_store_signals() {
-                            if store_sig.peek().pointer_down_in_viewport {
-                                store_sig.write().clear_viewport_pointer_press();
+                            if store_sig
+                                .try_peek()
+                                .is_ok_and(|s| s.pointer_down_in_viewport)
+                            {
+                                let _ = store_sig
+                                    .try_write()
+                                    .map(|mut s| s.clear_viewport_pointer_press());
                             }
                         }
 
-                        // 1. Landmark hotkey routing across mounted viewports.
+                        // 1. Landmark hotkey routing across mounted viewports (toggle-in and toggle-back).
                         let hotkey_target: Option<(String, ViewportRegistration, String)> =
                             if let Some((ref vp_id, ref reg)) = matched_vp {
-                                let hotkey = toast_store_signal(reg.toaster_id.as_deref())
-                                    .peek()
-                                    .config
-                                    .hotkey
-                                    .clone();
-                                if crate::toast::hotkey::matches_landmark_hotkey(&key, &hotkey) {
+                                if let Some(store_sig) =
+                                    try_toast_store_signal(reg.toaster_id.as_deref())
+                                    && let Ok(hotkey) =
+                                        store_sig.try_peek().map(|s| s.config.hotkey.clone())
+                                    && crate::toast::hotkey::matches_landmark_hotkey(&key, &hotkey)
+                                {
                                     Some((vp_id.clone(), reg.clone(), hotkey))
                                 } else {
                                     None
@@ -537,8 +642,14 @@ fn start_multi_viewport_toast_monitor() -> Option<WatcherGuard> {
                                             position: None,
                                         },
                                     );
-                                    let store_sig = toast_store_signal(reg.toaster_id.as_deref());
-                                    let store = store_sig.peek();
+                                    let Some(store_sig) =
+                                        try_toast_store_signal(reg.toaster_id.as_deref())
+                                    else {
+                                        continue;
+                                    };
+                                    let Ok(store) = store_sig.try_peek() else {
+                                        continue;
+                                    };
                                     let hotkey = store.config.hotkey.clone();
                                     if !crate::toast::hotkey::matches_landmark_hotkey(&key, &hotkey)
                                     {
@@ -589,18 +700,22 @@ fn start_multi_viewport_toast_monitor() -> Option<WatcherGuard> {
                             }
 
                             let tid = reg.toaster_id.as_deref();
-                            let store_sig = toast_store_signal(tid);
+                            let Some(store_sig) = try_toast_store_signal(tid) else {
+                                return;
+                            };
                             let focused_toast_id = event
                                 .path_ids
                                 .iter()
                                 .find_map(|id| parse_toast_dom_id_for_toaster(id, tid));
 
                             if let Some(target_toast_id) = focused_toast_id {
-                                let can_dismiss = store_sig.peek().toasts.iter().any(|t| {
-                                    t.id == target_toast_id
-                                        && t.phase == ToastPhase::Active
-                                        && t.meta.dismissible != Some(false)
-                                        && t.toast_type != ToastType::Loading
+                                let can_dismiss = store_sig.try_peek().is_ok_and(|store| {
+                                    store.toasts.iter().any(|t| {
+                                        t.id == target_toast_id
+                                            && t.phase == ToastPhase::Active
+                                            && t.meta.dismissible != Some(false)
+                                            && t.toast_type != ToastType::Loading
+                                    })
                                 });
                                 if can_dismiss {
                                     crate::foundation::overlay::mark_overlay_escape_consumed();
@@ -612,8 +727,7 @@ fn start_multi_viewport_toast_monitor() -> Option<WatcherGuard> {
                                     );
                                 }
                             } else {
-                                let front_dismissible = {
-                                    let store = store_sig.peek();
+                                let front_dismissible = store_sig.try_peek().ok().and_then(|store| {
                                     let default_pos = store.config.position;
                                     store
                                         .toasts
@@ -627,7 +741,7 @@ fn start_multi_viewport_toast_monitor() -> Option<WatcherGuard> {
                                                 })
                                         })
                                         .map(|t| t.id)
-                                };
+                                });
                                 if let Some(target_toast_id) = front_dismissible {
                                     crate::foundation::overlay::mark_overlay_escape_consumed();
                                     toast::dismiss_for_toaster(tid, Some(target_toast_id));
@@ -644,32 +758,65 @@ fn start_multi_viewport_toast_monitor() -> Option<WatcherGuard> {
                         let matched_tid: Option<Option<String>> =
                             matched_vp.as_ref().map(|(_, reg)| reg.toaster_id.clone());
                         for (store_tid, mut store_sig) in all_toast_store_signals() {
+                            let Ok((currently_focused, has_active, pointer_down)) =
+                                store_sig.try_peek().map(|s| {
+                                    (
+                                        s.interaction_state.focused,
+                                        s.has_active_toasts(),
+                                        s.pointer_down_in_viewport,
+                                    )
+                                })
+                            else {
+                                continue;
+                            };
                             let inside_this_store = matched_tid.as_ref() == Some(&store_tid);
-                            let currently_focused = store_sig.peek().interaction_state.focused;
                             if !currently_focused && inside_this_store {
-                                if store_sig.peek().has_active_toasts()
-                                    && !store_sig.peek().pointer_down_in_viewport
+                                if has_active
+                                    && !pointer_down
+                                    && crate::toast::hotkey::is_active_element_focus_visible()
                                 {
-                                    store_sig.write().set_focused(true);
+                                    let _ = store_sig.try_write().map(|mut s| s.set_focused(true));
                                 }
                             } else if !inside_this_store && currently_focused {
-                                let mut store = store_sig.write();
-                                store.last_focused_element_id = None;
-                                store.set_focused(false);
+                                let _ = store_sig.try_write().map(|mut store| {
+                                    store.last_focused_element_id = None;
+                                    store.set_focused(false);
+                                });
+                                crate::toast::hotkey::clear_prev_focus_element(
+                                    store_tid.as_deref(),
+                                );
                             }
                         }
                     }
-                    CaptureEventKind::PointerDown { .. } => {
+                    CaptureEventKind::PointerDown { pointer_type, .. } => {
                         let matched_tid: Option<Option<String>> =
                             matched_vp.as_ref().map(|(_, reg)| reg.toaster_id.clone());
+                        let is_touch = pointer_type == "touch";
                         for (store_tid, mut store_sig) in all_toast_store_signals() {
                             if matched_tid.as_ref() == Some(&store_tid) {
-                                store_sig.write().begin_viewport_pointer_press();
+                                let _ = store_sig
+                                    .try_write()
+                                    .map(|mut s| s.begin_viewport_pointer_press());
                             } else {
-                                if store_sig.peek().pointer_down_in_viewport {
-                                    store_sig.write().clear_viewport_pointer_press();
+                                let Ok((pointer_down, is_focused)) = store_sig.try_peek().map(|s| {
+                                    (s.pointer_down_in_viewport, s.interaction_state.focused)
+                                }) else {
+                                    continue;
+                                };
+                                if pointer_down {
+                                    let _ = store_sig
+                                        .try_write()
+                                        .map(|mut s| s.clear_viewport_pointer_press());
                                 }
-                                if store_sig.peek().interaction_state.focused {
+                                if is_touch {
+                                    let _ = store_sig
+                                        .try_write()
+                                        .map(|mut s| s.handle_touch_outside());
+                                    crate::toast::hotkey::clear_prev_focus_element(
+                                        store_tid.as_deref(),
+                                    );
+                                }
+                                if is_focused {
                                     let fallback_vp =
                                         default_fallback_viewport_id(store_tid.as_deref());
                                     let tid_check = store_tid.clone();
@@ -678,11 +825,17 @@ fn start_multi_viewport_toast_monitor() -> Option<WatcherGuard> {
                                         if !crate::toast::hotkey::is_focus_within_any_viewport_for_toaster(
                                             tid_check.as_deref(),
                                             &fallback_vp,
-                                        ) && store_sig.peek().interaction_state.focused
+                                        ) && store_sig
+                                            .try_peek()
+                                            .is_ok_and(|s| s.interaction_state.focused)
                                         {
-                                            let mut store = store_sig.write();
-                                            store.last_focused_element_id = None;
-                                            store.set_focused(false);
+                                            let _ = store_sig.try_write().map(|mut store| {
+                                                store.last_focused_element_id = None;
+                                                store.set_focused(false);
+                                            });
+                                            crate::toast::hotkey::clear_prev_focus_element(
+                                                tid_check.as_deref(),
+                                            );
                                         }
                                     });
                                 }
@@ -708,7 +861,12 @@ fn start_multi_viewport_toast_monitor() -> Option<WatcherGuard> {
             let visible = visibility.is_visible();
             let run = || {
                 for (_, store_sig) in all_toast_store_signals() {
-                    let should_pause = store_sig.peek().config.pause_when_page_is_hidden;
+                    let Ok(should_pause) = store_sig
+                        .try_peek()
+                        .map(|s| s.config.pause_when_page_is_hidden)
+                    else {
+                        continue;
+                    };
                     crate::toast::hotkey::apply_visibility_change_for_store(
                         store_sig,
                         visible,
@@ -726,6 +884,44 @@ fn start_multi_viewport_toast_monitor() -> Option<WatcherGuard> {
         .unwrap_or_else(|_| WatcherGuard::noop())
     };
 
+    let window_blur_guard = {
+        let runtime_for_blur = runtime_weak.clone();
+        observe_window_blur(move || {
+            let run = || {
+                for (_, mut store_sig) in all_toast_store_signals() {
+                    let _ = store_sig
+                        .try_write()
+                        .map(|mut s| s.set_window_focused(false));
+                }
+            };
+            if let Some(rt) = runtime_for_blur.as_ref().and_then(|w| w.upgrade()) {
+                rt.in_scope(dioxus::core::ScopeId::ROOT, run);
+            } else if runtime_for_blur.is_none() {
+                run();
+            }
+        })
+        .unwrap_or_else(|_| WatcherGuard::noop())
+    };
+
+    let window_focus_guard = {
+        let runtime_for_focus = runtime_weak.clone();
+        observe_window_focus(move || {
+            let run = || {
+                for (_, mut store_sig) in all_toast_store_signals() {
+                    let _ = store_sig
+                        .try_write()
+                        .map(|mut s| s.set_window_focused(true));
+                }
+            };
+            if let Some(rt) = runtime_for_focus.as_ref().and_then(|w| w.upgrade()) {
+                rt.in_scope(dioxus::core::ScopeId::ROOT, run);
+            } else if runtime_for_focus.is_none() {
+                run();
+            }
+        })
+        .unwrap_or_else(|_| WatcherGuard::noop())
+    };
+
     Some(WatcherGuard::with_cleanup(
         "toast_browser_monitor",
         0,
@@ -734,6 +930,8 @@ fn start_multi_viewport_toast_monitor() -> Option<WatcherGuard> {
             let _ = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
                 capture_guard.stop();
                 visibility_guard.stop();
+                window_blur_guard.stop();
+                window_focus_guard.stop();
             }));
         },
     ))
@@ -823,8 +1021,6 @@ impl Drop for ToastTimerChangeFuture {
 #[derive(Clone, Copy, Debug, Default)]
 pub struct ToastRuntime;
 
-use crate::foundation::browser::spawn_root_task;
-
 impl ToastRuntime {
     pub fn store(&self) -> &'static GlobalSignal<ToastStore> {
         &TOAST_STORE
@@ -877,9 +1073,7 @@ pub fn toast_now_ms() -> f64 {
 }
 
 /// Registers a mounted `ToastViewport` ID in the ref-counted `TOAST_WATCHER` set,
-/// starting the shared global hotkey/visibility watcher if not already active.
-///
-/// Mounting additional viewports never tears down peer watchers.
+/// starting the shared global hotkey/visibility/window-focus watcher if not already active.
 pub fn ensure_toast_watcher(viewport_id: &str) {
     ensure_toast_watcher_for(viewport_id, None, None);
 }
@@ -913,7 +1107,8 @@ pub(crate) fn ensure_toast_watcher_for(
 
 /// Unregisters a `ToastViewport` ID from the ref-counted `TOAST_WATCHER` set.
 ///
-/// Only tears down the global hotkey/visibility watcher once the last mounted viewport unmounts.
+/// Only tears down the global hotkey/visibility/window-focus watcher once the last mounted
+/// viewport unmounts.
 pub fn release_toast_watcher(viewport_id: &str) {
     let _ = TOAST_WATCHER.try_with(|slot| {
         if let Ok(mut state) = slot.try_borrow_mut() {
@@ -935,7 +1130,7 @@ pub fn mounted_toast_viewport_ids() -> BTreeSet<String> {
         .unwrap_or_default()
 }
 
-/// Returns whether the global toast hotkey/visibility watcher is currently active.
+/// Returns whether the global toast hotkey/visibility/window-focus watcher is currently active.
 pub fn is_toast_watcher_active() -> bool {
     TOAST_WATCHER
         .try_with(|slot| slot.borrow().guard.is_some())
@@ -1002,8 +1197,6 @@ pub fn use_toast_runtime_for(toaster_id: Option<&str>) -> ScopedToaster {
 
 /// Resets the active toast watcher handle and clears all mounted viewport registrations,
 /// disconnecting global browser listeners.
-///
-/// Primarily designed for deterministic test isolation between test runs.
 pub fn reset_toast_watcher() {
     let _ = TOAST_WATCHER.try_with(|slot| {
         if let Ok(mut state) = slot.try_borrow_mut() {
@@ -1014,6 +1207,266 @@ pub fn reset_toast_watcher() {
             }
         }
     });
+}
+
+/// First-class imperative & reactive toast queue manager (Base UI `ToastManager` parity).
+///
+/// Created via [`create_toast_manager`] for external/module-level dispatch (bound into a
+/// `<ToastProvider toast_manager: manager>`) or resolved from enclosing context via
+/// [`use_toast_manager`].
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct ToastManager {
+    toaster_id: Option<String>,
+}
+
+/// Allocates a new isolated [`ToastManager`] backed by a unique atomic ID in
+/// `NamedToastStoreRegistry`.
+#[must_use]
+pub fn create_toast_manager() -> ToastManager {
+    let id = NEXT_TOAST_MANAGER_ID.fetch_add(1, Ordering::Relaxed);
+    ToastManager {
+        toaster_id: Some(format!("{MANAGER_STORE_PREFIX}{id}")),
+    }
+}
+
+/// Reactive hook returning a [`ToastManager`] bound to the enclosing [`crate::toast::ToastProvider`]
+/// store (`toast_manager` -> `toaster_id` -> provider-local isolated store), or falling back to
+/// [`ToastManager::global`] when called outside a `ToastProvider`.
+#[must_use]
+pub fn use_toast_manager() -> ToastManager {
+    if let Some(provider_ctx) =
+        try_use_context::<crate::toast::components::provider::ToastProviderContext>()
+    {
+        return ToastManager {
+            toaster_id: provider_ctx.toaster_id.read().clone(),
+        };
+    }
+    if let Some(vp_ctx) =
+        try_use_context::<crate::toast::components::viewport::ToastViewportContext>()
+    {
+        return ToastManager {
+            toaster_id: vp_ctx.toaster_id.read().clone(),
+        };
+    }
+    ToastManager::global()
+}
+
+impl ToastManager {
+    /// Returns a [`ToastManager`] bound to the default global [`TOAST_STORE`].
+    #[must_use]
+    pub const fn global() -> Self {
+        Self { toaster_id: None }
+    }
+
+    /// Returns a [`ToastManager`] bound to an explicit named `toaster_id` store.
+    #[must_use]
+    pub fn for_toaster(toaster_id: impl Into<String>) -> Self {
+        Self {
+            toaster_id: normalize_toaster_id(Some(&toaster_id.into())),
+        }
+    }
+
+    /// Returns the isolation store identifier bound to this manager (`None` = global `TOAST_STORE`).
+    #[inline]
+    pub fn toaster_id(&self) -> Option<&str> {
+        self.toaster_id.as_deref()
+    }
+
+    fn bind_options(&self, options: Option<ToastOptions>) -> Option<ToastOptions> {
+        match &self.toaster_id {
+            Some(tid) => {
+                let mut opts = options.unwrap_or_default();
+                opts.toaster_id = Some(tid.clone());
+                Some(opts)
+            }
+            None => options,
+        }
+    }
+
+    /// Returns the reactive [`Signal<ToastStore>`] backing this manager.
+    pub fn store_signal(&self) -> Signal<ToastStore> {
+        toast_store_signal(self.toaster_id.as_deref())
+    }
+
+    /// Returns a reactive snapshot of queued toasts in this manager's store.
+    pub fn toasts(&self) -> Vec<ToastItem> {
+        self.store_signal()
+            .read()
+            .toasts
+            .iter()
+            .cloned()
+            .map(ToastItem::from)
+            .collect()
+    }
+
+    /// Dispatches a default toast notification.
+    pub fn add(&self, title: impl Into<String>, options: Option<ToastOptions>) -> ToastId {
+        toast::show(title, self.bind_options(options))
+    }
+
+    /// Alias for [`Self::add`].
+    pub fn show(&self, title: impl Into<String>, options: Option<ToastOptions>) -> ToastId {
+        self.add(title, options)
+    }
+
+    /// Dispatches a default informational toast notification.
+    pub fn message(&self, title: impl Into<String>, options: Option<ToastOptions>) -> ToastId {
+        toast::message(title, self.bind_options(options))
+    }
+
+    /// Dispatches a success toast notification.
+    pub fn success(&self, title: impl Into<String>, options: Option<ToastOptions>) -> ToastId {
+        toast::success(title, self.bind_options(options))
+    }
+
+    /// Dispatches an informational toast notification.
+    pub fn info(&self, title: impl Into<String>, options: Option<ToastOptions>) -> ToastId {
+        toast::info(title, self.bind_options(options))
+    }
+
+    /// Dispatches a warning toast notification.
+    pub fn warning(&self, title: impl Into<String>, options: Option<ToastOptions>) -> ToastId {
+        toast::warning(title, self.bind_options(options))
+    }
+
+    /// Dispatches an error toast notification.
+    pub fn error(&self, title: impl Into<String>, options: Option<ToastOptions>) -> ToastId {
+        toast::error(title, self.bind_options(options))
+    }
+
+    /// Dispatches a persistent loading toast notification.
+    pub fn loading(&self, title: impl Into<String>, options: Option<ToastOptions>) -> ToastId {
+        toast::loading(title, self.bind_options(options))
+    }
+
+    /// Dispatches a custom-rendered toast notification.
+    pub fn custom(
+        &self,
+        renderer: impl Fn(ToastId) -> Element + 'static,
+        options: Option<ToastOptions>,
+    ) -> ToastId {
+        toast::custom(renderer, self.bind_options(options))
+    }
+
+    /// Dismisses an active toast by ID, or all active toasts when `None`.
+    pub fn close(&self, id: Option<ToastId>) {
+        toast::dismiss_for_toaster(self.toaster_id.as_deref(), id);
+    }
+
+    /// Alias for [`Self::close`].
+    pub fn dismiss(&self, id: Option<ToastId>) {
+        self.close(id);
+    }
+
+    /// Updates an existing active toast in place. Strict no-op for missing or `Dismissing` toasts.
+    pub fn update(&self, id: ToastId, mut patch: ToastUpdate) -> bool {
+        patch.toaster_id = self.toaster_id.clone();
+        toast::update(id, patch)
+    }
+
+    /// Updates an existing active toast using a closure receiving the current [`ToastItem`].
+    ///
+    /// Strict no-op (never invokes `updater`) when the toast is missing or `Dismissing`.
+    pub fn update_with<F: FnOnce(&ToastItem) -> ToastUpdate>(
+        &self,
+        id: ToastId,
+        updater: F,
+    ) -> bool {
+        toast::update_with_for_toaster(self.toaster_id.as_deref(), id, updater)
+    }
+
+    /// Tracks an asynchronous future with full Base UI [`ToastPromiseState`] option patches.
+    ///
+    /// - Initial state always sets `ToastType::Loading`.
+    /// - Plain `&str` / `String` values map to `description`.
+    /// - Resolved `success`/`error` state passes explicit `timeout` (or store default duration),
+    ///   never inheriting `loading`'s timeout.
+    /// - Dismissing a pending promise toast before completion prevents resolution from reopening it.
+    pub async fn promise_options<T, E, F, L, S, R, ErrFn, ErrR>(
+        &self,
+        future: F,
+        loading: L,
+        success: S,
+        error: ErrFn,
+    ) -> Result<T, E>
+    where
+        F: std::future::Future<Output = Result<T, E>>,
+        L: Into<ToastPromiseState>,
+        S: FnOnce(&T) -> R,
+        R: Into<ToastPromiseState>,
+        ErrFn: FnOnce(&E) -> ErrR,
+        ErrR: Into<ToastPromiseState>,
+    {
+        toast::promise_options_for_toaster(
+            self.toaster_id.as_deref(),
+            future,
+            loading,
+            success,
+            error,
+        )
+        .await
+    }
+
+    /// Tracks an asynchronous future with custom [`ToastOptions`].
+    pub async fn promise_with_options<T, E, F, S, ErrMsg>(
+        &self,
+        future: F,
+        loading_msg: impl Into<String>,
+        success_fn: S,
+        error_fn: ErrMsg,
+        options: Option<ToastOptions>,
+    ) -> Result<T, E>
+    where
+        F: std::future::Future<Output = Result<T, E>>,
+        S: FnOnce(&T) -> String,
+        ErrMsg: FnOnce(&E) -> String,
+    {
+        toast::promise_with_options(
+            future,
+            loading_msg,
+            success_fn,
+            error_fn,
+            self.bind_options(options),
+        )
+        .await
+    }
+
+    /// Tracks an asynchronous future with default options.
+    pub async fn promise<T, E, F, S, ErrMsg>(
+        &self,
+        future: F,
+        loading_msg: impl Into<String>,
+        success_fn: S,
+        error_fn: ErrMsg,
+    ) -> Result<T, E>
+    where
+        F: std::future::Future<Output = Result<T, E>>,
+        S: FnOnce(&T) -> String,
+        ErrMsg: FnOnce(&E) -> String,
+    {
+        self.promise_with_options(future, loading_msg, success_fn, error_fn, None)
+            .await
+    }
+
+    pub fn is_paused(&self) -> bool {
+        self.store_signal().read().paused
+    }
+
+    pub fn pause_all(&self) {
+        self.store_signal().write().pause_all();
+    }
+
+    pub fn resume_all(&self) {
+        self.store_signal().write().resume_all();
+    }
+
+    pub fn set_position(&self, position: ToastPosition) {
+        toast::set_position_for_toaster(self.toaster_id.as_deref(), position);
+    }
+
+    pub fn configure<F: FnOnce(&mut ToastConfig)>(&self, updater: F) {
+        toast::configure_for_toaster(self.toaster_id.as_deref(), updater);
+    }
 }
 
 /// Scoped imperative handle routing all toast operations to a specific `toaster_id` store
@@ -1033,6 +1486,14 @@ impl ScopedToaster {
     #[inline]
     pub fn toaster_id(&self) -> Option<&str> {
         self.toaster_id.as_deref()
+    }
+
+    /// Converts this scoped handle into a [`ToastManager`].
+    #[must_use]
+    pub fn manager(&self) -> ToastManager {
+        ToastManager {
+            toaster_id: self.toaster_id.clone(),
+        }
     }
 
     fn bind_options(&self, options: Option<ToastOptions>) -> Option<ToastOptions> {
@@ -1113,8 +1574,41 @@ impl ScopedToaster {
         toast::update(id, patch)
     }
 
+    pub fn update_with<F: FnOnce(&ToastItem) -> ToastUpdate>(
+        &self,
+        id: ToastId,
+        updater: F,
+    ) -> bool {
+        toast::update_with_for_toaster(self.toaster_id.as_deref(), id, updater)
+    }
+
     pub fn dismiss(&self, id: Option<ToastId>) {
         toast::dismiss_for_toaster(self.toaster_id.as_deref(), id);
+    }
+
+    pub async fn promise_options<T, E, F, L, S, R, ErrFn, ErrR>(
+        &self,
+        future: F,
+        loading: L,
+        success: S,
+        error: ErrFn,
+    ) -> Result<T, E>
+    where
+        F: std::future::Future<Output = Result<T, E>>,
+        L: Into<ToastPromiseState>,
+        S: FnOnce(&T) -> R,
+        R: Into<ToastPromiseState>,
+        ErrFn: FnOnce(&E) -> ErrR,
+        ErrR: Into<ToastPromiseState>,
+    {
+        toast::promise_options_for_toaster(
+            self.toaster_id.as_deref(),
+            future,
+            loading,
+            success,
+            error,
+        )
+        .await
     }
 
     pub async fn promise_with_options<T, E, F, S, ErrMsg>(
@@ -1205,20 +1699,20 @@ pub mod toast {
         let mut store = store_sig.write();
         let duration = options.duration.unwrap_or(store.config.duration);
         let id_hint = options.id.unwrap_or(ToastId(0));
-        let mut item = ToastItem::new(id_hint, toast_type, title, duration, options);
-        if store.paused {
-            item.paused_at = Some(item.created_at);
-        }
-        let id = store.add_toast(item);
-        let generation = store
+        let item = ToastItem::new(id_hint, toast_type, title, duration, options);
+        let outcome = store.add_toast_detailed(item);
+        let id = outcome.id;
+        let generation = outcome.generation;
+        let has_timer = store
             .toasts
             .iter()
             .find(|t| t.id == id)
-            .map(|t| t.generation)
-            .unwrap_or(0);
+            .is_some_and(|t| t.has_timer());
         drop(store);
 
-        if toast_type != ToastType::Loading {
+        // FM-T1: Only arm a countdown timer when `has_timer()` is true
+        // (`toast_type != Loading && duration > Duration::ZERO`).
+        if has_timer {
             spawn_toast_timer(toaster_id, id, generation);
         }
 
@@ -1237,15 +1731,17 @@ pub mod toast {
         id: ToastId,
         generation: u64,
     ) -> TimerPollStep {
-        let store_sig = toast_store_signal(toaster_id);
-        let store = store_sig.peek();
+        let Some(store_sig) = try_toast_store_signal(toaster_id) else {
+            return TimerPollStep::Exit;
+        };
+        let Ok(store) = store_sig.try_peek() else {
+            return TimerPollStep::Exit;
+        };
         let Some(item) = store.toasts.iter().find(|t| t.id == id) else {
             return TimerPollStep::Exit;
         };
-        if item.generation != generation
-            || item.phase != ToastPhase::Active
-            || item.toast_type == ToastType::Loading
-        {
+        // FM-T1: `Duration::ZERO` and `ToastType::Loading` return `has_timer() == false` -> exit.
+        if item.generation != generation || !item.has_timer() {
             return TimerPollStep::Exit;
         }
         if store.paused {
@@ -1254,7 +1750,7 @@ pub mod toast {
         let now = ToastInstant::now();
         let elapsed = now.saturating_duration_since(item.last_started_at);
         let rem = item.remaining_duration.saturating_sub(elapsed);
-        if rem.is_zero() || item.duration.is_zero() {
+        if rem.is_zero() {
             TimerPollStep::Expire
         } else {
             TimerPollStep::WaitRemaining(rem)
@@ -1264,17 +1760,13 @@ pub mod toast {
     fn expire_in_store(
         store: &mut ToastStore,
         id: ToastId,
-        auto_close_cb: Option<Callback<()>>,
-    ) -> bool {
-        if let Some(cb) = auto_close_cb {
-            cb.call(());
-        }
-        store.dismiss_toast(id);
+    ) -> (bool, Option<Callback<()>>) {
+        let (_, on_dismiss_cb) = store.dismiss_toast_collecting(id);
         let emptied = !store.has_active_toasts();
         if emptied {
             store.clear_interaction_if_queue_empty();
         }
-        emptied
+        (emptied, on_dismiss_cb)
     }
 
     fn finalize_expired_toast(
@@ -1293,9 +1785,13 @@ pub mod toast {
         }
         spawn_root_task(async move {
             wait_for_unmount_delay().await;
-            toast_store_signal(toaster_id.as_deref())
-                .write()
-                .remove_toast_if_dismissing_generation(id, generation);
+            let removed = try_toast_store_signal(toaster_id.as_deref())
+                .and_then(|mut sig| {
+                    sig.try_write()
+                        .ok()
+                        .and_then(|mut s| s.remove_toast_if_dismissing_generation(id, generation))
+                });
+            fire_on_remove_if_needed(&removed);
         });
     }
 
@@ -1310,8 +1806,12 @@ pub mod toast {
         id: ToastId,
         generation: u64,
     ) -> ExpireAttempt {
-        let mut store_sig = toast_store_signal(toaster_id);
-        let mut store = store_sig.write();
+        let Some(mut store_sig) = try_toast_store_signal(toaster_id) else {
+            return ExpireAttempt::Abort;
+        };
+        let Ok(mut store) = store_sig.try_write() else {
+            return ExpireAttempt::Abort;
+        };
         if store.paused {
             return ExpireAttempt::Retry;
         }
@@ -1319,22 +1819,26 @@ pub mod toast {
         let Some(item) = store.toasts.iter_mut().find(|t| t.id == id) else {
             return ExpireAttempt::Abort;
         };
-        if item.generation != generation
-            || item.phase != ToastPhase::Active
-            || item.toast_type == ToastType::Loading
-        {
+        if item.generation != generation || !item.has_timer() {
             return ExpireAttempt::Abort;
         }
         let elapsed = now.saturating_duration_since(item.last_started_at);
         let remaining_duration = item.remaining_duration.saturating_sub(elapsed);
-        if !remaining_duration.is_zero() && !item.duration.is_zero() {
+        if !remaining_duration.is_zero() {
             return ExpireAttempt::Retry;
         }
         item.remaining_duration = Duration::ZERO;
         item.last_started_at = now;
         let auto_close_cb = item.meta.on_auto_close;
-        let emptied = expire_in_store(&mut store, id, auto_close_cb);
+        let (emptied, on_dismiss_cb) = expire_in_store(&mut store, id);
         drop(store);
+
+        if let Some(cb) = auto_close_cb {
+            cb.call(());
+        }
+        if let Some(cb) = on_dismiss_cb {
+            cb.call(());
+        }
         finalize_expired_toast(
             normalize_toaster_id(toaster_id),
             id,
@@ -1398,8 +1902,14 @@ pub mod toast {
                             .await
                             {
                                 futures_util::future::Either::Left((frame, _)) => {
-                                    let mut store_sig = toast_store_signal(toaster_id.as_deref());
-                                    let mut store = store_sig.write();
+                                    let Some(mut store_sig) =
+                                        try_toast_store_signal(toaster_id.as_deref())
+                                    else {
+                                        break;
+                                    };
+                                    let Ok(mut store) = store_sig.try_write() else {
+                                        break;
+                                    };
                                     if store.paused {
                                         continue;
                                     }
@@ -1408,21 +1918,23 @@ pub mod toast {
                                     else {
                                         break;
                                     };
-                                    if item.generation != generation
-                                        || item.phase != ToastPhase::Active
-                                        || item.toast_type == ToastType::Loading
-                                    {
+                                    if item.generation != generation || !item.has_timer() {
                                         break;
                                     }
                                     item.last_started_at = now;
                                     item.remaining_duration =
                                         item.remaining_duration.saturating_sub(frame.delta);
-                                    if item.remaining_duration.is_zero() || item.duration.is_zero()
-                                    {
+                                    if item.remaining_duration.is_zero() {
                                         let auto_close_cb = item.meta.on_auto_close;
-                                        let emptied =
-                                            expire_in_store(&mut store, id, auto_close_cb);
+                                        let (emptied, on_dismiss_cb) =
+                                            expire_in_store(&mut store, id);
                                         drop(store);
+                                        if let Some(cb) = auto_close_cb {
+                                            cb.call(());
+                                        }
+                                        if let Some(cb) = on_dismiss_cb {
+                                            cb.call(());
+                                        }
                                         finalize_expired_toast(
                                             toaster_id.clone(),
                                             id,
@@ -1468,12 +1980,12 @@ pub mod toast {
         dispatch_typed(ToastType::Info, title, options)
     }
 
-    /// Dispatches a warning toast notification (`role="alert"`).
+    /// Dispatches a warning toast notification.
     pub fn warning(title: impl Into<String>, options: Option<ToastOptions>) -> ToastId {
         dispatch_typed(ToastType::Warning, title, options)
     }
 
-    /// Dispatches an error toast notification (`role="alert"`, assertive live region).
+    /// Dispatches an error toast notification.
     pub fn error(title: impl Into<String>, options: Option<ToastOptions>) -> ToastId {
         dispatch_typed(ToastType::Error, title, options)
     }
@@ -1489,58 +2001,103 @@ pub mod toast {
         options: Option<ToastOptions>,
     ) -> ToastId {
         let mut opts = options.unwrap_or_default();
-        opts.custom_renderer = Some(std::rc::Rc::new(renderer));
+        opts.custom_renderer = Some(Rc::new(renderer));
         dispatch_typed(ToastType::Default, "", Some(opts))
     }
 
-    /// Updates an existing toast in place, incrementing `content_generation` and re-arming
-    /// the auto-dismiss countdown timer when transitioning out of `ToastType::Loading`
-    /// or modifying its `duration`.
+    /// Updates an existing active toast in place, incrementing `content_generation` and
+    /// `update_key` and re-arming the auto-dismiss countdown timer when transitioning out of
+    /// `ToastType::Loading` or supplying `duration`.
     ///
-    /// Routes to `patch.toaster_id` (default store when `None`). Returns `true` if the toast existed.
+    /// Strict no-op when the toast is missing or `Dismissing`.
     pub fn update(id: ToastId, patch: ToastUpdate) -> bool {
         let toaster_id = normalize_toaster_id(patch.toaster_id.as_deref());
-        let mut store_sig = toast_store_signal(toaster_id.as_deref());
-        let outcome = store_sig.write().update(id, patch);
+        let Some(mut store_sig) = try_toast_store_signal(toaster_id.as_deref()) else {
+            return false;
+        };
+        let Ok(outcome) = store_sig.try_write().map(|mut s| s.update(id, patch)) else {
+            return false;
+        };
         if outcome.updated && outcome.should_arm_timer {
             spawn_toast_timer(toaster_id, id, outcome.generation);
         }
         outcome.updated
     }
 
+    /// Updates an existing active toast using a closure receiving the previous [`ToastItem`].
+    ///
+    /// Never invokes `updater` when the target toast is missing or `Dismissing`.
+    pub fn update_with_for_toaster<F: FnOnce(&ToastItem) -> ToastUpdate>(
+        toaster_id: Option<&str>,
+        id: ToastId,
+        updater: F,
+    ) -> bool {
+        let normalized_tid = normalize_toaster_id(toaster_id);
+        let Some(mut store_sig) = try_toast_store_signal(normalized_tid.as_deref()) else {
+            return false;
+        };
+        let Ok(outcome) = store_sig
+            .try_write()
+            .map(|mut s| s.update_with(id, updater))
+        else {
+            return false;
+        };
+        if outcome.updated && outcome.should_arm_timer {
+            spawn_toast_timer(normalized_tid, id, outcome.generation);
+        }
+        outcome.updated
+    }
+
+    /// Updates an existing active toast in the default global store using a closure.
+    pub fn update_with<F: FnOnce(&ToastItem) -> ToastUpdate>(id: ToastId, updater: F) -> bool {
+        update_with_for_toaster(None, id, updater)
+    }
+
     /// Dismisses an active toast by ID (or all active toasts when `None`) in the specified toaster store.
     pub fn dismiss_for_toaster(toaster_id: Option<&str>, id: Option<ToastId>) {
         let normalized_tid = normalize_toaster_id(toaster_id);
         let fallback_vp = default_fallback_viewport_id(normalized_tid.as_deref());
-        let mut store_sig = toast_store_signal(normalized_tid.as_deref());
-        let mut store = store_sig.write();
+        let Some(mut store_sig) = try_toast_store_signal(normalized_tid.as_deref()) else {
+            return;
+        };
+        let Ok(mut store) = store_sig.try_write() else {
+            return;
+        };
         if let Some(target_id) = id {
             let generation = store
                 .toasts
                 .iter()
                 .find(|t| t.id == target_id && t.phase == ToastPhase::Active)
                 .map(|t| t.generation);
-            if let Some(generation) = generation
-                && store.dismiss_toast(target_id)
-            {
-                let emptied = !store.has_active_toasts();
-                if emptied {
-                    store.clear_interaction_if_queue_empty();
+            if let Some(generation) = generation {
+                let (dismissed, on_dismiss_cb) = store.dismiss_toast_collecting(target_id);
+                if dismissed {
+                    let emptied = !store.has_active_toasts();
+                    if emptied {
+                        store.clear_interaction_if_queue_empty();
+                    }
+                    drop(store);
+                    if let Some(cb) = on_dismiss_cb {
+                        cb.call(());
+                    }
+                    if emptied {
+                        crate::toast::hotkey::handle_post_dismiss_focus_for_toaster(
+                            normalized_tid.as_deref(),
+                            id,
+                            &fallback_vp,
+                        );
+                    }
+                    spawn_root_task(async move {
+                        wait_for_unmount_delay().await;
+                        let removed = try_toast_store_signal(normalized_tid.as_deref())
+                            .and_then(|mut sig| {
+                                sig.try_write().ok().and_then(|mut s| {
+                                    s.remove_toast_if_dismissing_generation(target_id, generation)
+                                })
+                            });
+                        fire_on_remove_if_needed(&removed);
+                    });
                 }
-                drop(store);
-                if emptied {
-                    crate::toast::hotkey::handle_post_dismiss_focus_for_toaster(
-                        normalized_tid.as_deref(),
-                        id,
-                        &fallback_vp,
-                    );
-                }
-                spawn_root_task(async move {
-                    wait_for_unmount_delay().await;
-                    toast_store_signal(normalized_tid.as_deref())
-                        .write()
-                        .remove_toast_if_dismissing_generation(target_id, generation);
-                });
             }
         } else {
             let active_targets: Vec<(ToastId, u64)> = store
@@ -1549,12 +2106,15 @@ pub mod toast {
                 .filter(|t| t.phase == ToastPhase::Active)
                 .map(|t| (t.id, t.generation))
                 .collect();
-            store.dismiss_all();
+            let callbacks = store.dismiss_all_collecting();
             let emptied = !store.has_active_toasts();
             if emptied {
                 store.clear_interaction_if_queue_empty();
             }
             drop(store);
+            for cb in callbacks {
+                cb.call(());
+            }
             if emptied {
                 crate::toast::hotkey::handle_post_dismiss_focus_for_toaster(
                     normalized_tid.as_deref(),
@@ -1566,9 +2126,12 @@ pub mod toast {
                 let tid_task = normalized_tid.clone();
                 spawn_root_task(async move {
                     wait_for_unmount_delay().await;
-                    toast_store_signal(tid_task.as_deref())
-                        .write()
-                        .remove_toast_if_dismissing_generation(active_id, generation);
+                    let removed = try_toast_store_signal(tid_task.as_deref()).and_then(|mut sig| {
+                        sig.try_write().ok().and_then(|mut s| {
+                            s.remove_toast_if_dismissing_generation(active_id, generation)
+                        })
+                    });
+                    fire_on_remove_if_needed(&removed);
                 });
             }
         }
@@ -1577,6 +2140,143 @@ pub mod toast {
     /// Dismisses an active toast by ID, or all toasts if ID is omitted, in the default store.
     pub fn dismiss(id: Option<ToastId>) {
         dismiss_for_toaster(None, id);
+    }
+
+    /// Base UI `promise_options` tracking an asynchronous future on a target store.
+    ///
+    /// - Initial state always dispatches `ToastType::Loading`.
+    /// - Plain strings map to `description` (`ToastPromiseState::from`).
+    /// - Resolution explicitly sets `duration` to `resolved.timeout.unwrap_or(store_default_duration)`
+    ///   so `loading`'s timeout is never inherited (`G-09`).
+    /// - Dismissing the pending loading toast before completion prevents resolution from reopening it (`FM-T2`).
+    pub async fn promise_options_for_toaster<T, E, F, L, S, R, ErrFn, ErrR>(
+        toaster_id: Option<&str>,
+        future: F,
+        loading_state: L,
+        success_fn: S,
+        error_fn: ErrFn,
+    ) -> Result<T, E>
+    where
+        F: std::future::Future<Output = Result<T, E>>,
+        L: Into<ToastPromiseState>,
+        S: FnOnce(&T) -> R,
+        R: Into<ToastPromiseState>,
+        ErrFn: FnOnce(&E) -> ErrR,
+        ErrR: Into<ToastPromiseState>,
+    {
+        let normalized_tid = normalize_toaster_id(toaster_id);
+        let loading_cfg: ToastPromiseState = loading_state.into();
+        let loading_title = loading_cfg.title.unwrap_or_default();
+        let loading_opts = ToastOptions {
+            toaster_id: normalized_tid.clone(),
+            description: loading_cfg.description,
+            duration: loading_cfg.timeout,
+            priority: loading_cfg.priority.unwrap_or_default(),
+            action: loading_cfg.action,
+            cancel: loading_cfg.cancel,
+            on_dismiss: loading_cfg.on_dismiss,
+            on_auto_close: loading_cfg.on_auto_close,
+            on_remove: loading_cfg.on_remove,
+            dismissible: loading_cfg.dismissible,
+            close_button: loading_cfg.close_button,
+            position: loading_cfg.position,
+            test_id: loading_cfg.test_id,
+            custom_renderer: loading_cfg.custom_renderer,
+            ..Default::default()
+        };
+
+        let id = dispatch_typed(ToastType::Loading, loading_title, Some(loading_opts));
+        let outcome = future.await;
+
+        let store_default_duration = try_toast_store_signal(normalized_tid.as_deref())
+            .and_then(|sig| sig.try_peek().ok().map(|s| s.config.duration))
+            .unwrap_or_else(|| ToastConfig::default().duration);
+
+        let is_still_active = try_toast_store_signal(normalized_tid.as_deref()).is_some_and(|sig| {
+            sig.try_peek().is_ok_and(|s| {
+                s.toasts.iter().any(|t| {
+                    t.id == id
+                        && t.phase == ToastPhase::Active
+                        && t.transition_status != ToastTransitionStatus::Ending
+                })
+            })
+        });
+
+        if !is_still_active {
+            return outcome;
+        }
+
+        let (default_type, resolved): (ToastType, ToastPromiseState) = match &outcome {
+            Ok(data) => (ToastType::Success, success_fn(data).into()),
+            Err(err) => (ToastType::Error, error_fn(err).into()),
+        };
+
+        // Explicitly supply `duration` so `loading`'s timeout is NEVER inherited.
+        let resolved_timeout = resolved.timeout.unwrap_or(store_default_duration);
+        let mut patch = ToastUpdate::new()
+            .with_type(resolved.toast_type.unwrap_or(default_type))
+            .with_duration(resolved_timeout);
+        patch.toaster_id = normalized_tid;
+        if let Some(title) = resolved.title {
+            patch.title = Some(title);
+        }
+        if let Some(desc) = resolved.description {
+            patch.description = Some(Some(desc));
+        }
+        if let Some(priority) = resolved.priority {
+            patch.priority = Some(priority);
+        }
+        if let Some(action) = resolved.action {
+            patch.action = Some(Some(action));
+        }
+        if let Some(cancel) = resolved.cancel {
+            patch.cancel = Some(Some(cancel));
+        }
+        if let Some(cb) = resolved.on_dismiss {
+            patch.on_dismiss = Some(Some(cb));
+        }
+        if let Some(cb) = resolved.on_auto_close {
+            patch.on_auto_close = Some(Some(cb));
+        }
+        if let Some(cb) = resolved.on_remove {
+            patch.on_remove = Some(Some(cb));
+        }
+        if let Some(d) = resolved.dismissible {
+            patch.dismissible = Some(Some(d));
+        }
+        if let Some(cb) = resolved.close_button {
+            patch.close_button = Some(Some(cb));
+        }
+        if let Some(pos) = resolved.position {
+            patch.position = Some(Some(pos));
+        }
+        if let Some(tid) = resolved.test_id {
+            patch.test_id = Some(Some(tid));
+        }
+        if let Some(r) = resolved.custom_renderer {
+            patch.custom_renderer = Some(Some(r));
+        }
+
+        update(id, patch);
+        outcome
+    }
+
+    /// Base UI `promise_options` targeting the default global store.
+    pub async fn promise_options<T, E, F, L, S, R, ErrFn, ErrR>(
+        future: F,
+        loading_state: L,
+        success_fn: S,
+        error_fn: ErrFn,
+    ) -> Result<T, E>
+    where
+        F: std::future::Future<Output = Result<T, E>>,
+        L: Into<ToastPromiseState>,
+        S: FnOnce(&T) -> R,
+        R: Into<ToastPromiseState>,
+        ErrFn: FnOnce(&E) -> ErrR,
+        ErrR: Into<ToastPromiseState>,
+    {
+        promise_options_for_toaster(None, future, loading_state, success_fn, error_fn).await
     }
 
     /// Automatically tracks an asynchronous future with optional toast options,
@@ -1597,6 +2297,7 @@ pub mod toast {
         let toaster_id = options
             .as_ref()
             .and_then(|o| normalize_toaster_id(o.toaster_id.as_deref()));
+        let explicit_duration = options.as_ref().and_then(|o| o.duration);
         let id = loading(loading_msg, options);
         let outcome = future.await;
         let (next_type, next_title) = match &outcome {
@@ -1607,6 +2308,9 @@ pub mod toast {
         let mut patch = ToastUpdate::new()
             .with_type(next_type)
             .with_title(next_title);
+        if let Some(dur) = explicit_duration {
+            patch = patch.with_duration(dur);
+        }
         patch.toaster_id = toaster_id;
         update(id, patch);
 
@@ -1671,9 +2375,9 @@ mod tests {
             ToastBrowserEvent::Visibility { visible: false }
         );
         assert_eq!(
-            parse_toast_browser_event(r#"{"kind":"hotkey","key":"F8"}"#).unwrap(),
+            parse_toast_browser_event(r#"{"kind":"hotkey","key":"F6"}"#).unwrap(),
             ToastBrowserEvent::Hotkey {
-                key: "F8".to_string()
+                key: "F6".to_string()
             }
         );
         assert_eq!(
@@ -1733,7 +2437,6 @@ mod tests {
         let waker = Waker::from(counter.clone());
         let mut cx = Context::from_waker(&waker);
 
-        // 1. Cancelled select waiter must remove its waker on Drop (zero leak)
         {
             let mut cancelled_fut = pin!(wait_toast_timer_change(initial_seq));
             assert_eq!(cancelled_fut.as_mut().poll(&mut cx), Poll::Pending);
@@ -1746,7 +2449,6 @@ mod tests {
             "Dropping ToastTimerChangeFuture must remove registered waker"
         );
 
-        // 2. Active waiter wakes upon notify_toast_timers() and resolves next sequence
         let mut active_fut = pin!(wait_toast_timer_change(initial_seq));
         assert_eq!(active_fut.as_mut().poll(&mut cx), Poll::Pending);
         notify_toast_timers();

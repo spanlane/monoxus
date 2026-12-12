@@ -313,6 +313,14 @@ fn api_schema_matches_monoxus_source() {
 
         let mut rs_files = Vec::new();
         collect_rs_files(&target, &mut rs_files);
+        let core_mod = base
+            .parent()
+            .expect("monoxus root")
+            .join("crates/monoxus-core/src")
+            .join(format!("{}.rs", comp.slug.replace('-', "_")));
+        if core_mod.is_file() {
+            rs_files.push(core_mod);
+        }
         rs_files.sort();
         rs_files.dedup();
 

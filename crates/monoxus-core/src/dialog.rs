@@ -21,7 +21,7 @@ pub struct DialogNestingContext {
 /// descendant dialogs are currently open.
 pub fn use_dialog_nesting(is_open: bool) -> (bool, usize) {
     // Capture parent BEFORE providing our own context so re-renders never read self.
-    let parent_nesting = use_hook(|| try_consume_context::<DialogNestingContext>());
+    let parent_nesting = use_hook(try_consume_context::<DialogNestingContext>);
     let own_dialog_id = use_hook(|| NEXT_DIALOG_NESTING_ID.fetch_add(1, Ordering::Relaxed));
     let own_child_counts = use_signal(HashMap::<u64, usize>::new);
     use_context_provider(|| DialogNestingContext {

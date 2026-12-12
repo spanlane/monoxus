@@ -568,10 +568,10 @@ mod native_tests {
         {
             let mut base = harness.base_mut();
             for nid in input_ids {
-                if let Some(el) = base.get_node_mut(nid).and_then(|n| n.element_data_mut()) {
-                    if el.checkbox_input_checked().is_some() {
-                        el.set_checkbox_input_checked(false);
-                    }
+                if let Some(el) = base.get_node_mut(nid).and_then(|n| n.element_data_mut())
+                    && el.checkbox_input_checked().is_some()
+                {
+                    el.set_checkbox_input_checked(false);
                 }
             }
         }

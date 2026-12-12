@@ -99,10 +99,10 @@ fn test_controlled_checkbox_vdom_mounts() {
 
 #[test]
 fn test_checkbox_indicator_unmount_mid_exit_no_panic() {
+    type CheckboxUnmountState = Rc<RefCell<Option<(Signal<CheckedState>, Signal<bool>)>>>;
+
     #[component]
-    fn UnmountHost(
-        state_holder: Rc<RefCell<Option<(Signal<CheckedState>, Signal<bool>)>>>,
-    ) -> Element {
+    fn UnmountHost(state_holder: CheckboxUnmountState) -> Element {
         let checked = use_signal(|| CheckedState::Checked);
         let mounted = use_signal(|| true);
         *state_holder.borrow_mut() = Some((checked, mounted));

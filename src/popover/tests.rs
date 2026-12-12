@@ -22,7 +22,7 @@ fn popover_document_path_detection_treats_runtime_surfaces_as_inside() {
 
     assert!(popover_document_path_is_inside(
         &popover,
-        &[branch_id.clone()]
+        std::slice::from_ref(&branch_id)
     ));
     assert!(popover_document_path_is_inside(
         &popover,
@@ -115,9 +115,11 @@ fn non_modal_popover_scroll_lock_is_opt_in_and_does_not_block_body_pointer_event
     );
 }
 
+type CapturedAttrs = Rc<RefCell<Vec<(Option<&'static str>, &'static str, Option<String>)>>>;
+
 #[derive(Clone, Props)]
 struct MeasuringStyleProbeProps {
-    captured_attrs: Rc<RefCell<Vec<(Option<&'static str>, &'static str, Option<String>)>>>,
+    captured_attrs: CapturedAttrs,
 }
 
 impl PartialEq for MeasuringStyleProbeProps {

@@ -14,7 +14,7 @@ pub struct DirectionContext(pub Signal<Direction>);
 
 #[component]
 pub fn DirectionProvider(dir: Direction, children: Element) -> Element {
-    let parent_config = use_hook(|| try_consume_context::<MonoxusConfigContext>());
+    let parent_config = use_hook(try_consume_context::<MonoxusConfigContext>);
     let inherited_portal = parent_config.and_then(|ctx| (ctx.default_portal_to)());
     let inherited_locale = parent_config.and_then(|ctx| (ctx.default_locale)());
 
@@ -96,13 +96,11 @@ mod tests {
 
     #[test]
     fn direction_provider_and_stable_id_work_deterministically() {
-        let observed: Rc<RefCell<Option<(Option<Direction>, Direction, Direction, String)>>> =
-            Rc::new(RefCell::new(None));
+        type ObservedDirection = Rc<RefCell<Option<(Option<Direction>, Direction, Direction, String)>>>;
+        let observed: ObservedDirection = Rc::new(RefCell::new(None));
 
         #[component]
-        fn Probe(
-            out: Rc<RefCell<Option<(Option<Direction>, Direction, Direction, String)>>>,
-        ) -> Element {
+        fn Probe(out: ObservedDirection) -> Element {
             let active = use_active_direction_context();
             let inherited = use_direction_context(None);
             let overridden = use_direction_context(Some(Direction::Ltr));

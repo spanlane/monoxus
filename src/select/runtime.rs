@@ -42,6 +42,7 @@ use super::{
 };
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+#[allow(clippy::enum_variant_names)]
 pub(crate) enum SelectInitialHighlightTarget {
     #[default]
     SelectedOnly,

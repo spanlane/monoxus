@@ -898,10 +898,12 @@ fn slider_controlled_rejection_keeps_aria_valuenow_and_nan_safety() {
     use std::cell::RefCell;
     use std::rc::Rc;
 
+    type ObservedSliderAfterKey = Rc<RefCell<Option<(Vec<f64>, f64)>>>;
+
     #[component]
     fn ControlledProbe(
         proposed: Rc<RefCell<Vec<SliderValue>>>,
-        observed_after_key: Rc<RefCell<Option<(Vec<f64>, f64)>>>,
+        observed_after_key: ObservedSliderAfterKey,
     ) -> Element {
         let mut rt = use_slider_context().0;
         let obs = observed_after_key.clone();
@@ -918,7 +920,7 @@ fn slider_controlled_rejection_keeps_aria_valuenow_and_nan_safety() {
     #[component]
     fn ControlledRejectionApp(
         proposed: Rc<RefCell<Vec<SliderValue>>>,
-        observed_after_key: Rc<RefCell<Option<(Vec<f64>, f64)>>>,
+        observed_after_key: ObservedSliderAfterKey,
     ) -> Element {
         let proposed_cb = proposed.clone();
         rsx! {

@@ -25,6 +25,7 @@ use super::{
     types::{Direction, Orientation, SliderLabelPosition, SliderValue},
 };
 
+#[allow(clippy::ptr_arg)]
 fn f64_vec_bits_eq(a: &Vec<f64>, b: &Vec<f64>) -> bool {
     a.len() == b.len()
         && a.iter()
@@ -757,12 +758,9 @@ pub(crate) fn use_slider_runtime_with_details(
     let thumb_ids = use_signal(|| vec![None; initial_len]);
     let thumb_drag_claimed = use_signal(|| false);
 
-    use_drop({
-        let is_dragging = is_dragging;
-        move || {
-            if is_dragging.try_peek().is_ok_and(|d| *d) {
-                restore_body_user_select();
-            }
+    use_drop(move || {
+        if is_dragging.try_peek().is_ok_and(|d| *d) {
+            restore_body_user_select();
         }
     });
 

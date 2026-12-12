@@ -60,6 +60,7 @@ impl SelectRuntime {
             hide_when_detached: self.hide_when_detached(),
             sticky: self.sticky() == Some(StickyStrategy::Always),
             namespace: Some("select"),
+            ..OverlayPositionConfig::new(anchor_id, &content_id)
         };
 
         if let Some(computed) = compute_overlay_position(&config) {

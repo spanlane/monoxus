@@ -131,7 +131,7 @@ pub fn MenubarRoot(props: MenubarRootProps) -> Element {
         }
     };
     let agent_rt = runtime;
-    let reader_snap = build_menubar_snapshot.clone();
+    let reader_snap = build_menubar_snapshot;
     use_agent_surface(
         props.agent.as_ref(),
         SurfaceMetaDefaults::new(),

@@ -1319,69 +1319,69 @@ impl ComboboxRuntime {
             .unwrap_or(false);
 
         let mut handled_pending_open = false;
-        if let Ok(Some(pending)) = self.state.pending_open_highlight.try_peek().map(|g| *g) {
-            if has_registered_items {
-                handled_pending_open = true;
-                let selected = match self.mode_untracked() {
-                    ComboboxMode::Single => self.value_untracked(),
-                    ComboboxMode::Multiple => self.values_untracked().first().cloned(),
-                };
-                let candidate = self.state.registry.try_peek().ok().and_then(|r| {
-                    let filtered = r.filtered_items_for(&filter_query, should_filter, filter_mode);
-                    selected
-                        .as_deref()
-                        .filter(|val| filtered.iter().any(|i| !i.disabled && i.value == *val))
-                        .map(str::to_owned)
-                        .or_else(|| match pending {
-                            ComboboxPendingHighlight::First => filtered
-                                .iter()
-                                .find(|i| !i.disabled)
-                                .map(|i| i.value.clone()),
-                            ComboboxPendingHighlight::Last => filtered
-                                .iter()
-                                .rev()
-                                .find(|i| !i.disabled)
-                                .map(|i| i.value.clone()),
-                        })
-                });
-                self.set_highlighted(candidate, true);
-                let settled_ver = self
+        if let Ok(Some(pending)) = self.state.pending_open_highlight.try_peek().map(|g| *g)
+            && has_registered_items
+        {
+            handled_pending_open = true;
+            let selected = match self.mode_untracked() {
+                ComboboxMode::Single => self.value_untracked(),
+                ComboboxMode::Multiple => self.values_untracked().first().cloned(),
+            };
+            let candidate = self.state.registry.try_peek().ok().and_then(|r| {
+                let filtered = r.filtered_items_for(&filter_query, should_filter, filter_mode);
+                selected
+                    .as_deref()
+                    .filter(|val| filtered.iter().any(|i| !i.disabled && i.value == *val))
+                    .map(str::to_owned)
+                    .or_else(|| match pending {
+                        ComboboxPendingHighlight::First => filtered
+                            .iter()
+                            .find(|i| !i.disabled)
+                            .map(|i| i.value.clone()),
+                        ComboboxPendingHighlight::Last => filtered
+                            .iter()
+                            .rev()
+                            .find(|i| !i.disabled)
+                            .map(|i| i.value.clone()),
+                    })
+            });
+            self.set_highlighted(candidate, true);
+            let settled_ver = self
+                .state
+                .registry_version
+                .try_peek()
+                .map(|g| *g)
+                .unwrap_or(0);
+            let rt = self.clone();
+            crate::foundation::browser::spawn_root_task(async move {
+                struct YieldOnce(bool);
+                impl std::future::Future for YieldOnce {
+                    type Output = ();
+                    fn poll(
+                        mut self: std::pin::Pin<&mut Self>,
+                        cx: &mut std::task::Context<'_>,
+                    ) -> std::task::Poll<()> {
+                        if self.0 {
+                            std::task::Poll::Ready(())
+                        } else {
+                            self.0 = true;
+                            cx.waker().wake_by_ref();
+                            std::task::Poll::Pending
+                        }
+                    }
+                }
+                YieldOnce(false).await;
+                let cur_ver = rt
                     .state
                     .registry_version
                     .try_peek()
                     .map(|g| *g)
                     .unwrap_or(0);
-                let rt = self.clone();
-                crate::foundation::browser::spawn_root_task(async move {
-                    struct YieldOnce(bool);
-                    impl std::future::Future for YieldOnce {
-                        type Output = ();
-                        fn poll(
-                            mut self: std::pin::Pin<&mut Self>,
-                            cx: &mut std::task::Context<'_>,
-                        ) -> std::task::Poll<()> {
-                            if self.0 {
-                                std::task::Poll::Ready(())
-                            } else {
-                                self.0 = true;
-                                cx.waker().wake_by_ref();
-                                std::task::Poll::Pending
-                            }
-                        }
-                    }
-                    YieldOnce(false).await;
-                    let cur_ver = rt
-                        .state
-                        .registry_version
-                        .try_peek()
-                        .map(|g| *g)
-                        .unwrap_or(0);
-                    if cur_ver == settled_ver {
-                        let mut p = rt.state.pending_open_highlight;
-                        let _ = p.try_write().map(|mut w| *w = None);
-                    }
-                });
-            }
+                if cur_ver == settled_ver {
+                    let mut p = rt.state.pending_open_highlight;
+                    let _ = p.try_write().map(|mut w| *w = None);
+                }
+            });
         }
 
         if current_reconcile_ver != *seen_reconcile_ver {

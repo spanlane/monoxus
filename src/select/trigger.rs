@@ -292,7 +292,7 @@ pub fn SelectRoot(props: SelectRootProps) -> Element {
         .or_else(|| id.clone())
         .unwrap_or_else(|| String::from("Select"));
     let agent_rt = runtime.clone();
-    let reader_snap = build_select_snapshot.clone();
+    let reader_snap = build_select_snapshot;
     use_agent_surface(
         agent.as_ref(),
         SurfaceMetaDefaults::new(),
@@ -760,7 +760,7 @@ pub fn humanize_label(val: &str) -> String {
         return String::new();
     }
     let parts: Vec<String> = val
-        .split(|c: char| c == '-' || c == '_')
+        .split(['-', '_'])
         .filter(|w| !w.is_empty())
         .map(|word| {
             let mut chars = word.chars();

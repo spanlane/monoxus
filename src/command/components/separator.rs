@@ -42,20 +42,16 @@ pub fn CommandSeparator(props: CommandSeparatorProps) -> Element {
         .unwrap_or_else(|| ctx.relationships.peek().separator_id(&fallback_key));
     let attrs = CommandSeparatorAttrs::new(sep_id);
 
-    let mut base = Vec::with_capacity(3);
-    base.push(Attribute::new("id", attrs.id, None, false));
-    base.push(Attribute::new(
-        "aria-hidden",
-        attrs.aria_hidden,
-        None,
-        false,
-    ));
-    base.push(Attribute::new(
-        "data-command-separator",
-        attrs.data_command_separator,
-        None,
-        false,
-    ));
+    let base = vec![
+        Attribute::new("id", attrs.id, None, false),
+        Attribute::new("aria-hidden", attrs.aria_hidden, None, false),
+        Attribute::new(
+            "data-command-separator",
+            attrs.data_command_separator,
+            None,
+            false,
+        ),
+    ];
 
     let mut user = collect_user_attrs(props.class, props.style, props.attributes);
     push_event_handler(&mut user, "onmounted", props.on_mounted);

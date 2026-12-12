@@ -113,6 +113,7 @@ pub struct CalendarSubpartProps {
     pub children: Element,
 }
 
+#[allow(clippy::too_many_arguments)]
 fn build_subpart_merged(
     part: CalendarPart,
     cal_attr_name: &'static str,

@@ -17,10 +17,11 @@ use crate::foundation::{
 };
 
 use super::super::{
-    runtime::{NavigationMenuInContent, use_navigation_menu_root_runtime},
+    runtime::{NavigationMenuContext, NavigationMenuInContent, use_navigation_menu_root_runtime},
     types::{
-        NAVIGATION_MENU_DEFAULT_DELAY_MS, NAVIGATION_MENU_DEFAULT_SKIP_DELAY_MS,
-        NavigationMenuActivationMode,
+        NAVIGATION_MENU_DEFAULT_CLOSE_DELAY_MS, NAVIGATION_MENU_DEFAULT_DELAY_MS,
+        NAVIGATION_MENU_DEFAULT_SKIP_DELAY_MS, NavigationMenuActivationMode,
+        NavigationMenuChangeEventDetails,
     },
 };
 
@@ -40,8 +41,16 @@ pub struct NavigationMenuRootProps {
     pub on_value_change: Option<EventHandler<String>>,
     #[props(default)]
     pub on_value_change_details: Option<EventHandler<ChangeEvent<String>>>,
+    #[props(default)]
+    pub on_value_change_event: Option<EventHandler<NavigationMenuChangeEventDetails>>,
+    #[props(default)]
+    pub on_open_change_complete: Option<EventHandler<bool>>,
+    #[props(default)]
+    pub delay: Option<u64>,
     #[props(default = NAVIGATION_MENU_DEFAULT_DELAY_MS)]
     pub delay_duration: u64,
+    #[props(default = NAVIGATION_MENU_DEFAULT_CLOSE_DELAY_MS)]
+    pub close_delay: u64,
     #[props(default = NAVIGATION_MENU_DEFAULT_SKIP_DELAY_MS)]
     pub skip_delay_duration: u64,
     #[props(default)]
@@ -65,10 +74,25 @@ pub struct NavigationMenuRootProps {
 
 #[component]
 pub fn NavigationMenuRoot(props: NavigationMenuRootProps) -> Element {
-    let resolved_dir = use_direction_context(props.dir);
+    let parent_ctx = use_hook(try_consume_context::<NavigationMenuContext>);
+    let nested = parent_ctx.is_some();
+
+    let ambient_dir = use_direction_context(props.dir);
+    let resolved_dir = if props.dir.is_some() {
+        ambient_dir
+    } else if let Some(ref parent) = parent_ctx {
+        parent.current_dir()
+    } else {
+        ambient_dir
+    };
+
     let stable_id = use_stable_id(props.id.clone().map(Cow::Owned));
     let scope_id = stable_id.into_owned();
-    let scope = ScopeHandle::root("navigation-menu").child(scope_id);
+    let scope = if let Some(ref parent) = parent_ctx {
+        parent.relationships.sub_scope(&scope_id)
+    } else {
+        ScopeHandle::root("navigation-menu").child(scope_id)
+    };
 
     let has_explicit_default = props.default_value.is_some();
     let value_state = use_controllable_signal_config(
@@ -86,26 +110,40 @@ pub fn NavigationMenuRoot(props: NavigationMenuRootProps) -> Element {
         .clone()
         .unwrap_or_else(|| initial_rels.root_id().to_owned());
 
+    let effective_delay = props.delay.unwrap_or(props.delay_duration);
+    let effective_aria_label = if nested {
+        None
+    } else {
+        props.aria_label.clone()
+    };
+
     let ctx = use_navigation_menu_root_runtime(
+        parent_ctx,
         scope,
         dom_id.clone(),
         value_state,
-        props.delay_duration,
+        effective_delay,
+        props.close_delay,
         props.skip_delay_duration,
         resolved_dir,
         props.orientation,
         props.activation_mode,
-        props.aria_label.clone(),
+        effective_aria_label.clone(),
+        props.on_value_change_event,
+        props.on_open_change_complete,
     );
 
     ctx.sync_root_props(
         &dom_id,
-        props.delay_duration,
+        effective_delay,
+        props.close_delay,
         props.skip_delay_duration,
         resolved_dir,
         props.orientation,
         props.activation_mode,
-        props.aria_label.clone(),
+        effective_aria_label.clone(),
+        props.on_value_change_event,
+        props.on_open_change_complete,
     );
 
     use_context_provider(|| ctx.clone());
@@ -135,12 +173,9 @@ pub fn NavigationMenuRoot(props: NavigationMenuRootProps) -> Element {
                 .with_items(items)
         }
     };
-    let agent_label = props
-        .aria_label
-        .clone()
-        .unwrap_or_else(|| String::from("Navigation Menu"));
+    let agent_label = effective_aria_label.unwrap_or_else(|| String::from("Navigation Menu"));
     let agent_ctx = ctx.clone();
-    let reader_snap = build_nav_snapshot.clone();
+    let reader_snap = build_nav_snapshot;
     use_agent_surface(
         props.agent.as_ref(),
         SurfaceMetaDefaults::new().with_reveals(reveals),
@@ -187,18 +222,20 @@ pub fn NavigationMenuRoot(props: NavigationMenuRootProps) -> Element {
 
     let root_attrs = ctx.root_attributes(Some(dom_id));
 
-    let mut base = Vec::with_capacity(6);
+    let mut base = Vec::with_capacity(7);
     base.push(Attribute::new(
         "id",
         root_attrs.id().to_owned(),
         None,
         false,
     ));
-    push_attr_opt(
-        &mut base,
-        "aria-label",
-        root_attrs.aria_label().map(str::to_owned),
-    );
+    if !nested {
+        push_attr_opt(
+            &mut base,
+            "aria-label",
+            root_attrs.aria_label().map(str::to_owned),
+        );
+    }
     base.push(Attribute::new("dir", root_attrs.dir(), None, false));
     base.push(Attribute::new(
         "data-orientation",
@@ -206,6 +243,7 @@ pub fn NavigationMenuRoot(props: NavigationMenuRootProps) -> Element {
         None,
         false,
     ));
+    push_attr_opt(&mut base, "data-nested", nested.then_some(""));
     base.push(Attribute::new(
         "data-monoxus-navigation-menu-root",
         root_attrs.data_monoxus_navigation_menu_root(),
@@ -221,10 +259,19 @@ pub fn NavigationMenuRoot(props: NavigationMenuRootProps) -> Element {
         return child.call(merged);
     }
 
-    rsx! {
-        nav {
-            ..merged,
-            {props.children}
+    if nested {
+        rsx! {
+            div {
+                ..merged,
+                {props.children}
+            }
+        }
+    } else {
+        rsx! {
+            nav {
+                ..merged,
+                {props.children}
+            }
         }
     }
 }

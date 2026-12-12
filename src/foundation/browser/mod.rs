@@ -75,7 +75,7 @@ pub fn start_window_blur_monitor(mut on_blur: impl FnMut() + 'static) -> Watcher
     oxidase::dom::observer::observe_window_blur(move || {
         if let Some(rt) = &runtime {
             let scope = scope_id.unwrap_or(dioxus::core::ScopeId::ROOT);
-            rt.in_scope(scope, || on_blur());
+            rt.in_scope(scope, &mut on_blur);
         } else {
             on_blur();
         }

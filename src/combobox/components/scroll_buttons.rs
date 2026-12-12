@@ -76,10 +76,10 @@ fn render_scroll_button(
         let task_slot = Rc::clone(&auto_scroll_task);
         let active = is_open && (can_scroll || props.force_mount);
         use_effect(use_reactive((&active,), move |(still_active,)| {
-            if !still_active {
-                if let Some(task) = task_slot.borrow_mut().take() {
-                    task.cancel();
-                }
+            if !still_active
+                && let Some(task) = task_slot.borrow_mut().take()
+            {
+                task.cancel();
             }
         }));
     }

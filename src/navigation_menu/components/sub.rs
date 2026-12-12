@@ -51,8 +51,11 @@ pub struct NavigationMenuSubProps {
 
 #[component]
 pub fn NavigationMenuSub(props: NavigationMenuSubProps) -> Element {
-    let parent_ctx = use_context::<NavigationMenuContext>();
-    let root_dismiss = try_consume_context::<NavigationMenuRootDismissContext>();
+    let parent_ctx = use_hook(|| {
+        try_consume_context::<NavigationMenuContext>()
+            .expect("NavigationMenuSub must be rendered inside NavigationMenuRoot")
+    });
+    let root_dismiss = use_hook(try_consume_context::<NavigationMenuRootDismissContext>);
     let stable_id = use_stable_id(props.id.clone().map(Cow::Owned));
     let scope = parent_ctx.relationships.sub_scope(&stable_id);
     let initial_rels = NavigationMenuRelationships::new(scope.clone());

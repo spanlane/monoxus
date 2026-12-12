@@ -2,6 +2,7 @@ use dioxus::prelude::keyboard_types::Modifiers;
 use dioxus::prelude::*;
 
 use crate::foundation::{
+    browser::spawn_root_task,
     compose::{collect_user_attrs, merge_props, push_attr_opt, push_event_handler},
     roving_focus::{RovingItemMeta, use_roving_focus_item},
     shared::use_stable_id,
@@ -9,7 +10,10 @@ use crate::foundation::{
 
 use super::super::{
     runtime::{NavigationMenuContext, NavigationMenuInContent, NavigationMenuItemContext},
-    types::{NavigationMenuLinkSelectDetail, NavigationMenuLinkSelectEvent},
+    types::{
+        NAVIGATION_MENU_LINK_DEFAULT_CLOSE_ON_CLICK, NavigationMenuLinkSelectDetail,
+        NavigationMenuLinkSelectEvent, NavigationMenuOpenChangeReason,
+    },
 };
 
 #[derive(Clone, PartialEq, Props)]
@@ -28,6 +32,8 @@ pub struct NavigationMenuLinkProps {
     pub rel: Option<String>,
     #[props(default = false)]
     pub active: bool,
+    #[props(default = NAVIGATION_MENU_LINK_DEFAULT_CLOSE_ON_CLICK)]
+    pub close_on_click: bool,
     #[props(default)]
     pub on_select: Option<EventHandler<NavigationMenuLinkSelectEvent>>,
     #[props(default)]
@@ -77,6 +83,7 @@ pub fn NavigationMenuLink(props: NavigationMenuLinkProps) -> Element {
         let ctx = ctx.clone();
         let on_select = props.on_select;
         let href = props.href.clone();
+        let close_on_click = props.close_on_click;
         EventHandler::new(move |evt: MouseEvent| {
             let select_event = NavigationMenuLinkSelectEvent::new(NavigationMenuLinkSelectDetail {
                 href: href.clone(),
@@ -85,11 +92,14 @@ pub fn NavigationMenuLink(props: NavigationMenuLinkProps) -> Element {
             if let Some(ref handler) = on_select {
                 handler.call(select_event.clone());
             }
-            if !select_event.is_default_prevented() && !select_event.detail().meta_key {
+            if close_on_click
+                && !select_event.is_default_prevented()
+                && !select_event.detail().meta_key
+            {
                 if let Some(ref item) = item_ctx {
                     item.on_root_content_close(&ctx.relationships);
                 }
-                ctx.dismiss_root();
+                ctx.dismiss_root_with_reason(NavigationMenuOpenChangeReason::LinkPress);
             }
         })
     };
@@ -98,7 +108,7 @@ pub fn NavigationMenuLink(props: NavigationMenuLinkProps) -> Element {
         let ctx = ctx.clone();
         let roving_key = roving_key.clone();
         EventHandler::new(move |evt: KeyboardEvent| {
-            if in_content {
+            if in_content || ctx.nested {
                 return;
             }
             ctx.roving
@@ -119,9 +129,30 @@ pub fn NavigationMenuLink(props: NavigationMenuLinkProps) -> Element {
         })
     };
 
-    let on_blur = EventHandler::new(move |_: FocusEvent| {
-        is_focused.set(false);
-    });
+    let on_blur = {
+        let ctx = ctx.clone();
+        EventHandler::new(move |_: FocusEvent| {
+            is_focused.set(false);
+            if ctx.has_positioner()
+                && !ctx.value.try_peek().is_ok_and(|v| v.is_empty())
+            {
+                let ctx_blur = ctx.clone();
+                spawn_root_task(async move {
+                    let _ = oxidase::frame::next_frame().await;
+                    if !ctx_blur.is_alive() {
+                        return;
+                    }
+                    if !ctx_blur.value.try_peek().is_ok_and(|v| v.is_empty())
+                        && !ctx_blur.is_focus_inside_menu()
+                    {
+                        ctx_blur.on_item_dismiss_with_reason(
+                            NavigationMenuOpenChangeReason::FocusOut,
+                        );
+                    }
+                });
+            }
+        })
+    };
 
     let handle_pointer_dismiss = {
         let ctx = ctx.clone();
@@ -135,7 +166,7 @@ pub fn NavigationMenuLink(props: NavigationMenuLinkProps) -> Element {
                     .as_ref()
                     .is_some_and(|item| item.value_str() == open_val);
             if !inside_open_item && ctx.active_item_open_on_hover() {
-                ctx.on_item_dismiss();
+                ctx.on_item_dismiss_with_reason(NavigationMenuOpenChangeReason::TriggerHover);
             }
         }
     };

@@ -263,7 +263,7 @@ pub fn use_modal_layer(active: bool, config: ModalLayerConfig) -> ModalLayerHand
         pending_teleports,
     };
 
-    let parent = use_hook(|| try_consume_context::<PortalTeleportReshieldContext>());
+    let parent = use_hook(try_consume_context::<PortalTeleportReshieldContext>);
     let _reshield_ctx = use_context_provider(|| {
         let mut chain = parent
             .as_ref()

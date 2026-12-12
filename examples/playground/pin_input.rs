@@ -235,7 +235,7 @@ fn PasteTransformerScenario() -> Element {
                     max_length: 6,
                     pattern: PinInputPattern::Digits,
                     input_mode: PinInputMode::Numeric,
-                    paste_transformer: Callback::new(|s: String| s.replace('-', "").replace(' ', "")),
+                    paste_transformer: Callback::new(|s: String| s.replace(['-', ' '], "")),
                     style: "display: inline-flex; align-items: center; gap: 8px;",
                     on_value_change: move |v: String| paste_val.set(v),
                     on_complete: move |_| paste_complete_count += 1,

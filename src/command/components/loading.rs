@@ -41,34 +41,20 @@ pub fn CommandLoading(props: CommandLoadingProps) -> Element {
     });
     let attrs = CommandLoadingAttrs::new(resolved_id, props.progress, props.aria_label.as_deref());
 
-    let mut base = Vec::with_capacity(7);
-    base.push(Attribute::new("id", attrs.id, None, false));
-    base.push(Attribute::new("role", attrs.role, None, false));
-    base.push(Attribute::new(
-        "aria-valuenow",
-        attrs.aria_valuenow.to_string(),
-        None,
-        false,
-    ));
-    base.push(Attribute::new(
-        "aria-valuemin",
-        attrs.aria_valuemin,
-        None,
-        false,
-    ));
-    base.push(Attribute::new(
-        "aria-valuemax",
-        attrs.aria_valuemax,
-        None,
-        false,
-    ));
-    base.push(Attribute::new("aria-label", attrs.aria_label, None, false));
-    base.push(Attribute::new(
-        "data-command-loading",
-        attrs.data_command_loading,
-        None,
-        false,
-    ));
+    let base = vec![
+        Attribute::new("id", attrs.id, None, false),
+        Attribute::new("role", attrs.role, None, false),
+        Attribute::new("aria-valuenow", attrs.aria_valuenow.to_string(), None, false),
+        Attribute::new("aria-valuemin", attrs.aria_valuemin, None, false),
+        Attribute::new("aria-valuemax", attrs.aria_valuemax, None, false),
+        Attribute::new("aria-label", attrs.aria_label, None, false),
+        Attribute::new(
+            "data-command-loading",
+            attrs.data_command_loading,
+            None,
+            false,
+        ),
+    ];
 
     let mut user = collect_user_attrs(props.class, props.style, props.attributes);
     push_event_handler(&mut user, "onmounted", props.on_mounted);

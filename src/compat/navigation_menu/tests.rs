@@ -330,8 +330,14 @@ fn sub_menu_inherits_direction_and_activation_mode_and_honors_disable_toggle() {
 
 #[test]
 fn attrs_relationships_css_vars_and_as_child_match_contract() {
-    assert_eq!(NavigationMenuDef::parts().len(), 9);
+    assert_eq!(NavigationMenuDef::parts().len(), 15);
     assert_eq!(NavigationMenuPart::Viewport.as_str(), "viewport");
+    assert_eq!(NavigationMenuPart::Positioner.as_str(), "positioner");
+    assert_eq!(NavigationMenuPart::Popup.as_str(), "popup");
+    assert_eq!(NavigationMenuPart::Portal.as_str(), "portal");
+    assert_eq!(NavigationMenuPart::Arrow.as_str(), "arrow");
+    assert_eq!(NavigationMenuPart::Backdrop.as_str(), "backdrop");
+    assert_eq!(NavigationMenuPart::Icon.as_str(), "icon");
 
     let scope = ScopeHandle::root("navigation-menu").child("nav");
     let def = NavigationMenuDef::new(scope)
@@ -352,12 +358,17 @@ fn attrs_relationships_css_vars_and_as_child_match_contract() {
         Some(def.relationships().content_id("getting-started").as_str())
     );
     assert_eq!(open_trigger.data_state(), &DataState::Open);
+    assert_eq!(open_trigger.data_popup_open(), Some(""));
+    assert_eq!(open_trigger.data_pressed(), Some(""));
+    assert_eq!(open_trigger.data_navigation_menu_trigger(), "");
     assert_eq!(open_trigger.data_disabled(), None);
 
     let closed_trigger = def.trigger_attributes("components", true, None, None);
     assert_eq!(closed_trigger.aria_expanded(), "false");
     assert_eq!(closed_trigger.aria_controls(), None);
     assert_eq!(closed_trigger.data_state(), &DataState::Closed);
+    assert_eq!(closed_trigger.data_popup_open(), None);
+    assert_eq!(closed_trigger.data_pressed(), None);
     assert_eq!(closed_trigger.data_disabled(), Some(""));
 
     // Link attrs

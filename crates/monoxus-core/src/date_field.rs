@@ -195,6 +195,7 @@ pub struct SegmentFieldRuntime<P: SegmentFieldUiPolicy> {
     pub placeholder_ctl: ControllableSignal<P::Value>,
     pub default_value: CopyValue<Option<P::Value>>,
     pub is_date_unavailable: CopyValue<Option<Callback<CalendarDate, bool>>>,
+    #[allow(clippy::type_complexity)]
     pub validate: CopyValue<Option<Callback<P::Value, Option<Vec<String>>>>>,
     pub on_invalid: CopyValue<Option<EventHandler<FieldInvalidEvent>>>,
     pub on_prev_boundary: CopyValue<Option<EventHandler<()>>>,

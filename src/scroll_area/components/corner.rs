@@ -75,26 +75,12 @@ pub fn ScrollAreaCorner(props: ScrollAreaCornerProps) -> Element {
 
     let corner_attrs = ScrollAreaCornerAttributes::new(&corner_id);
 
-    let mut base = Vec::with_capacity(4);
-    base.push(Attribute::new(
-        "id",
-        corner_attrs.id().to_string(),
-        None,
-        false,
-    ));
-    base.push(Attribute::new("style", base_style, None, false));
-    base.push(Attribute::new(
-        "data-state",
-        corner_attrs.data_state(),
-        None,
-        false,
-    ));
-    base.push(Attribute::new(
-        "data-monoxus-scroll-area-corner",
-        "",
-        None,
-        false,
-    ));
+    let base = vec![
+        Attribute::new("id", corner_attrs.id().to_string(), None, false),
+        Attribute::new("style", base_style, None, false),
+        Attribute::new("data-state", corner_attrs.data_state(), None, false),
+        Attribute::new("data-monoxus-scroll-area-corner", "", None, false),
+    ];
 
     let user = collect_user_attrs(props.class, props.style, props.attributes);
     let merged = merge_props(base, user);

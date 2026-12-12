@@ -1,7 +1,10 @@
 use ui_sdk::foundation::state::DataState;
 
 pub use ui_sdk::navigation_menu::attrs::{
-    NavigationMenuAriaOwnsAttributes, NavigationMenuFocusProxyAttributes,
+    NavigationMenuAriaOwnsAttributes, NavigationMenuArrowAttributes,
+    NavigationMenuBackdropAttributes, NavigationMenuFocusProxyAttributes,
+    NavigationMenuIconAttributes, NavigationMenuPopupAttributes,
+    NavigationMenuPositionerAttributes,
 };
 
 // [KEEP-MONOXUS-BRAND] Compat attribute structs preserving all 10 `data_monoxus_navigation_menu_*` markers.
@@ -185,7 +188,10 @@ pub struct NavigationMenuTriggerAttributes {
     pub aria_expanded: &'static str,
     pub aria_controls: Option<String>,
     pub data_state: DataState,
+    pub data_popup_open: Option<&'static str>,
+    pub data_pressed: Option<&'static str>,
     pub data_disabled: Option<&'static str>,
+    pub data_navigation_menu_trigger: &'static str,
     pub data_value: String,
     pub data_monoxus_navigation_menu_trigger: &'static str,
 }
@@ -215,8 +221,20 @@ impl NavigationMenuTriggerAttributes {
         &self.data_state
     }
 
+    pub const fn data_popup_open(&self) -> Option<&'static str> {
+        self.data_popup_open
+    }
+
+    pub const fn data_pressed(&self) -> Option<&'static str> {
+        self.data_pressed
+    }
+
     pub const fn data_disabled(&self) -> Option<&'static str> {
         self.data_disabled
+    }
+
+    pub const fn data_navigation_menu_trigger(&self) -> &'static str {
+        self.data_navigation_menu_trigger
     }
 
     pub fn data_value(&self) -> &str {
@@ -239,7 +257,10 @@ impl From<ui_sdk::navigation_menu::attrs::NavigationMenuTriggerAttributes>
             aria_expanded: attrs.aria_expanded,
             aria_controls: attrs.aria_controls,
             data_state: attrs.data_state,
+            data_popup_open: attrs.data_popup_open,
+            data_pressed: attrs.data_pressed,
             data_disabled: attrs.data_disabled,
+            data_navigation_menu_trigger: attrs.data_navigation_menu_trigger,
             data_value: attrs.data_value,
             data_monoxus_navigation_menu_trigger: "",
         }
@@ -251,8 +272,14 @@ pub struct NavigationMenuContentAttributes {
     pub id: String,
     pub aria_labelledby: String,
     pub data_state: DataState,
+    pub data_open: Option<&'static str>,
+    pub data_closed: Option<&'static str>,
+    pub data_starting_style: Option<&'static str>,
+    pub data_ending_style: Option<&'static str>,
+    pub data_activation_direction: Option<&'static str>,
     pub data_orientation: &'static str,
     pub data_motion: Option<&'static str>,
+    pub inert: bool,
     pub style: String,
     pub data_monoxus_navigation_menu_content: &'static str,
 }
@@ -270,12 +297,36 @@ impl NavigationMenuContentAttributes {
         &self.data_state
     }
 
+    pub const fn data_open(&self) -> Option<&'static str> {
+        self.data_open
+    }
+
+    pub const fn data_closed(&self) -> Option<&'static str> {
+        self.data_closed
+    }
+
+    pub const fn data_starting_style(&self) -> Option<&'static str> {
+        self.data_starting_style
+    }
+
+    pub const fn data_ending_style(&self) -> Option<&'static str> {
+        self.data_ending_style
+    }
+
+    pub const fn data_activation_direction(&self) -> Option<&'static str> {
+        self.data_activation_direction
+    }
+
     pub const fn data_orientation(&self) -> &'static str {
         self.data_orientation
     }
 
     pub const fn data_motion(&self) -> Option<&'static str> {
         self.data_motion
+    }
+
+    pub const fn is_inert(&self) -> bool {
+        self.inert
     }
 
     pub fn style(&self) -> &str {
@@ -295,8 +346,14 @@ impl From<ui_sdk::navigation_menu::attrs::NavigationMenuContentAttributes>
             id: attrs.id,
             aria_labelledby: attrs.aria_labelledby,
             data_state: attrs.data_state,
+            data_open: attrs.data_open,
+            data_closed: attrs.data_closed,
+            data_starting_style: attrs.data_starting_style,
+            data_ending_style: attrs.data_ending_style,
+            data_activation_direction: attrs.data_activation_direction,
             data_orientation: attrs.data_orientation,
             data_motion: attrs.data_motion,
+            inert: attrs.inert,
             style: attrs.style,
             data_monoxus_navigation_menu_content: "",
         }

@@ -583,7 +583,7 @@ pub struct AgentProviderProps {
 /// Renders zero wrapper DOM elements and aborts any active turn on unmount.
 #[component]
 pub fn AgentProvider(props: AgentProviderProps) -> Element {
-    let initial = props.handle.clone().unwrap_or_else(AgentBridgeHandle::new);
+    let initial = props.handle.clone().unwrap_or_default();
     let mut handle_slot = use_hook(|| CopyValue::new(initial));
 
     if let Some(external) = props.handle {

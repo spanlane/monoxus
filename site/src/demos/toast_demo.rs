@@ -1,5 +1,5 @@
 use dioxus::prelude::*;
-use monoxus::toast::{ToastActionData, ToastOptions, ToastPosition, toast};
+use monoxus::toast::{ToastActionData, ToastManager, ToastOptions, ToastPosition, toast};
 use monoxus::Toast;
 use std::time::Duration;
 
@@ -28,6 +28,7 @@ pub fn ToastDemo() -> Element {
 
     rsx! {
         Toast::Provider {
+            toast_manager: ToastManager::global(),
             close_button: Some(true),
 
             div { class: "flex w-full max-w-md flex-col items-center gap-4",

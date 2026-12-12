@@ -10,19 +10,22 @@ use oxidase::dom::FocusOptions;
 use oxidase::dom::observer::{
     CaptureEventKind, CaptureEventMask, observe_capture_events_with_mask,
 };
-use ui_sdk::kernel::{ChangeContext, ChangeEvent, ChangeReason, ChangeSource};
+use ui_sdk::kernel::{ChangeContext, ChangeEvent};
 
 use crate::foundation::{
     browser::{
-        ResizeObserverBox, WatcherGuard, focus_element_by_id,
-        focus_element_reliable as foundation_focus_element_reliable, get_element_offset_rect,
-        get_tabbable_candidates, query_descendant_order, query_selector_all_by_id,
-        remove_from_tab_order, restore_focus_element_by_id_with_options, restore_tab_order,
-        spawn_root_task, start_resize_monitor,
+        PresenceMonitorEvent, ResizeObserverBox, WatcherGuard, focus_element_by_id,
+        focus_element_reliable as foundation_focus_element_reliable, get_element_client_rect,
+        get_element_offset_rect, get_tabbable_candidates, is_element_animating,
+        query_descendant_order, query_selector_all_by_id, remove_from_tab_order,
+        restore_focus_element_by_id_with_options, restore_tab_order, spawn_root_task,
+        start_presence_monitor, start_resize_monitor,
     },
     overlay::{
-        DismissCallbacks, DismissConfig, DismissEvent, DismissLayerHandle, WatcherSlot,
-        use_dismissable_layer_with_details, use_watcher_slot,
+        CancellableDelay, DismissCallbacks, DismissConfig, DismissEvent, DismissLayerHandle,
+        GraceCorridorHandle, PlacementAlign, PlacementSide, PresenceCloseCycleId, PresenceHandle,
+        PresenceState, Rect, TransitionStatus, WatcherSlot, use_cancellable_delay,
+        use_dismissable_layer_with_details, use_grace_corridor, use_presence, use_watcher_slot,
     },
     roving_focus::RovingFocusRuntime,
     shared::{
@@ -34,26 +37,46 @@ use crate::foundation::{
 
 use super::{
     attrs::{
-        NavigationMenuAriaOwnsAttributes, NavigationMenuContentAttributes,
-        NavigationMenuFocusProxyAttributes, NavigationMenuIndicatorAttributes,
-        NavigationMenuItemAttributes, NavigationMenuLinkAttributes, NavigationMenuListAttributes,
-        NavigationMenuListTrackAttributes, NavigationMenuRootAttributes,
+        NavigationMenuAriaOwnsAttributes, NavigationMenuArrowAttributes,
+        NavigationMenuBackdropAttributes, NavigationMenuContentAttributes,
+        NavigationMenuFocusProxyAttributes, NavigationMenuIconAttributes,
+        NavigationMenuIndicatorAttributes, NavigationMenuItemAttributes,
+        NavigationMenuLinkAttributes, NavigationMenuListAttributes,
+        NavigationMenuListTrackAttributes, NavigationMenuPopupAttributes,
+        NavigationMenuPositionerAttributes, NavigationMenuRootAttributes,
         NavigationMenuSubAttributes, NavigationMenuTriggerAttributes,
         NavigationMenuViewportAttributes,
     },
     relationships::NavigationMenuRelationships,
     state::{
         NavigationMenuDef, NavigationMenuFocusProxyDecision, NavigationMenuHoverAction,
-        NavigationMenuHoverMachine, NavigationMenuSubDef, NavigationMenuTimerCommand,
-        compute_motion_direction, is_item_hover_enabled, resolve_focus_proxy_decision,
-        should_dismiss_on_focus_outside,
+        NavigationMenuHoverMachine, NavigationMenuPatientClickGuard,
+        NavigationMenuPopupSizingState, NavigationMenuSubDef, NavigationMenuTimerCommand,
+        compute_activation_direction, compute_motion_direction, is_item_hover_enabled,
+        resolve_focus_proxy_decision, should_dismiss_on_focus_outside,
+        should_restore_focus_on_close,
     },
     types::{
-        NAVIGATION_MENU_CLOSE_GRACE_MS, NavigationMenuActivationMode, NavigationMenuFocusProxySide,
-        NavigationMenuIndicatorPosition, NavigationMenuMotion, NavigationMenuOutsideBehavior,
-        NavigationMenuViewportSize,
+        NavigationMenuActivationDirection, NavigationMenuActivationMode,
+        NavigationMenuChangeEventDetails, NavigationMenuFocusProxySide,
+        NavigationMenuIndicatorPosition, NavigationMenuMotion, NavigationMenuOpenChangeReason,
+        NavigationMenuOutsideBehavior, NavigationMenuPopupSize, NavigationMenuTransitionStatus,
+        NavigationMenuViewportSize, PATIENT_CLICK_THRESHOLD_MS,
+        navigation_menu_reason_to_change_context,
     },
 };
+
+pub const fn map_transition_status(status: TransitionStatus) -> NavigationMenuTransitionStatus {
+    match status {
+        TransitionStatus::Starting => NavigationMenuTransitionStatus::Starting,
+        TransitionStatus::Ending => NavigationMenuTransitionStatus::Ending,
+        TransitionStatus::Idle | TransitionStatus::None => NavigationMenuTransitionStatus::Idle,
+    }
+}
+
+pub fn monotonic_now_ms_u64() -> u64 {
+    oxidase::time::monotonic_now_ms().max(0.0) as u64
+}
 
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct FocusTrackerState {
@@ -117,6 +140,7 @@ pub struct ViewportContentData {
     pub focus_proxy_id: String,
     pub item_state: NavigationMenuItemContext,
     pub force_mount: bool,
+    pub keep_mounted: bool,
     pub class: Option<String>,
     pub style: Option<String>,
     pub child: Option<Callback<Vec<Attribute>, Element>>,
@@ -168,7 +192,7 @@ pub struct NavigationMenuRootDismissContext {
     pub on_dismiss: Callback<()>,
 }
 
-/// Per-item runtime context shared among `Item`, `Trigger`, and `Content`.
+/// Per-item runtime context shared among `Item`, `Trigger`, `Icon`, and `Content`.
 #[derive(Clone, Copy, PartialEq)]
 pub struct NavigationMenuItemContext {
     pub value: Signal<String>,
@@ -243,10 +267,11 @@ impl NavigationMenuItemContext {
     }
 }
 
-/// Shared runtime for `NavigationMenuRoot` and `NavigationMenuSub`.
+/// Shared runtime for `NavigationMenuRoot` (top-level or nested) and `NavigationMenuSub`.
 #[derive(Clone)]
 pub struct NavigationMenuContext {
     pub is_root_menu: bool,
+    pub nested: bool,
     pub root_menu_id: Signal<String>,
     pub menu_dom_id: Signal<String>,
     pub relationships: NavigationMenuRelationships,
@@ -259,10 +284,37 @@ pub struct NavigationMenuContext {
     pub activation_mode: Signal<NavigationMenuActivationMode>,
     pub disable_toggle: Signal<bool>,
     pub aria_label: Signal<Option<String>>,
+    pub delay: Signal<u64>,
+    pub close_delay: Signal<u64>,
     pub hover_machine: Option<Signal<NavigationMenuHoverMachine>>,
     pub alive: Rc<Cell<bool>>,
     pub focus_tracker: Rc<RefCell<FocusTrackerState>>,
+    pub portal_id: Signal<Option<String>>,
+    pub positioner_id: Signal<Option<String>>,
+    pub popup_id: Signal<Option<String>>,
     pub viewport_id: Signal<Option<String>>,
+    pub active_trigger_id: Signal<Option<String>>,
+    pub prev_trigger_id: CopyValue<Option<String>>,
+    pub active_content_id: Signal<Option<String>>,
+    pub activation_direction: Signal<Option<NavigationMenuActivationDirection>>,
+    pub viewport_inert: Signal<bool>,
+    pub prevent_unmount_on_close: Signal<bool>,
+    pub close_reason: CopyValue<Option<NavigationMenuOpenChangeReason>>,
+    pub on_open_change_complete: CopyValue<Option<EventHandler<bool>>>,
+    pub on_value_change_event: CopyValue<Option<EventHandler<NavigationMenuChangeEventDetails>>>,
+    pub popup_presence: Option<PresenceHandle>,
+    pub was_popup_exiting: CopyValue<bool>,
+    pub sizing_state: Signal<NavigationMenuPopupSizingState>,
+    pub size_frame_gen: CopyValue<u64>,
+    pub size_frame_guard: CopyValue<Option<oxidase::frame::FrameRequestGuard>>,
+    pub(crate) auto_size_reset_watcher: WatcherSlot,
+    pub grace_corridor: GraceCorridorHandle,
+    pub patient_click: Signal<NavigationMenuPatientClickGuard>,
+    pub patient_click_delay: CancellableDelay,
+    pub before_outside_id: Signal<Option<String>>,
+    pub after_outside_id: Signal<Option<String>>,
+    pub before_inside_id: Signal<Option<String>>,
+    pub after_inside_id: Signal<Option<String>>,
     pub viewport_contents: Signal<Vec<(String, ViewportContentData)>>,
     pub indicator_config: Signal<Option<IndicatorMountData>>,
     pub track_id: Signal<Option<String>>,
@@ -274,38 +326,42 @@ pub struct NavigationMenuContext {
     pub dismiss_layer: Option<DismissLayerHandle>,
     pub(crate) focus_capture_monitor: Option<WatcherSlot>,
     pub parent_root_dismiss: Option<Callback<()>>,
+    pub parent_root_close_cascade: Option<Callback<NavigationMenuOpenChangeReason>>,
 }
 
 #[allow(clippy::too_many_arguments)]
 pub fn use_navigation_menu_root_runtime(
+    parent_ctx: Option<NavigationMenuContext>,
     scope: ScopeHandle,
     dom_id: String,
     value_state: ControllableSignal<String>,
     delay_duration: u64,
+    close_delay: u64,
     skip_delay_duration: u64,
     dir: Direction,
     orientation: Orientation,
     activation_mode: NavigationMenuActivationMode,
     aria_label: Option<String>,
+    on_value_change_event: Option<EventHandler<NavigationMenuChangeEventDetails>>,
+    on_open_change_complete: Option<EventHandler<bool>>,
 ) -> NavigationMenuContext {
+    let nested = parent_ctx.is_some();
     let value_signal = value_state.signal();
     let relationships = NavigationMenuRelationships::new(scope.clone());
     let initial_val = value_signal();
     let def = NavigationMenuDef::new(scope)
-        .with_is_root_menu(true)
+        .with_is_root_menu(!nested)
         .with_value(initial_val.clone())
         .with_orientation(orientation)
         .with_dir(dir)
         .with_activation_mode(activation_mode)
         .with_delay_duration_ms(delay_duration)
+        .with_close_delay_ms(close_delay)
         .with_skip_delay_duration_ms(skip_delay_duration)
         .with_aria_label(aria_label.clone());
 
-    let mut initial_machine = NavigationMenuHoverMachine::new(
-        delay_duration,
-        skip_delay_duration,
-        NAVIGATION_MENU_CLOSE_GRACE_MS,
-    );
+    let mut initial_machine =
+        NavigationMenuHoverMachine::new(delay_duration, skip_delay_duration, close_delay);
     if !initial_val.is_empty() {
         let _ = initial_machine.dispatch(NavigationMenuHoverAction::ValueCommitted {
             next_value: initial_val.clone(),
@@ -319,8 +375,18 @@ pub fn use_navigation_menu_root_runtime(
         crate::foundation::host::dom_host(),
     );
     let alive = use_hook(|| Rc::new(Cell::new(true)));
-    let focus_tracker = use_hook(|| Rc::new(RefCell::new(FocusTrackerState::default())));
-    let root_menu_id = use_signal(|| dom_id.clone());
+    let focus_tracker = use_hook(|| {
+        parent_ctx
+            .as_ref()
+            .map(|p| Rc::clone(&p.focus_tracker))
+            .unwrap_or_else(|| Rc::new(RefCell::new(FocusTrackerState::default())))
+    });
+    let root_menu_id = use_signal(|| {
+        parent_ctx
+            .as_ref()
+            .map(|p| p.root_menu_id.peek().clone())
+            .unwrap_or_else(|| dom_id.clone())
+    });
     let menu_dom_id = use_signal(|| dom_id.clone());
     let previous_value = use_signal(String::new);
     let tracked_value = use_signal(|| initial_val.clone());
@@ -329,8 +395,39 @@ pub fn use_navigation_menu_root_runtime(
     let activation_mode_sig = use_signal(|| def.activation_mode());
     let disable_toggle = use_signal(|| false);
     let aria_label_sig = use_signal(|| aria_label);
+    let delay_sig = use_signal(|| delay_duration);
+    let close_delay_sig = use_signal(|| close_delay);
     let hover_machine = Some(use_signal(|| initial_machine));
+    let portal_id = use_signal(|| None::<String>);
+    let positioner_id = use_signal(|| None::<String>);
+    let popup_id = use_signal(|| None::<String>);
     let viewport_id = use_signal(|| None::<String>);
+    let active_trigger_id = use_signal(|| None::<String>);
+    let prev_trigger_id = use_hook(|| CopyValue::new(Option::<String>::None));
+    let active_content_id = use_signal(|| None::<String>);
+    let activation_direction = use_signal(|| None::<NavigationMenuActivationDirection>);
+    let viewport_inert = use_signal(|| false);
+    let prevent_unmount_on_close = use_signal(|| false);
+    let close_reason = use_hook(|| CopyValue::new(Option::<NavigationMenuOpenChangeReason>::None));
+    let mut on_open_change_complete_slot = use_hook(|| CopyValue::new(on_open_change_complete));
+    let mut on_value_change_event_slot = use_hook(|| CopyValue::new(on_value_change_event));
+    on_open_change_complete_slot.set(on_open_change_complete);
+    on_value_change_event_slot.set(on_value_change_event);
+
+    let sizing_state = use_signal(NavigationMenuPopupSizingState::new);
+    let was_popup_exiting = use_hook(|| CopyValue::new(false));
+    let size_frame_gen = use_hook(|| CopyValue::new(0_u64));
+    let size_frame_guard =
+        use_hook(|| CopyValue::new(Option::<oxidase::frame::FrameRequestGuard>::None));
+    let auto_size_reset_watcher = use_watcher_slot();
+    let grace_corridor = use_grace_corridor();
+    let patient_click = use_signal(NavigationMenuPatientClickGuard::new);
+    let patient_click_delay = use_cancellable_delay();
+    let before_outside_id = use_signal(|| None::<String>);
+    let after_outside_id = use_signal(|| None::<String>);
+    let before_inside_id = use_signal(|| None::<String>);
+    let after_inside_id = use_signal(|| None::<String>);
+
     let viewport_contents = use_signal(Vec::new);
     let indicator_config = use_signal(|| None);
     let track_id = use_signal(|| None);
@@ -340,25 +437,44 @@ pub fn use_navigation_menu_root_runtime(
     let branches = use_signal(Vec::<String>::new);
     let focus_capture_monitor = use_watcher_slot();
 
-    // Start root capture-phase FocusIn observer once on mount using minimal mask.
-    let tracker_for_capture = Rc::clone(&focus_tracker);
-    use_hook(move || {
-        let watcher = observe_capture_events_with_mask(CaptureEventMask::FOCUS_IN, move |event| {
-            if matches!(event.kind, CaptureEventKind::FocusIn)
-                && let Ok(mut ft) = tracker_for_capture.try_borrow_mut()
-            {
-                ft.record_focus_in(event.target_id, event.path_ids);
-            }
+    let parent_root_close_cascade = parent_ctx.as_ref().map(|parent| {
+        let p = parent.clone();
+        Callback::new(move |reason: NavigationMenuOpenChangeReason| {
+            p.set_value_with_reason(String::new(), reason);
         })
-        .unwrap_or_else(|_| WatcherGuard::noop());
-        focus_capture_monitor.replace(watcher);
+    });
+    let parent_root_dismiss = parent_ctx.as_ref().map(|parent| {
+        let p = parent.clone();
+        Callback::new(move |()| {
+            p.dismiss_root_with_reason(NavigationMenuOpenChangeReason::LinkPress);
+        })
     });
 
+    // Top-level root owns the capture-phase FocusIn observer once on mount.
+    {
+        let tracker_for_capture = Rc::clone(&focus_tracker);
+        use_hook(move || {
+            if !nested {
+                let watcher =
+                    observe_capture_events_with_mask(CaptureEventMask::FOCUS_IN, move |event| {
+                        if matches!(event.kind, CaptureEventKind::FocusIn)
+                            && let Ok(mut ft) = tracker_for_capture.try_borrow_mut()
+                        {
+                            ft.record_focus_in(event.target_id, event.path_ids);
+                        }
+                    })
+                    .unwrap_or_else(|_| WatcherGuard::noop());
+                focus_capture_monitor.replace(watcher);
+            }
+        });
+    }
+
     let mut base_ctx = NavigationMenuContext {
-        is_root_menu: true,
+        is_root_menu: !nested,
+        nested,
         root_menu_id,
         menu_dom_id,
-        relationships,
+        relationships: relationships.clone(),
         value_state,
         value: value_signal,
         previous_value,
@@ -368,10 +484,37 @@ pub fn use_navigation_menu_root_runtime(
         activation_mode: activation_mode_sig,
         disable_toggle,
         aria_label: aria_label_sig,
+        delay: delay_sig,
+        close_delay: close_delay_sig,
         hover_machine,
         alive: Rc::clone(&alive),
         focus_tracker: Rc::clone(&focus_tracker),
+        portal_id,
+        positioner_id,
+        popup_id,
         viewport_id,
+        active_trigger_id,
+        prev_trigger_id,
+        active_content_id,
+        activation_direction,
+        viewport_inert,
+        prevent_unmount_on_close,
+        close_reason,
+        on_open_change_complete: on_open_change_complete_slot,
+        on_value_change_event: on_value_change_event_slot,
+        popup_presence: None,
+        was_popup_exiting,
+        sizing_state,
+        size_frame_gen,
+        size_frame_guard,
+        auto_size_reset_watcher,
+        grace_corridor,
+        patient_click,
+        patient_click_delay,
+        before_outside_id,
+        after_outside_id,
+        before_inside_id,
+        after_inside_id,
         viewport_contents,
         indicator_config,
         track_id,
@@ -381,16 +524,120 @@ pub fn use_navigation_menu_root_runtime(
         branches,
         roving,
         dismiss_layer: None,
-        focus_capture_monitor: Some(focus_capture_monitor),
-        parent_root_dismiss: None,
+        focus_capture_monitor: (!nested).then_some(focus_capture_monitor),
+        parent_root_dismiss,
+        parent_root_close_cascade,
     };
 
     let is_open = !value_signal.read().is_empty();
+    let prevent_unmount = *prevent_unmount_on_close.read();
+    let presence_target_id = popup_id
+        .read()
+        .clone()
+        .or_else(|| viewport_id.read().clone())
+        .or_else(|| positioner_id.read().clone())
+        .unwrap_or_else(|| relationships.popup_id().to_owned());
+
+    let ctx_for_presence = base_ctx.clone();
+    let on_popup_presence_complete = use_hook(move || {
+        EventHandler::new(move |open: bool| {
+            if !ctx_for_presence.is_alive() {
+                return;
+            }
+            if !open {
+                let reason = ctx_for_presence
+                    .close_reason
+                    .try_read()
+                    .ok()
+                    .and_then(|r| *r)
+                    .unwrap_or(NavigationMenuOpenChangeReason::None);
+                let mut reason_slot = ctx_for_presence.close_reason;
+                let _ = reason_slot.try_write().map(|mut w| *w = None);
+
+                if should_restore_focus_on_close(reason)
+                    && let Some(tid) = ctx_for_presence
+                        .prev_trigger_id
+                        .try_read()
+                        .ok()
+                        .and_then(|g| g.clone())
+                {
+                    let popup_or_vp = ctx_for_presence
+                        .popup_id
+                        .try_peek()
+                        .ok()
+                        .and_then(|g| g.clone())
+                        .or_else(|| {
+                            ctx_for_presence
+                                .viewport_id
+                                .try_peek()
+                                .ok()
+                                .and_then(|g| g.clone())
+                        });
+                    if let Some(ref p_id) = popup_or_vp
+                        && is_focus_on_body_or_inside(p_id)
+                    {
+                        restore_focus_element_by_id_with_options(
+                            &tid,
+                            FocusOptions::with_focus_visible(true, Some(true)),
+                        );
+                        let mut prev_trig = ctx_for_presence.prev_trigger_id;
+                        let _ = prev_trig.try_write().map(|mut w| *w = None);
+                    }
+                }
+
+                update_signal_if_changed(ctx_for_presence.activation_direction, None);
+                update_signal_if_changed(ctx_for_presence.active_trigger_id, None);
+                update_signal_if_changed(ctx_for_presence.prevent_unmount_on_close, false);
+                ctx_for_presence.cancel_size_frame();
+                ctx_for_presence.auto_size_reset_watcher.clear();
+                let mut sizing = ctx_for_presence.sizing_state;
+                if let Ok(mut s) = sizing.try_write() {
+                    s.on_unmount();
+                }
+                let mut exiting_slot = ctx_for_presence.was_popup_exiting;
+                let _ = exiting_slot.try_write().map(|mut w| *w = false);
+                ctx_for_presence.grace_corridor.clear();
+                ctx_for_presence.patient_click_delay.cancel();
+                let mut pc = ctx_for_presence.patient_click;
+                if let Ok(mut g) = pc.try_write() {
+                    g.on_close();
+                }
+            }
+
+            if let Some(cb) = ctx_for_presence
+                .on_open_change_complete
+                .try_read()
+                .ok()
+                .and_then(|s| *s)
+            {
+                cb.call(open);
+            }
+        })
+    });
+
+    let popup_presence = use_presence(
+        is_open || prevent_unmount,
+        &presence_target_id,
+        true,
+        Some(on_popup_presence_complete),
+    );
+    base_ctx.popup_presence = Some(popup_presence);
+
     let mut boundary_ids: Vec<String> = Vec::new();
     for t in triggers.read().iter() {
         if !boundary_ids.contains(&t.dom_id) {
             boundary_ids.push(t.dom_id.clone());
         }
+    }
+    if let Some(ref pos_id) = *positioner_id.read()
+        && !boundary_ids.contains(pos_id)
+    {
+        boundary_ids.push(pos_id.clone());
+    }
+    if let Some(ref pop_id) = *popup_id.read()
+        && !boundary_ids.contains(pop_id)
+    {
+        boundary_ids.push(pop_id.clone());
     }
     if let Some(ref vp_id) = *viewport_id.read()
         && !boundary_ids.contains(vp_id)
@@ -458,6 +705,11 @@ pub fn use_navigation_menu_root_runtime(
                 evt.prevent_default();
                 return;
             }
+            // Ignore clicks on navigation menu triggers (`NavigationMenuList.tsx:58-65`).
+            if is_navigation_menu_trigger_element(evt.detail().as_deref()) {
+                evt.prevent_default();
+                return;
+            }
             let cfg = ctx_ptr
                 .active_content_config
                 .try_read()
@@ -494,29 +746,7 @@ pub fn use_navigation_menu_root_runtime(
                 .and_then(|c| c.clone())
                 .unwrap_or_default();
 
-            let mut menu_ids = vec![
-                ctx_focus
-                    .root_menu_id
-                    .try_peek()
-                    .map(|s| s.clone())
-                    .unwrap_or_default(),
-            ];
-            if let Ok(vp_guard) = ctx_focus.viewport_id.try_peek()
-                && let Some(ref vp_id) = *vp_guard
-            {
-                menu_ids.push(vp_id.clone());
-            }
-            if let Ok(c_list) = ctx_focus.contents.try_peek() {
-                for (_, cid) in c_list.iter() {
-                    menu_ids.push(cid.clone());
-                }
-            }
-            if let Ok(b_list) = ctx_focus.branches.try_peek() {
-                for b in b_list.iter() {
-                    menu_ids.push(b.clone());
-                }
-            }
-
+            let menu_ids = ctx_focus.collect_menu_boundary_ids();
             let focus_came_from_menu = ctx_focus
                 .focus_tracker
                 .try_borrow()
@@ -570,15 +800,29 @@ pub fn use_navigation_menu_root_runtime(
                     .ok()
                     .and_then(|c| c.clone())
                     .unwrap_or_default();
+                let reason = match event {
+                    DismissEvent::Escape => NavigationMenuOpenChangeReason::EscapeKey,
+                    DismissEvent::PointerDownOutside => {
+                        NavigationMenuOpenChangeReason::OutsidePress
+                    }
+                    DismissEvent::FocusOutside => NavigationMenuOpenChangeReason::FocusOut,
+                };
                 let str_evt = ChangeEvent::new(String::new(), change_evt.to_context());
                 let was_inside_content = matches!(event, DismissEvent::Escape)
-                    && !cfg.content_id.is_empty()
-                    && (ctx_dismiss
-                        .focus_tracker
-                        .try_borrow()
-                        .is_ok_and(|ft| ft.current_within(&cfg.content_id))
-                        || is_active_element_inside(&cfg.content_id));
-                let outcome = ctx_dismiss.set_value_with_event(String::new(), &str_evt);
+                    && ((!cfg.content_id.is_empty()
+                        && (ctx_dismiss
+                            .focus_tracker
+                            .try_borrow()
+                            .is_ok_and(|ft| ft.current_within(&cfg.content_id))
+                            || is_active_element_inside(&cfg.content_id)))
+                        || ctx_dismiss
+                            .popup_id
+                            .try_peek()
+                            .ok()
+                            .and_then(|g| g.clone())
+                            .is_some_and(|pid| is_active_element_inside(&pid)));
+                let outcome =
+                    ctx_dismiss.set_value_with_reason_and_event(String::new(), reason, &str_evt);
                 if str_evt.is_canceled() {
                     change_evt.cancel();
                 }
@@ -596,11 +840,22 @@ pub fn use_navigation_menu_root_runtime(
                         if !cfg.content_id.is_empty() {
                             remove_from_tab_order(&cfg.content_id);
                         }
-                        if was_inside_content && !cfg.trigger_id.is_empty() {
-                            restore_focus_element_by_id_with_options(
-                                &cfg.trigger_id,
-                                FocusOptions::with_focus_visible(true, Some(true)),
-                            );
+                        if was_inside_content && should_restore_focus_on_close(reason) {
+                            let target_trigger = if !cfg.trigger_id.is_empty() {
+                                Some(cfg.trigger_id.clone())
+                            } else {
+                                ctx_dismiss
+                                    .prev_trigger_id
+                                    .try_read()
+                                    .ok()
+                                    .and_then(|g| g.clone())
+                            };
+                            if let Some(tid) = target_trigger {
+                                restore_focus_element_by_id_with_options(
+                                    &tid,
+                                    FocusOptions::with_focus_visible(true, Some(true)),
+                                );
+                            }
                         }
                     }
                     DismissEvent::PointerDownOutside => {
@@ -626,6 +881,10 @@ pub fn use_navigation_menu_root_runtime(
     let cleanup_alive = Rc::clone(&alive);
     use_drop(move || {
         cleanup_alive.set(false);
+        cleanup_ctx.cancel_size_frame();
+        cleanup_ctx.auto_size_reset_watcher.clear();
+        cleanup_ctx.grace_corridor.clear();
+        cleanup_ctx.patient_click_delay.cancel();
         if let Some(mut hm) = cleanup_ctx.hover_machine
             && let Ok(mut m) = hm.try_write()
         {
@@ -670,8 +929,16 @@ pub fn use_navigation_menu_sub_runtime(
     let alive = use_hook(|| Rc::new(Cell::new(true)));
     let initial_val = value_signal();
 
+    let parent_clone = parent.clone();
+    let parent_root_close_cascade = Some(Callback::new(
+        move |reason: NavigationMenuOpenChangeReason| {
+            parent_clone.dismiss_root_with_reason(reason);
+        },
+    ));
+
     let ctx = NavigationMenuContext {
         is_root_menu: false,
+        nested: true,
         root_menu_id: parent.root_menu_id,
         menu_dom_id: use_signal(|| dom_id),
         relationships,
@@ -684,10 +951,37 @@ pub fn use_navigation_menu_sub_runtime(
         activation_mode: use_signal(|| def.activation_mode()),
         disable_toggle: use_signal(|| def.disable_toggle()),
         aria_label: use_signal(|| None),
+        delay: parent.delay,
+        close_delay: parent.close_delay,
         hover_machine: None,
         alive: Rc::clone(&alive),
         focus_tracker: Rc::clone(&parent.focus_tracker),
+        portal_id: use_signal(|| None),
+        positioner_id: use_signal(|| None),
+        popup_id: use_signal(|| None),
         viewport_id: use_signal(|| None),
+        active_trigger_id: use_signal(|| None),
+        prev_trigger_id: use_hook(|| CopyValue::new(None)),
+        active_content_id: use_signal(|| None),
+        activation_direction: use_signal(|| None),
+        viewport_inert: use_signal(|| false),
+        prevent_unmount_on_close: use_signal(|| false),
+        close_reason: use_hook(|| CopyValue::new(None)),
+        on_open_change_complete: use_hook(|| CopyValue::new(None)),
+        on_value_change_event: use_hook(|| CopyValue::new(None)),
+        popup_presence: None,
+        was_popup_exiting: use_hook(|| CopyValue::new(false)),
+        sizing_state: use_signal(NavigationMenuPopupSizingState::new),
+        size_frame_gen: use_hook(|| CopyValue::new(0_u64)),
+        size_frame_guard: use_hook(|| CopyValue::new(None)),
+        auto_size_reset_watcher: use_watcher_slot(),
+        grace_corridor: use_grace_corridor(),
+        patient_click: use_signal(NavigationMenuPatientClickGuard::new),
+        patient_click_delay: use_cancellable_delay(),
+        before_outside_id: use_signal(|| None),
+        after_outside_id: use_signal(|| None),
+        before_inside_id: use_signal(|| None),
+        after_inside_id: use_signal(|| None),
         viewport_contents: use_signal(Vec::new),
         indicator_config: use_signal(|| None),
         track_id: use_signal(|| None),
@@ -699,6 +993,7 @@ pub fn use_navigation_menu_sub_runtime(
         dismiss_layer: None,
         focus_capture_monitor: None,
         parent_root_dismiss,
+        parent_root_close_cascade,
     };
 
     let cleanup_alive = Rc::clone(&alive);
@@ -718,6 +1013,37 @@ impl NavigationMenuContext {
         self.value.read().clone()
     }
 
+    pub fn is_open(&self) -> bool {
+        !self.value.read().is_empty()
+    }
+
+    pub fn is_popup_mounted(&self) -> bool {
+        self.is_open()
+            || *self.prevent_unmount_on_close.read()
+            || self
+                .popup_presence
+                .is_some_and(|presence| presence.should_render())
+    }
+
+    pub fn popup_transition_status(&self) -> NavigationMenuTransitionStatus {
+        let Some(p) = self.popup_presence else {
+            return NavigationMenuTransitionStatus::Idle;
+        };
+        let status = map_transition_status(p.transition_status());
+        if !self.is_open() && *self.prevent_unmount_on_close.read() {
+            NavigationMenuTransitionStatus::Ending
+        } else {
+            status
+        }
+    }
+
+    pub fn force_unmount(&self) {
+        update_signal_if_changed(self.prevent_unmount_on_close, false);
+        if let Some(p) = self.popup_presence {
+            let _ = p.finish_active_exit();
+        }
+    }
+
     pub fn previous_value_str(&self) -> String {
         self.previous_value.read().clone()
     }
@@ -734,8 +1060,45 @@ impl NavigationMenuContext {
         *self.activation_mode.read()
     }
 
+    pub fn current_activation_direction(&self) -> Option<NavigationMenuActivationDirection> {
+        if !self.is_open() {
+            return None;
+        }
+        *self.activation_direction.read()
+    }
+
+    pub fn set_activation_direction(&self, dir: Option<NavigationMenuActivationDirection>) {
+        update_signal_if_changed(self.activation_direction, dir);
+    }
+
     pub fn has_viewport(&self) -> bool {
-        self.viewport_id.read().is_some()
+        self.viewport_id.read().is_some() || self.portal_id.read().is_some()
+    }
+
+    pub fn has_positioner(&self) -> bool {
+        self.positioner_id.read().is_some()
+    }
+
+    pub fn current_positioner_id(&self) -> Option<String> {
+        self.positioner_id.read().clone()
+    }
+
+    pub fn current_popup_id(&self) -> Option<String> {
+        self.popup_id.read().clone()
+    }
+
+    pub fn current_viewport_id(&self) -> Option<String> {
+        self.viewport_id.read().clone()
+    }
+
+    pub fn current_active_trigger_id(&self) -> Option<String> {
+        let current = self.current_value();
+        if !current.is_empty()
+            && let Some(tid) = self.trigger_id_for(&current)
+        {
+            return Some(tid);
+        }
+        self.active_trigger_id.read().clone()
     }
 
     pub fn root_dom_id(&self) -> String {
@@ -754,6 +1117,8 @@ impl NavigationMenuContext {
             .with_orientation(self.current_orientation())
             .with_dir(self.current_dir())
             .with_activation_mode(self.current_activation_mode())
+            .with_delay_ms(*self.delay.read())
+            .with_close_delay_ms(*self.close_delay.read())
             .with_disable_toggle(*self.disable_toggle.read())
             .with_aria_label(self.aria_label.read().clone())
     }
@@ -763,18 +1128,32 @@ impl NavigationMenuContext {
         &self,
         dom_id: &str,
         delay_duration: u64,
+        close_delay: u64,
         skip_delay_duration: u64,
         dir: Direction,
         orientation: Orientation,
         activation_mode: NavigationMenuActivationMode,
         aria_label: Option<String>,
+        on_value_change_event: Option<EventHandler<NavigationMenuChangeEventDetails>>,
+        on_open_change_complete: Option<EventHandler<bool>>,
     ) {
-        update_signal_if_changed(self.root_menu_id, dom_id.to_string());
+        if !self.nested {
+            update_signal_if_changed(self.root_menu_id, dom_id.to_string());
+        }
         update_signal_if_changed(self.menu_dom_id, dom_id.to_string());
         update_signal_if_changed(self.dir, dir);
         update_signal_if_changed(self.orientation, orientation);
         update_signal_if_changed(self.activation_mode, activation_mode);
         update_signal_if_changed(self.aria_label, aria_label);
+        update_signal_if_changed(self.delay, delay_duration);
+        update_signal_if_changed(self.close_delay, close_delay);
+
+        let mut evt_slot = self.on_value_change_event;
+        let _ = evt_slot.try_write().map(|mut w| *w = on_value_change_event);
+        let mut complete_slot = self.on_open_change_complete;
+        let _ = complete_slot
+            .try_write()
+            .map(|mut w| *w = on_open_change_complete);
 
         if let Some(mut hm) = self.hover_machine
             && let Ok(mut m) = hm.try_write()
@@ -784,6 +1163,11 @@ impl NavigationMenuContext {
 
         let current_val = self.value.try_peek().map(|v| v.clone()).unwrap_or_default();
         self.sync_external_value(current_val);
+        let currently_exiting = self.popup_presence.is_some_and(|p| {
+            p.state() == PresenceState::Suspended || p.transition_status().is_ending()
+        });
+        let mut exiting_slot = self.was_popup_exiting;
+        let _ = exiting_slot.try_write().map(|mut w| *w = currently_exiting);
         self.roving.set_direction(dir);
         self.roving.set_orientation(orientation);
     }
@@ -805,8 +1189,74 @@ impl NavigationMenuContext {
 
         let current_val = self.value.try_peek().map(|v| v.clone()).unwrap_or_default();
         self.sync_external_value(current_val);
+        let currently_exiting = self.popup_presence.is_some_and(|p| {
+            p.state() == PresenceState::Suspended || p.transition_status().is_ending()
+        });
+        let mut exiting_slot = self.was_popup_exiting;
+        let _ = exiting_slot.try_write().map(|mut w| *w = currently_exiting);
         self.roving.set_direction(dir);
         self.roving.set_orientation(orientation);
+    }
+
+    fn handle_value_transition(&self, previous: String, next_value: String) {
+        let mut prev_sig = self.previous_value;
+        if let Ok(mut prev) = prev_sig.try_write() {
+            *prev = previous.clone();
+        }
+        let mut tracked_sig = self.tracked_value;
+        if let Ok(mut tr) = tracked_sig.try_write() {
+            *tr = next_value.clone();
+        }
+        update_signal_if_changed(self.viewport_inert, false);
+
+        if !previous.is_empty() && next_value.is_empty() {
+            // Closing: freeze last valid positioner size into popup size so closing transitions
+            // animate from a stable box (`FM-NM-5`).
+            self.freeze_size_for_controlled_close();
+            update_signal_if_changed(self.activation_direction, None);
+            self.grace_corridor.clear();
+            self.patient_click_delay.cancel();
+            let mut pc = self.patient_click;
+            if let Ok(mut g) = pc.try_write() {
+                g.on_close();
+            }
+        } else if !next_value.is_empty() {
+            if previous.is_empty() {
+                // Re-opening: detect whether popup was mid-exit (`FM-NM-6`).
+                let was_exiting = self
+                    .was_popup_exiting
+                    .try_read()
+                    .is_ok_and(|v| *v)
+                    || self.popup_presence.is_some_and(|p| {
+                        p.state() == PresenceState::Suspended || p.transition_status().is_ending()
+                    });
+                let mut sizing = self.sizing_state;
+                if let Ok(mut s) = sizing.try_write() {
+                    if was_exiting {
+                        let cur = s.positioner_size().or_else(|| s.last_measured_size());
+                        let fallback = cur.unwrap_or_default();
+                        let _ = s.begin_open_or_switch(cur, fallback, true);
+                    } else {
+                        s.clear_reopened_from_exit();
+                    }
+                }
+            }
+            if let Some(tid) = self.trigger_id_for_peek(&next_value) {
+                update_signal_if_changed(self.active_trigger_id, Some(tid.clone()));
+                let mut prev_t = self.prev_trigger_id;
+                let _ = prev_t.try_write().map(|mut w| *w = Some(tid));
+            }
+        }
+
+        if let Some(mut hm) = self.hover_machine {
+            let cmds = if let Ok(mut m) = hm.try_write() {
+                m.dispatch(NavigationMenuHoverAction::ValueCommitted { next_value })
+                    .commands
+            } else {
+                Vec::new()
+            };
+            self.run_timer_commands(cmds);
+        }
     }
 
     fn sync_external_value(&self, current_val: String) {
@@ -818,32 +1268,21 @@ impl NavigationMenuContext {
         if tracked == current_val {
             return;
         }
-        let mut prev_sig = self.previous_value;
-        if let Ok(mut prev) = prev_sig.try_write() {
-            *prev = tracked;
-        }
-        let mut tracked_sig = self.tracked_value;
-        if let Ok(mut tr) = tracked_sig.try_write() {
-            *tr = current_val.clone();
-        }
-        if let Some(mut hm) = self.hover_machine {
-            let cmds = if let Ok(mut m) = hm.try_write() {
-                m.dispatch(NavigationMenuHoverAction::ValueCommitted {
-                    next_value: current_val,
-                })
-                .commands
-            } else {
-                Vec::new()
-            };
-            self.run_timer_commands(cmds);
-        }
+        self.handle_value_transition(tracked, current_val);
     }
 
     pub fn set_value(&self, next_value: String) {
-        let _ = self.set_value_with_context(
-            next_value,
-            ChangeContext::new(ChangeReason::Selection, ChangeSource::Mouse),
-        );
+        let _ = self.set_value_with_reason(next_value, NavigationMenuOpenChangeReason::None);
+    }
+
+    pub fn set_value_with_reason(
+        &self,
+        next_value: String,
+        reason: NavigationMenuOpenChangeReason,
+    ) -> ChangeOutcome {
+        let ctx = navigation_menu_reason_to_change_context(reason);
+        let event = ChangeEvent::new(next_value.clone(), ctx);
+        self.set_value_with_reason_and_event(next_value, reason, &event)
     }
 
     pub(crate) fn set_value_with_context(
@@ -852,12 +1291,17 @@ impl NavigationMenuContext {
         ctx: ChangeContext,
     ) -> ChangeOutcome {
         let event = ChangeEvent::new(next_value.clone(), ctx);
-        self.set_value_with_event(next_value, &event)
+        self.set_value_with_reason_and_event(
+            next_value,
+            NavigationMenuOpenChangeReason::ImperativeAction,
+            &event,
+        )
     }
 
-    pub(crate) fn set_value_with_event(
+    pub(crate) fn set_value_with_reason_and_event(
         &self,
         next_value: String,
+        reason: NavigationMenuOpenChangeReason,
         event: &ChangeEvent<String>,
     ) -> ChangeOutcome {
         if !self.is_alive() {
@@ -867,48 +1311,373 @@ impl NavigationMenuContext {
         if current == next_value {
             return ChangeOutcome::Unchanged;
         }
+
+        if next_value.is_empty() {
+            let mut slot = self.close_reason;
+            let _ = slot.try_write().map(|mut w| *w = Some(reason));
+        }
+
+        let details = NavigationMenuChangeEventDetails::new(next_value.clone(), reason);
+        if let Some(cb) = self
+            .on_value_change_event
+            .try_read()
+            .ok()
+            .and_then(|slot| *slot)
+        {
+            cb.call(details.clone());
+        }
+        if details.is_propagation_allowed() {
+            event.allow_propagation();
+        }
+        if details.is_canceled() {
+            event.cancel();
+            return ChangeOutcome::Canceled(event.to_context());
+        }
+
+        let unmount_prevented = details.is_unmount_prevented();
         let outcome = self.value_state.set_with_event(next_value.clone(), event);
+        if outcome.is_accepted() && next_value.is_empty() && !current.is_empty() {
+            update_signal_if_changed(self.prevent_unmount_on_close, unmount_prevented);
+        }
         if outcome.is_committed() {
-            let mut prev_sig = self.previous_value;
-            if let Ok(mut prev) = prev_sig.try_write() {
-                *prev = current;
-            }
-            let mut tracked_sig = self.tracked_value;
-            if let Ok(mut tr) = tracked_sig.try_write() {
-                *tr = next_value.clone();
-            }
-            if let Some(mut hm) = self.hover_machine {
-                let cmds = if let Ok(mut m) = hm.try_write() {
-                    m.dispatch(NavigationMenuHoverAction::ValueCommitted { next_value })
-                        .commands
-                } else {
-                    Vec::new()
-                };
-                self.run_timer_commands(cmds);
+            self.handle_value_transition(current, next_value.clone());
+        }
+        if self.nested
+            && next_value.is_empty()
+            && reason == NavigationMenuOpenChangeReason::LinkPress
+            && outcome.is_accepted()
+        {
+            if let Some(ref cascade) = self.parent_root_close_cascade {
+                cascade.call(reason);
+            } else if let Some(ref parent_cb) = self.parent_root_dismiss {
+                parent_cb.call(());
             }
         }
         outcome
     }
 
+    pub fn update_activation_direction_for_trigger(&self, next_trigger_id: &str) {
+        let prev_tid = self
+            .prev_trigger_id
+            .try_read()
+            .ok()
+            .and_then(|g| g.clone())
+            .or_else(|| {
+                self.active_trigger_id
+                    .try_peek()
+                    .ok()
+                    .and_then(|g| g.clone())
+            });
+        let Some(prev_tid) = prev_tid else {
+            return;
+        };
+        if prev_tid == next_trigger_id {
+            return;
+        }
+        let Some(prev_r) = get_element_client_rect(&prev_tid) else {
+            return;
+        };
+        let Some(next_r) = get_element_client_rect(next_trigger_id) else {
+            return;
+        };
+        let orientation = self
+            .orientation
+            .try_peek()
+            .map(|o| *o)
+            .unwrap_or(Orientation::Horizontal);
+        let prev_rect = Rect::new(
+            prev_r.x as f32,
+            prev_r.y as f32,
+            prev_r.width as f32,
+            prev_r.height as f32,
+        );
+        let next_rect = Rect::new(
+            next_r.x as f32,
+            next_r.y as f32,
+            next_r.width as f32,
+            next_r.height as f32,
+        );
+        if let Some(dir) = compute_activation_direction(orientation, prev_rect, next_rect) {
+            self.set_activation_direction(Some(dir));
+        }
+    }
+
+    pub fn arm_patient_click_on_hover_open(&self) {
+        let now = monotonic_now_ms_u64();
+        let mut pc = self.patient_click;
+        if let Ok(mut g) = pc.try_write() {
+            g.on_hover_open(now);
+        }
+        let alive = Rc::clone(&self.alive);
+        self.patient_click_delay
+            .schedule(PATIENT_CLICK_THRESHOLD_MS, move || {
+                if !alive.get() {
+                    return;
+                }
+                let mut pc_slot = pc;
+                if let Ok(mut g) = pc_slot.try_write() {
+                    g.on_threshold_elapsed();
+                }
+            });
+    }
+
+    pub fn should_close_on_trigger_click(&self, is_active_item: bool) -> bool {
+        let now = monotonic_now_ms_u64();
+        self.patient_click
+            .try_peek()
+            .map(|g| g.should_close_on_trigger_click(is_active_item, now))
+            .unwrap_or(is_active_item)
+    }
+
+    pub fn cancel_size_frame(&self) {
+        let mut gen_slot = self.size_frame_gen;
+        let _ = gen_slot.try_write().map(|mut g| *g = g.wrapping_add(1));
+        let mut guard_slot = self.size_frame_guard;
+        let _ = guard_slot.try_write().map(|mut g| g.take());
+    }
+
+    pub fn freeze_size_for_controlled_close(&self) {
+        self.cancel_size_frame();
+        self.auto_size_reset_watcher.clear();
+        let mut sizing = self.sizing_state;
+        if let Ok(mut s) = sizing.try_write() {
+            let _ = s.freeze_for_controlled_close();
+        }
+    }
+
+    /// Two-frame untransformed `offset_rect` sizing transition for `NavigationMenuPopup` &
+    /// `NavigationMenuPositioner`, guarded by the shared `auto_size_reset_gen` cancellation token (`FM-NM-4`).
+    pub fn begin_popup_size_transition(&self, current_size_override: Option<NavigationMenuPopupSize>) {
+        let popup_id = self.popup_id.try_peek().ok().and_then(|g| g.clone());
+        let Some(popup_id) = popup_id else {
+            return;
+        };
+        let active_cid = self
+            .active_content_id
+            .try_peek()
+            .ok()
+            .and_then(|g| g.clone());
+
+        self.cancel_size_frame();
+        self.auto_size_reset_watcher.clear();
+
+        let prev_size = current_size_override.or_else(|| {
+            self.sizing_state
+                .try_peek()
+                .ok()
+                .and_then(|s| s.last_measured_size())
+        });
+        let measured = measure_popup_or_content_offset_size(&popup_id, active_cid.as_deref())
+            .or(prev_size)
+            .unwrap_or_default();
+
+        if !measured.is_positive() {
+            return;
+        }
+
+        let was_exiting = self
+            .sizing_state
+            .try_peek()
+            .map(|s| s.reopened_from_exit())
+            .unwrap_or(false);
+
+        let token_gen = {
+            let mut sizing = self.sizing_state;
+            let Ok(mut s) = sizing.try_write() else {
+                return;
+            };
+            s.begin_open_or_switch(prev_size, measured, was_exiting)
+        };
+
+        let mut frame_gen_slot = self.size_frame_gen;
+        let expected_frame_gen = frame_gen_slot
+            .try_write()
+            .map(|mut g| {
+                *g = g.wrapping_add(1);
+                *g
+            })
+            .unwrap_or(0);
+
+        let ctx = self.clone();
+        let pop_id_for_frame = popup_id.clone();
+        let cid_for_frame = active_cid;
+        let runtime = dioxus::core::Runtime::try_current();
+        let commit_and_schedule_auto = move || {
+            if !ctx.is_alive() {
+                return;
+            }
+            if ctx
+                .size_frame_gen
+                .try_read()
+                .is_ok_and(|g| *g != expected_frame_gen)
+            {
+                return;
+            }
+            let target =
+                measure_popup_or_content_offset_size(&pop_id_for_frame, cid_for_frame.as_deref())
+                    .unwrap_or(measured);
+            let committed = {
+                let mut sizing = ctx.sizing_state;
+                sizing
+                    .try_write()
+                    .is_ok_and(|mut s| s.commit_target_size(target, token_gen))
+            };
+            if !committed {
+                return;
+            }
+
+            // Wait one animation frame after committing target size so Dioxus paints the new
+            // `--popup-width`/`--popup-height` and CSS transitions start before `start_presence_monitor`
+            // inspects `is_element_animating`. Guarded by `size_frame_gen` + `auto_size_reset_watcher`
+            // so rapid trigger switches cancel cleanly (`FM-NM-4`).
+            let ctx_next = ctx.clone();
+            let pid_next = pop_id_for_frame.clone();
+            let runtime_next = dioxus::core::Runtime::try_current();
+            let mut guard_next = ctx.size_frame_guard;
+            let arm_monitor = move || {
+                if !ctx_next.is_alive() {
+                    return;
+                }
+                if ctx_next
+                    .size_frame_gen
+                    .try_read()
+                    .is_ok_and(|g| *g != expected_frame_gen)
+                {
+                    return;
+                }
+                let ctx_auto = ctx_next.clone();
+                let pid_auto = pid_next.clone();
+                ctx_next.auto_size_reset_watcher.arm_with(move |watch_gen| {
+                    let cycle_id = PresenceCloseCycleId::from_raw(token_gen.max(1));
+                    let pid_check = pid_auto.clone();
+                    start_presence_monitor(&pid_auto, cycle_id, move |evt| {
+                        if !ctx_auto.is_alive()
+                            || ctx_auto.auto_size_reset_watcher.generation() != watch_gen
+                        {
+                            return;
+                        }
+                        match evt {
+                            PresenceMonitorEvent::AnimationEnd { .. }
+                            | PresenceMonitorEvent::AnimationCancel { .. }
+                            | PresenceMonitorEvent::TransitionEnd { .. }
+                            | PresenceMonitorEvent::TransitionCancel { .. } => {
+                                if !is_element_animating(&pid_check) {
+                                    let mut sizing = ctx_auto.sizing_state;
+                                    if let Ok(mut s) = sizing.try_write() {
+                                        let _ = s.finish_size_transition_to_auto(token_gen);
+                                    }
+                                    ctx_auto.auto_size_reset_watcher.clear();
+                                }
+                            }
+                            PresenceMonitorEvent::Fallback { .. } => {
+                                let mut sizing = ctx_auto.sizing_state;
+                                if let Ok(mut s) = sizing.try_write() {
+                                    let _ = s.finish_size_transition_to_auto(token_gen);
+                                }
+                                ctx_auto.auto_size_reset_watcher.clear();
+                            }
+                            PresenceMonitorEvent::Stopped { .. } => {}
+                        }
+                    })
+                });
+            };
+            match oxidase::frame::request_next_frame(move |_| {
+                let _rt_guard = runtime_next
+                    .as_ref()
+                    .map(|rt| dioxus::core::RuntimeGuard::new(rt.clone()));
+                arm_monitor();
+            }) {
+                Ok(guard) => {
+                    if let Ok(mut w) = guard_next.try_write() {
+                        *w = Some(guard);
+                    }
+                }
+                Err(_) => {
+                    let mut sizing = ctx.sizing_state;
+                    if let Ok(mut s) = sizing.try_write() {
+                        let _ = s.finish_size_transition_to_auto(token_gen);
+                    }
+                }
+            }
+        };
+
+        let mut guard_slot = self.size_frame_guard;
+        match oxidase::frame::request_next_frame(move |_| {
+            let _rt_guard = runtime
+                .as_ref()
+                .map(|rt| dioxus::core::RuntimeGuard::new(rt.clone()));
+            commit_and_schedule_auto();
+        }) {
+            Ok(guard) => {
+                if let Ok(mut w) = guard_slot.try_write() {
+                    *w = Some(guard);
+                }
+            }
+            Err(_) => {
+                // Synchronous fallback when frame scheduler is unavailable.
+                let mut sizing = self.sizing_state;
+                if let Ok(mut s) = sizing.try_write() {
+                    let _ = s.commit_target_size(measured, token_gen);
+                }
+            }
+        }
+    }
+
+    pub fn sync_popup_size_immediately(&self) {
+        let popup_id = self.popup_id.try_peek().ok().and_then(|g| g.clone());
+        let Some(popup_id) = popup_id else {
+            return;
+        };
+        let active_cid = self
+            .active_content_id
+            .try_peek()
+            .ok()
+            .and_then(|g| g.clone());
+        let Some(measured) =
+            measure_popup_or_content_offset_size(&popup_id, active_cid.as_deref())
+        else {
+            return;
+        };
+        if !measured.is_positive() {
+            return;
+        }
+        self.cancel_size_frame();
+        self.auto_size_reset_watcher.clear();
+        let mut sizing = self.sizing_state;
+        if let Ok(mut s) = sizing.try_write() {
+            let reopened = s.reopened_from_exit();
+            let gen_id = s.begin_open_or_switch(Some(measured), measured, reopened);
+            let _ = s.commit_target_size(measured, gen_id);
+            let _ = s.finish_size_transition_to_auto(gen_id);
+        }
+    }
+
     pub fn on_trigger_enter(&self, item_value: &str, item_open_on_hover: Option<bool>) {
+        self.grace_corridor.clear();
         let mode = self
             .activation_mode
             .try_peek()
             .map(|m| *m)
             .unwrap_or_default();
-        if self.is_root_menu {
+        if self.hover_machine.is_some() {
             self.dispatch_hover(NavigationMenuHoverAction::TriggerEnter {
                 item_value: item_value.to_string(),
                 activation_mode: mode,
                 item_open_on_hover,
             });
         } else if is_item_hover_enabled(mode, item_open_on_hover) {
-            self.set_value(item_value.to_string());
+            if let Some(tid) = self.trigger_id_for_peek(item_value) {
+                self.update_activation_direction_for_trigger(&tid);
+            }
+            let _ = self.set_value_with_reason(
+                item_value.to_string(),
+                NavigationMenuOpenChangeReason::TriggerHover,
+            );
         }
     }
 
     pub fn on_trigger_leave(&self, item_open_on_hover: Option<bool>) {
-        if !self.is_root_menu {
+        if self.hover_machine.is_none() {
             return;
         }
         let mode = self
@@ -923,7 +1692,8 @@ impl NavigationMenuContext {
     }
 
     pub fn on_content_enter(&self) {
-        if !self.is_root_menu {
+        self.grace_corridor.clear();
+        if self.hover_machine.is_none() {
             return;
         }
         let mode = self
@@ -937,7 +1707,7 @@ impl NavigationMenuContext {
     }
 
     pub fn on_content_leave(&self, item_open_on_hover: Option<bool>) {
-        if !self.is_root_menu {
+        if self.hover_machine.is_none() {
             return;
         }
         let mode = self
@@ -952,47 +1722,74 @@ impl NavigationMenuContext {
     }
 
     pub fn on_item_select(&self, item_value: &str) {
+        self.on_item_select_with_reason(item_value, NavigationMenuOpenChangeReason::TriggerPress);
+    }
+
+    pub fn on_item_select_with_reason(
+        &self,
+        item_value: &str,
+        reason: NavigationMenuOpenChangeReason,
+    ) {
+        self.grace_corridor.clear();
         if let Some(mut hm) = self.hover_machine
             && let Ok(mut m) = hm.try_write()
         {
             let _ = m.cancel_all_timers();
         }
         if item_value.is_empty() {
-            self.set_value(String::new());
+            let _ = self.set_value_with_reason(String::new(), reason);
             return;
         }
         let current = self.value.try_peek().map(|v| v.clone()).unwrap_or_default();
         let disable_toggle = self.disable_toggle.try_peek().map(|d| *d).unwrap_or(false);
-        let next = if self.is_root_menu {
+        let next = if !disable_toggle {
             if current == item_value {
                 String::new()
             } else {
                 item_value.to_string()
             }
-        } else if disable_toggle || current != item_value {
-            item_value.to_string()
         } else {
-            String::new()
+            item_value.to_string()
         };
-        self.set_value(next);
+        if !next.is_empty()
+            && next != current
+            && let Some(tid) = self.trigger_id_for_peek(&next)
+        {
+            self.update_activation_direction_for_trigger(&tid);
+        }
+        let _ = self.set_value_with_reason(next, reason);
     }
 
     pub fn on_item_dismiss(&self) {
+        self.on_item_dismiss_with_reason(NavigationMenuOpenChangeReason::None);
+    }
+
+    pub fn on_item_dismiss_with_reason(&self, reason: NavigationMenuOpenChangeReason) {
+        self.grace_corridor.clear();
         if let Some(mut hm) = self.hover_machine
             && let Ok(mut m) = hm.try_write()
         {
             let _ = m.cancel_all_timers();
         }
-        self.set_value(String::new());
+        let _ = self.set_value_with_reason(String::new(), reason);
     }
 
     pub fn dismiss_root(&self) {
-        if self.is_root_menu {
-            self.on_item_dismiss();
+        self.dismiss_root_with_reason(NavigationMenuOpenChangeReason::LinkPress);
+    }
+
+    pub fn dismiss_root_with_reason(&self, reason: NavigationMenuOpenChangeReason) {
+        if !self.nested {
+            self.on_item_dismiss_with_reason(reason);
+        } else if let Some(ref cascade) = self.parent_root_close_cascade {
+            self.on_item_dismiss_with_reason(reason);
+            if reason != NavigationMenuOpenChangeReason::LinkPress {
+                cascade.call(reason);
+            }
         } else if let Some(ref parent_cb) = self.parent_root_dismiss {
             parent_cb.call(());
         } else {
-            self.on_item_dismiss();
+            self.on_item_dismiss_with_reason(reason);
         }
     }
 
@@ -1038,11 +1835,21 @@ impl NavigationMenuContext {
         };
         self.run_timer_commands(transition.commands);
         if let Some(next_value) = transition.next_value {
-            self.set_value(next_value);
+            if !next_value.is_empty() {
+                if let Some(tid) = self.trigger_id_for_peek(&next_value) {
+                    self.update_activation_direction_for_trigger(&tid);
+                }
+                self.arm_patient_click_on_hover_open();
+            }
+            let _ = self.set_value_with_reason(
+                next_value,
+                NavigationMenuOpenChangeReason::TriggerHover,
+            );
         }
     }
 
     fn run_timer_commands(&self, commands: Vec<NavigationMenuTimerCommand>) {
+        let live_close_delay = self.close_delay.try_peek().map(|d| *d).unwrap_or(50);
         for cmd in commands {
             match cmd {
                 NavigationMenuTimerCommand::StartOpenTimer {
@@ -1063,12 +1870,12 @@ impl NavigationMenuContext {
                     });
                 }
                 NavigationMenuTimerCommand::StartCloseTimer {
-                    delay_ms,
+                    delay_ms: _,
                     generation,
                 } => {
                     let ctx = self.clone();
                     spawn_root_task(async move {
-                        Delay::new(Duration::from_millis(delay_ms)).await;
+                        Delay::new(Duration::from_millis(live_close_delay)).await;
                         if !ctx.is_alive() {
                             return;
                         }
@@ -1099,6 +1906,125 @@ impl NavigationMenuContext {
         }
     }
 
+    pub fn collect_menu_boundary_ids(&self) -> Vec<String> {
+        let mut menu_ids = vec![
+            self.root_menu_id
+                .try_peek()
+                .map(|s| s.clone())
+                .unwrap_or_default(),
+        ];
+        if let Ok(g) = self.menu_dom_id.try_peek()
+            && !g.is_empty()
+            && !menu_ids.contains(&*g)
+        {
+            menu_ids.push(g.clone());
+        }
+        if let Ok(g) = self.positioner_id.try_peek()
+            && let Some(ref id) = *g
+            && !menu_ids.contains(id)
+        {
+            menu_ids.push(id.clone());
+        }
+        if let Ok(g) = self.popup_id.try_peek()
+            && let Some(ref id) = *g
+            && !menu_ids.contains(id)
+        {
+            menu_ids.push(id.clone());
+        }
+        if let Ok(g) = self.viewport_id.try_peek()
+            && let Some(ref id) = *g
+            && !menu_ids.contains(id)
+        {
+            menu_ids.push(id.clone());
+        }
+        if let Ok(c_list) = self.contents.try_peek() {
+            for (_, cid) in c_list.iter() {
+                if !menu_ids.contains(cid) {
+                    menu_ids.push(cid.clone());
+                }
+            }
+        }
+        if let Ok(b_list) = self.branches.try_peek() {
+            for b in b_list.iter() {
+                if !menu_ids.contains(b) {
+                    menu_ids.push(b.clone());
+                }
+            }
+        }
+        menu_ids
+    }
+
+    pub fn is_focus_inside_menu(&self) -> bool {
+        let menu_ids = self.collect_menu_boundary_ids();
+        menu_ids
+            .iter()
+            .any(|id| !id.is_empty() && is_active_element_inside(id))
+    }
+
+    pub fn register_positioner(&self, id: String) {
+        update_signal_if_changed(self.positioner_id, Some(id.clone()));
+        self.register_branch(id);
+    }
+
+    pub fn unregister_positioner(&self, id: &str) {
+        let matches = self
+            .positioner_id
+            .try_peek()
+            .is_ok_and(|cur| cur.as_deref() == Some(id));
+        if matches {
+            let mut sig = self.positioner_id;
+            if let Ok(mut w) = sig.try_write() {
+                *w = None;
+            }
+        }
+        self.unregister_branch(id);
+    }
+
+    pub fn register_popup(&self, id: String) {
+        update_signal_if_changed(self.popup_id, Some(id.clone()));
+        self.register_branch(id);
+    }
+
+    pub fn unregister_popup(&self, id: &str) {
+        let matches = self
+            .popup_id
+            .try_peek()
+            .is_ok_and(|cur| cur.as_deref() == Some(id));
+        if matches {
+            let mut sig = self.popup_id;
+            if let Ok(mut w) = sig.try_write() {
+                *w = None;
+            }
+        }
+        self.unregister_branch(id);
+    }
+
+    pub fn register_portal(&self, portal_id: String) {
+        let already = self
+            .portal_id
+            .try_peek()
+            .is_ok_and(|cur| cur.as_deref() == Some(portal_id.as_str()));
+        if !already {
+            let mut sig = self.portal_id;
+            if let Ok(mut w) = sig.try_write() {
+                *w = Some(portal_id);
+            }
+        }
+    }
+
+    pub fn unregister_portal(&self, portal_id: &str) {
+        let matches = self
+            .portal_id
+            .try_peek()
+            .is_ok_and(|cur| cur.as_deref() == Some(portal_id));
+        if matches {
+            let mut sig = self.portal_id;
+            if let Ok(mut w) = sig.try_write() {
+                *w = None;
+            }
+        }
+    }
+
     pub fn register_viewport(&self, viewport_id: String) {
         let already = self
             .viewport_id
@@ -1123,6 +2049,14 @@ impl NavigationMenuContext {
                 *w = None;
             }
         }
+    }
+
+    pub fn set_active_content_id(&self, content_id: Option<String>) {
+        update_signal_if_changed(self.active_content_id, content_id);
+    }
+
+    pub fn set_viewport_inert(&self, inert: bool) {
+        update_signal_if_changed(self.viewport_inert, inert);
     }
 
     pub fn register_track_id(&self, track_id: String) {
@@ -1221,16 +2155,20 @@ impl NavigationMenuContext {
             .triggers
             .try_peek()
             .is_ok_and(|list| list.iter().any(|t| t == &next));
-        if unchanged {
-            return;
-        }
-        let mut sig = self.triggers;
-        if let Ok(mut list) = sig.try_write() {
-            if let Some(existing) = list.iter_mut().find(|t| t.value == value) {
-                *existing = next;
-            } else {
-                list.push(next);
+        if !unchanged {
+            let mut sig = self.triggers;
+            if let Ok(mut list) = sig.try_write() {
+                if let Some(existing) = list.iter_mut().find(|t| t.value == value) {
+                    *existing = next;
+                } else {
+                    list.push(next);
+                }
             }
+        }
+        if self.value.try_peek().is_ok_and(|v| v.as_str() == value) {
+            update_signal_if_changed(self.active_trigger_id, Some(dom_id.to_string()));
+            let mut prev_t = self.prev_trigger_id;
+            let _ = prev_t.try_write().map(|mut w| *w = Some(dom_id.to_string()));
         }
     }
 
@@ -1329,6 +2267,13 @@ impl NavigationMenuContext {
             .map(|t| t.dom_id.clone())
     }
 
+    pub fn trigger_id_for_peek(&self, value: &str) -> Option<String> {
+        self.triggers
+            .try_peek()
+            .ok()
+            .and_then(|list| list.iter().find(|t| t.value == value).map(|t| t.dom_id.clone()))
+    }
+
     pub fn ordered_trigger_values(&self) -> Vec<String> {
         let list = self.triggers.read().clone();
         if list.len() <= 1 {
@@ -1390,10 +2335,18 @@ impl NavigationMenuContext {
             .focus_tracker
             .try_borrow()
             .map(|ft| {
-                (
-                    ft.prev_focused_id.clone(),
-                    ft.prev_within_any(&[content_id.to_string()]),
-                )
+                let mut content_ids = vec![content_id.to_string()];
+                if let Ok(g) = self.popup_id.try_peek()
+                    && let Some(ref pid) = *g
+                {
+                    content_ids.push(pid.clone());
+                }
+                if let Ok(g) = self.viewport_id.try_peek()
+                    && let Some(ref vid) = *g
+                {
+                    content_ids.push(vid.clone());
+                }
+                (ft.prev_focused_id.clone(), ft.prev_within_any(&content_ids))
             })
             .unwrap_or((None, false));
 
@@ -1443,6 +2396,31 @@ impl NavigationMenuContext {
             .trigger_attributes(value, disabled, id_override, content_id_override)
     }
 
+    pub fn trigger_attributes_with_pressed(
+        &self,
+        value: &str,
+        disabled: bool,
+        pressed: bool,
+        id_override: Option<String>,
+        controls_id_override: Option<String>,
+    ) -> NavigationMenuTriggerAttributes {
+        self.def().trigger_attributes_with_pressed(
+            value,
+            disabled,
+            pressed,
+            id_override,
+            controls_id_override,
+        )
+    }
+
+    pub fn icon_attributes(
+        &self,
+        value: &str,
+        id_override: Option<String>,
+    ) -> NavigationMenuIconAttributes {
+        self.def().icon_attributes(value, id_override)
+    }
+
     pub fn focus_proxy_attributes(&self, value: &str) -> NavigationMenuFocusProxyAttributes {
         self.def().focus_proxy_attributes(value)
     }
@@ -1475,6 +2453,110 @@ impl NavigationMenuContext {
             trigger_id_override,
             user_style,
         )
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    pub fn content_attributes_with_transition(
+        &self,
+        value: &str,
+        open: bool,
+        mounted: bool,
+        focus_inside: bool,
+        transition_status: NavigationMenuTransitionStatus,
+        activation_direction: Option<NavigationMenuActivationDirection>,
+        motion: Option<NavigationMenuMotion>,
+        inline_mode: bool,
+        id_override: Option<String>,
+        trigger_id_override: Option<String>,
+        user_style: Option<&str>,
+    ) -> NavigationMenuContentAttributes {
+        self.def().content_attributes_with_transition(
+            value,
+            open,
+            mounted,
+            focus_inside,
+            transition_status,
+            activation_direction,
+            motion,
+            inline_mode,
+            id_override,
+            trigger_id_override,
+            user_style,
+        )
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    pub fn positioner_attributes(
+        &self,
+        open: bool,
+        mounted: bool,
+        side: PlacementSide,
+        align: PlacementAlign,
+        anchor_hidden: bool,
+        instant: bool,
+        id_override: Option<String>,
+        user_style: Option<&str>,
+    ) -> NavigationMenuPositionerAttributes {
+        self.def().positioner_attributes(
+            open,
+            mounted,
+            side,
+            align,
+            anchor_hidden,
+            instant,
+            id_override,
+            user_style,
+        )
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    pub fn popup_attributes(
+        &self,
+        open: bool,
+        transition_status: NavigationMenuTransitionStatus,
+        reopened_from_exit: bool,
+        side: PlacementSide,
+        align: PlacementAlign,
+        anchor_hidden: bool,
+        id_override: Option<String>,
+        user_style: Option<&str>,
+    ) -> NavigationMenuPopupAttributes {
+        self.def().popup_attributes(
+            open,
+            transition_status,
+            reopened_from_exit,
+            side,
+            align,
+            anchor_hidden,
+            id_override,
+            user_style,
+        )
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    pub fn arrow_attributes(
+        &self,
+        open: bool,
+        side: PlacementSide,
+        align: PlacementAlign,
+        uncentered: bool,
+        id_override: Option<String>,
+        user_style: Option<&str>,
+    ) -> NavigationMenuArrowAttributes {
+        self.def()
+            .arrow_attributes(open, side, align, uncentered, id_override, user_style)
+    }
+
+    pub fn backdrop_attributes(
+        &self,
+        open: bool,
+        mounted: bool,
+        transition_status: NavigationMenuTransitionStatus,
+        id_override: Option<String>,
+        user_style: Option<&str>,
+    ) -> NavigationMenuBackdropAttributes {
+        self.def()
+            .backdrop_attributes(open, mounted, transition_status, id_override, user_style)
     }
 
     #[allow(clippy::too_many_arguments)]
@@ -1523,6 +2605,39 @@ pub fn active_element_id() -> Option<String> {
 
 pub fn is_active_element_inside(container_id: &str) -> bool {
     crate::foundation::browser::is_focus_within_element(container_id)
+}
+
+pub fn is_focus_on_body_or_inside(container_id: &str) -> bool {
+    let Some(doc) = oxidase::dom::Document::current() else {
+        return false;
+    };
+    if doc.is_focus_within(container_id) {
+        return true;
+    }
+    match doc.active_element() {
+        None => true,
+        Some(el) => matches!(el.tag_name().as_deref(), Some("body" | "html")),
+    }
+}
+
+pub fn is_navigation_menu_trigger_element(element_id: Option<&str>) -> bool {
+    let Some(id) = element_id.filter(|s| !s.is_empty()) else {
+        return false;
+    };
+    let Some(doc) = oxidase::dom::Document::current() else {
+        return false;
+    };
+    let Some(el) = doc.element_by_id(id) else {
+        return false;
+    };
+    el.has_attribute("data-navigation-menu-trigger")
+        || el.has_attribute("data-monoxus-navigation-menu-trigger")
+        || el.has_attribute("data-base-ui-navigation-menu-trigger")
+        || el
+            .closest(
+                "[data-navigation-menu-trigger], [data-monoxus-navigation-menu-trigger], [data-base-ui-navigation-menu-trigger]",
+            )
+            .is_some()
 }
 
 pub fn is_ignored_arrow_element_by_id(element_id: &str) -> bool {
@@ -1624,6 +2739,29 @@ pub fn measure_viewport_offset_size(content_id: &str) -> Option<NavigationMenuVi
     })
 }
 
+/// Measures untransformed CSSOM `offset_rect()` dimensions for `Popup` / `Positioner` sizing,
+/// preferring positive active content dimensions when available and falling back to popup rect.
+pub fn measure_popup_or_content_offset_size(
+    popup_id: &str,
+    active_content_id: Option<&str>,
+) -> Option<NavigationMenuPopupSize> {
+    if let Some(cid) = active_content_id
+        && let Some(rect) = get_element_offset_rect(cid)
+    {
+        let sz = NavigationMenuPopupSize::new(rect.width() as f64, rect.height() as f64);
+        if sz.is_positive() {
+            return Some(sz);
+        }
+    }
+    if let Some(rect) = get_element_offset_rect(popup_id) {
+        let sz = NavigationMenuPopupSize::new(rect.width() as f64, rect.height() as f64);
+        if sz.is_positive() {
+            return Some(sz);
+        }
+    }
+    None
+}
+
 /// Measures untransformed CSSOM `offset_rect()` position/size for `Indicator` alignment.
 pub fn measure_indicator_offset_position(
     trigger_id: &str,
@@ -1652,7 +2790,22 @@ pub fn start_offset_resize_observer(
     })
 }
 
-fn update_signal_if_changed<T: PartialEq + 'static>(mut sig: Signal<T>, next: T) {
+/// Formats `[(name, value)]` CSS custom properties as an inline CSS string.
+pub fn format_css_vars(vars: &[(&str, String)]) -> String {
+    let mut out = String::new();
+    for (name, val) in vars {
+        if !out.is_empty() {
+            out.push(' ');
+        }
+        out.push_str(name);
+        out.push_str(": ");
+        out.push_str(val);
+        out.push(';');
+    }
+    out
+}
+
+pub(crate) fn update_signal_if_changed<T: PartialEq + 'static>(mut sig: Signal<T>, next: T) {
     if sig.try_peek().is_ok_and(|cur| *cur != next)
         && let Ok(mut w) = sig.try_write()
     {

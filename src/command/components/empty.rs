@@ -55,15 +55,11 @@ pub fn CommandEmpty(props: CommandEmptyProps) -> Element {
         .unwrap_or_else(|| ctx.relationships.peek().empty_id());
     let attrs = CommandEmptyAttrs::new(resolved_id);
 
-    let mut base = Vec::with_capacity(3);
-    base.push(Attribute::new("id", attrs.id, None, false));
-    base.push(Attribute::new("role", attrs.role, None, false));
-    base.push(Attribute::new(
-        "data-command-empty",
-        attrs.data_command_empty,
-        None,
-        false,
-    ));
+    let base = vec![
+        Attribute::new("id", attrs.id, None, false),
+        Attribute::new("role", attrs.role, None, false),
+        Attribute::new("data-command-empty", attrs.data_command_empty, None, false),
+    ];
 
     let mut user = collect_user_attrs(props.class, props.style, props.attributes);
     push_event_handler(&mut user, "onmounted", props.on_mounted);

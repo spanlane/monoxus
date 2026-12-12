@@ -77,7 +77,7 @@ fn build_own_boundary_scope(
 /// descendant primitives.
 #[component]
 pub fn AgentBoundary(props: AgentBoundaryProps) -> Element {
-    let parent = use_hook(|| try_consume_context::<AgentBoundaryContext>());
+    let parent = use_hook(try_consume_context::<AgentBoundaryContext>);
     let own = build_own_boundary_scope(
         props.section.as_deref(),
         &props.sections,

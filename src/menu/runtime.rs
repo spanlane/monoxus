@@ -88,6 +88,7 @@ pub struct MenuRootContext {
     pub submenu_open_delay_ms: Signal<u64>,
     pub root_surface: MenuSurfaceRuntime,
     pub menubar_bridge: Option<MenubarMenuBridge>,
+    #[allow(clippy::type_complexity)]
     pub child_close_handlers: Signal<Vec<(String, Rc<dyn Fn()>)>>,
 }
 
@@ -288,10 +289,12 @@ pub struct MenuSurfaceRuntime {
     pub typeahead: Signal<TypeaheadBuffer>,
     pub typeahead_delay: CancellableDelay,
     pub active_submenu_id: Signal<Option<String>>,
+    #[allow(clippy::type_complexity)]
     pub active_submenu_close: Signal<Option<(String, Rc<dyn Fn()>)>>,
     pub active_corridor_sub: Signal<Option<ActiveCorridorSubmenu>>,
     pub child_subcontents: Signal<Vec<String>>,
     pub branches: Signal<Vec<String>>,
+    #[allow(clippy::type_complexity)]
     pub registered_sub_triggers: Signal<Vec<(String, Rc<dyn Fn()>, Rc<dyn Fn()>)>>,
     pub on_close_submenu: Signal<Option<Rc<dyn Fn()>>>,
     pub grace_corridor: GraceCorridorHandle,
@@ -540,7 +543,7 @@ impl MenuSurfaceRuntime {
         let already_exact = self
             .items
             .try_peek()
-            .is_ok_and(|items| items.iter().any(|e| *e == entry));
+            .is_ok_and(|items| items.contains(&entry));
         if already_exact {
             return;
         }

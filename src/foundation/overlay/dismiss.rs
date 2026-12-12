@@ -251,6 +251,7 @@ pub struct DismissLayerHandle {
     pointer_lock_held: CopyValue<bool>,
     config: CopyValue<DismissConfig>,
     callbacks: CopyValue<DismissCallbacks>,
+    #[allow(clippy::type_complexity)]
     on_dismiss_details: CopyValue<Option<EventHandler<(DismissEvent, ChangeEvent<bool>)>>>,
 }
 

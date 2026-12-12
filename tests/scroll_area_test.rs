@@ -647,9 +647,11 @@ mod native_w2_scroll_tests {
         );
     }
 
+    type StaleCornerControls = Rc<RefCell<Option<(Signal<ScrollAreaType>, Signal<bool>)>>>;
+
     #[derive(Clone, PartialEq, Props)]
     struct StaleCornerScenarioProps {
-        controls: Rc<RefCell<Option<(Signal<ScrollAreaType>, Signal<bool>)>>>,
+        controls: StaleCornerControls,
     }
 
     #[component]

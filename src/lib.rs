@@ -1,4 +1,5 @@
-pub(crate) mod compat;
+#[doc(hidden)]
+pub mod compat;
 
 pub mod accessible_icon;
 pub mod accordion;

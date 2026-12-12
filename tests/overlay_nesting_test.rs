@@ -475,18 +475,13 @@ fn native_floating_overlay_clamps_tall_flipped_content_inside_800x600_viewport()
                 context_element_id: None,
             },
             content_id: "tall-picker-content",
-            arrow_id: None,
-            boundary_id: None,
             side: PlacementSide::Bottom,
             align: PlacementAlign::Start,
             side_offset: 4.0,
-            align_offset: 0.0,
             avoid_collisions: true,
             collision_padding: 8.0,
-            arrow_padding: 0.0,
-            hide_when_detached: false,
-            sticky: false,
             namespace: Some("popover"),
+            ..VirtualOverlayPositionConfig::new(OverlayAnchor::Element(""), "tall-picker-content")
         })
         .expect("floating placement must succeed");
 

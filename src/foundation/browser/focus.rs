@@ -307,8 +307,8 @@ pub fn restore_tab_order(container_id: &str) {
 pub fn start_keyboard_modality_monitor(on_change: impl FnMut(bool) + 'static) -> WatcherGuard {
     let runtime = dioxus::core::Runtime::try_current();
     let scope_id = runtime.as_ref().and_then(|rt| rt.try_current_scope_id());
-    let on_change_cell: Rc<RefCell<Box<dyn FnMut(bool)>>> =
-        Rc::new(RefCell::new(Box::new(on_change)));
+    type ModalityCallbackCell = Rc<RefCell<Box<dyn FnMut(bool)>>>;
+    let on_change_cell: ModalityCallbackCell = Rc::new(RefCell::new(Box::new(on_change)));
     let last_is_keyboard = Rc::new(Cell::new(None::<bool>));
 
     let emit = {

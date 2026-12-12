@@ -206,10 +206,10 @@ pub fn CommandGroupHeading(props: CommandGroupHeadingProps) -> Element {
     let mut ctx_drop = ctx;
     use_drop(move || {
         let latest_id = tracked_heading_id.try_peek().ok().map(|s| s.clone());
-        if let Ok(mut sig) = heading_sig.try_write() {
-            if latest_id.is_none() || sig.as_deref() == latest_id.as_deref() {
-                *sig = None;
-            }
+        if let Ok(mut sig) = heading_sig.try_write()
+            && (latest_id.is_none() || sig.as_deref() == latest_id.as_deref())
+        {
+            *sig = None;
         }
         if let Ok(gv) = group_val_sig.try_peek() {
             ctx_drop.set_group_heading(&gv, None);
@@ -218,14 +218,15 @@ pub fn CommandGroupHeading(props: CommandGroupHeadingProps) -> Element {
 
     let attrs = CommandGroupHeadingAttrs::new(heading_id);
 
-    let mut base = Vec::with_capacity(2);
-    base.push(Attribute::new("id", attrs.id, None, false));
-    base.push(Attribute::new(
-        "data-command-group-heading",
-        attrs.data_command_group_heading,
-        None,
-        false,
-    ));
+    let base = vec![
+        Attribute::new("id", attrs.id, None, false),
+        Attribute::new(
+            "data-command-group-heading",
+            attrs.data_command_group_heading,
+            None,
+            false,
+        ),
+    ];
 
     let mut user = collect_user_attrs(props.class, props.style, props.attributes);
     push_event_handler(&mut user, "onmounted", props.on_mounted);

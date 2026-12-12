@@ -78,7 +78,7 @@ fn select_candidate_highlight_decoupled_from_committed_value() {
 
 #[test]
 fn select_circular_roving_logic() {
-    let items = vec![
+    let items = [
         SelectItemData::new("apple", "Apple", false),
         SelectItemData::new("banana", "Banana", true),
         SelectItemData::new("cherry", "Cherry", false),
@@ -88,7 +88,7 @@ fn select_circular_roving_logic() {
     assert_eq!(enabled[0].value, "apple");
     assert_eq!(enabled[1].value, "cherry");
 
-    let next_from_0 = (0 + 1) % enabled.len();
+    let next_from_0 = 1 % enabled.len();
     assert_eq!(next_from_0, 1);
     let next_from_1 = (1 + 1) % enabled.len();
     assert_eq!(next_from_1, 0);

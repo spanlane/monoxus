@@ -359,18 +359,18 @@ fn test_collapsible_force_mount_behavior() {
 #[test]
 fn test_collapsible_state_request_transitions() {
     let req_open = CollapsibleStateRequest::Open;
-    assert_eq!(req_open.next_open(false), true);
-    assert_eq!(req_open.next_open(true), true);
+    assert!(req_open.next_open(false));
+    assert!(req_open.next_open(true));
     assert_eq!(req_open.data_state(false), DataState::Open);
 
     let req_close = CollapsibleStateRequest::Close;
-    assert_eq!(req_close.next_open(true), false);
-    assert_eq!(req_close.next_open(false), false);
+    assert!(!req_close.next_open(true));
+    assert!(!req_close.next_open(false));
     assert_eq!(req_close.data_state(true), DataState::Closed);
 
     let req_toggle = CollapsibleStateRequest::Toggle;
-    assert_eq!(req_toggle.next_open(false), true);
-    assert_eq!(req_toggle.next_open(true), false);
+    assert!(req_toggle.next_open(false));
+    assert!(!req_toggle.next_open(true));
 }
 
 #[test]

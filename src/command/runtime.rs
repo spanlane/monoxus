@@ -228,6 +228,7 @@ impl CommandContext {
         }
     }
 
+    #[allow(clippy::too_many_arguments)]
     pub fn register_item(
         &mut self,
         value: String,

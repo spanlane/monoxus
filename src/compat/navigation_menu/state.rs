@@ -1,30 +1,37 @@
 use ui_sdk::foundation::{
-    overlay::{DismissLayer, Presence},
+    overlay::{DismissLayer, PlacementAlign, PlacementSide, Presence},
     roving_focus::RovingFocusConfig,
     shared::{Direction, Orientation, ScopeHandle},
 };
 
 pub use ui_sdk::navigation_menu::state::{
     NavigationMenuFocusProxyDecision, NavigationMenuHoverAction, NavigationMenuHoverMachine,
-    NavigationMenuHoverTransition, NavigationMenuTimerCommand, build_indicator_style_with_prefix,
-    build_viewport_style_with_prefix, compute_motion_direction, is_content_entry_key,
-    is_item_hover_enabled, normalize_navigation_menu_orientation, orientation_str,
+    NavigationMenuHoverTransition, NavigationMenuPatientClickGuard, NavigationMenuPopupSizingState,
+    NavigationMenuTimerCommand, build_indicator_style_with_prefix,
+    build_viewport_style_with_prefix, compute_activation_direction, compute_motion_direction,
+    is_content_entry_key, is_item_hover_enabled, is_origin_side,
+    normalize_navigation_menu_orientation, orientation_str, popup_origin_side_style,
     resolve_content_arrow_target, resolve_focus_proxy_decision, should_dismiss_on_focus_outside,
+    should_restore_focus_on_close, should_stick_open_on_trigger_click,
 };
 
 use super::{
     attrs::{
-        NavigationMenuAriaOwnsAttributes, NavigationMenuContentAttributes,
-        NavigationMenuFocusProxyAttributes, NavigationMenuIndicatorAttributes,
-        NavigationMenuItemAttributes, NavigationMenuLinkAttributes, NavigationMenuListAttributes,
-        NavigationMenuListTrackAttributes, NavigationMenuRootAttributes,
+        NavigationMenuAriaOwnsAttributes, NavigationMenuArrowAttributes,
+        NavigationMenuBackdropAttributes, NavigationMenuContentAttributes,
+        NavigationMenuFocusProxyAttributes, NavigationMenuIconAttributes,
+        NavigationMenuIndicatorAttributes, NavigationMenuItemAttributes,
+        NavigationMenuLinkAttributes, NavigationMenuListAttributes,
+        NavigationMenuListTrackAttributes, NavigationMenuPopupAttributes,
+        NavigationMenuPositionerAttributes, NavigationMenuRootAttributes,
         NavigationMenuSubAttributes, NavigationMenuTriggerAttributes,
         NavigationMenuViewportAttributes,
     },
     relationships::NavigationMenuRelationships,
     types::{
-        NavigationMenuActivationMode, NavigationMenuGeometryVars, NavigationMenuIndicatorPosition,
-        NavigationMenuMotion, NavigationMenuPart, NavigationMenuViewportSize,
+        NavigationMenuActivationDirection, NavigationMenuActivationMode,
+        NavigationMenuGeometryVars, NavigationMenuIndicatorPosition, NavigationMenuMotion,
+        NavigationMenuPart, NavigationMenuTransitionStatus, NavigationMenuViewportSize,
     },
 };
 
@@ -98,12 +105,24 @@ impl NavigationMenuDef {
         self.0.delay_duration_ms()
     }
 
+    pub const fn delay_ms(&self) -> u64 {
+        self.0.delay_ms()
+    }
+
     pub const fn skip_delay_duration_ms(&self) -> u64 {
         self.0.skip_delay_duration_ms()
     }
 
     pub const fn close_grace_ms(&self) -> u64 {
         self.0.close_grace_ms()
+    }
+
+    pub const fn close_delay_ms(&self) -> u64 {
+        self.0.close_delay_ms()
+    }
+
+    pub const fn link_close_on_click(&self) -> bool {
+        self.0.link_close_on_click()
     }
 
     pub fn aria_label(&self) -> Option<&str> {
@@ -150,12 +169,24 @@ impl NavigationMenuDef {
         Self(self.0.with_delay_duration_ms(delay_duration_ms))
     }
 
+    pub fn with_delay_ms(self, delay_ms: u64) -> Self {
+        Self(self.0.with_delay_ms(delay_ms))
+    }
+
     pub fn with_skip_delay_duration_ms(self, skip_delay_duration_ms: u64) -> Self {
         Self(self.0.with_skip_delay_duration_ms(skip_delay_duration_ms))
     }
 
     pub fn with_close_grace_ms(self, close_grace_ms: u64) -> Self {
         Self(self.0.with_close_grace_ms(close_grace_ms))
+    }
+
+    pub fn with_close_delay_ms(self, close_delay_ms: u64) -> Self {
+        Self(self.0.with_close_delay_ms(close_delay_ms))
+    }
+
+    pub fn with_link_close_on_click(self, close_on_click: bool) -> Self {
+        Self(self.0.with_link_close_on_click(close_on_click))
     }
 
     pub fn with_aria_label(self, aria_label: Option<String>) -> Self {
@@ -217,6 +248,33 @@ impl NavigationMenuDef {
             .into()
     }
 
+    pub fn trigger_attributes_with_pressed(
+        &self,
+        value: &str,
+        disabled: bool,
+        pressed: bool,
+        id_override: Option<String>,
+        controls_id_override: Option<String>,
+    ) -> NavigationMenuTriggerAttributes {
+        self.0
+            .trigger_attributes_with_pressed(
+                value,
+                disabled,
+                pressed,
+                id_override,
+                controls_id_override,
+            )
+            .into()
+    }
+
+    pub fn icon_attributes(
+        &self,
+        value: &str,
+        id_override: Option<String>,
+    ) -> NavigationMenuIconAttributes {
+        self.0.icon_attributes(value, id_override)
+    }
+
     pub fn focus_proxy_attributes(&self, value: &str) -> NavigationMenuFocusProxyAttributes {
         self.0.focus_proxy_attributes(value)
     }
@@ -251,6 +309,112 @@ impl NavigationMenuDef {
                 user_style,
             )
             .into()
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    pub fn content_attributes_with_transition(
+        &self,
+        value: &str,
+        open: bool,
+        mounted: bool,
+        focus_inside: bool,
+        transition_status: NavigationMenuTransitionStatus,
+        activation_direction: Option<NavigationMenuActivationDirection>,
+        motion: Option<NavigationMenuMotion>,
+        inline_mode: bool,
+        id_override: Option<String>,
+        trigger_id_override: Option<String>,
+        user_style: Option<&str>,
+    ) -> NavigationMenuContentAttributes {
+        self.0
+            .content_attributes_with_transition(
+                value,
+                open,
+                mounted,
+                focus_inside,
+                transition_status,
+                activation_direction,
+                motion,
+                inline_mode,
+                id_override,
+                trigger_id_override,
+                user_style,
+            )
+            .into()
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    pub fn positioner_attributes(
+        &self,
+        open: bool,
+        mounted: bool,
+        side: PlacementSide,
+        align: PlacementAlign,
+        anchor_hidden: bool,
+        instant: bool,
+        id_override: Option<String>,
+        user_style: Option<&str>,
+    ) -> NavigationMenuPositionerAttributes {
+        self.0.positioner_attributes(
+            open,
+            mounted,
+            side,
+            align,
+            anchor_hidden,
+            instant,
+            id_override,
+            user_style,
+        )
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    pub fn popup_attributes(
+        &self,
+        open: bool,
+        transition_status: NavigationMenuTransitionStatus,
+        reopened_from_exit: bool,
+        side: PlacementSide,
+        align: PlacementAlign,
+        anchor_hidden: bool,
+        id_override: Option<String>,
+        user_style: Option<&str>,
+    ) -> NavigationMenuPopupAttributes {
+        self.0.popup_attributes(
+            open,
+            transition_status,
+            reopened_from_exit,
+            side,
+            align,
+            anchor_hidden,
+            id_override,
+            user_style,
+        )
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    pub fn arrow_attributes(
+        &self,
+        open: bool,
+        side: PlacementSide,
+        align: PlacementAlign,
+        uncentered: bool,
+        id_override: Option<String>,
+        user_style: Option<&str>,
+    ) -> NavigationMenuArrowAttributes {
+        self.0
+            .arrow_attributes(open, side, align, uncentered, id_override, user_style)
+    }
+
+    pub fn backdrop_attributes(
+        &self,
+        open: bool,
+        mounted: bool,
+        transition_status: NavigationMenuTransitionStatus,
+        id_override: Option<String>,
+        user_style: Option<&str>,
+    ) -> NavigationMenuBackdropAttributes {
+        self.0
+            .backdrop_attributes(open, mounted, transition_status, id_override, user_style)
     }
 
     #[allow(clippy::too_many_arguments)]

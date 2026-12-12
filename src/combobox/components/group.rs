@@ -129,13 +129,13 @@ pub fn ComboboxGroupHeading(props: ComboboxGroupHeadingProps) -> Element {
         *tracked_heading_id.borrow_mut() = heading_id.clone();
     }
 
-    if let Some(mut g) = group_ctx.clone() {
-        if g.heading_id.try_peek().ok().as_deref() != Some(&Some(heading_id.clone())) {
-            let _ = g
-                .heading_id
-                .try_write()
-                .map(|mut w| *w = Some(heading_id.clone()));
-        }
+    if let Some(mut g) = group_ctx.clone()
+        && g.heading_id.try_peek().ok().as_deref() != Some(&Some(heading_id.clone()))
+    {
+        let _ = g
+            .heading_id
+            .try_write()
+            .map(|mut w| *w = Some(heading_id.clone()));
     }
 
     {
@@ -143,12 +143,11 @@ pub fn ComboboxGroupHeading(props: ComboboxGroupHeadingProps) -> Element {
         let tracked = Rc::clone(&tracked_heading_id);
         use_drop(move || {
             let hid = tracked.borrow().clone();
-            if let Some(mut group) = g {
-                if let Ok(mut w) = group.heading_id.try_write() {
-                    if w.as_deref() == Some(&hid) {
-                        *w = None;
-                    }
-                }
+            if let Some(mut group) = g
+                && let Ok(mut w) = group.heading_id.try_write()
+                && w.as_deref() == Some(&hid)
+            {
+                *w = None;
             }
         });
     }
@@ -156,15 +155,11 @@ pub fn ComboboxGroupHeading(props: ComboboxGroupHeadingProps) -> Element {
     let attrs = ComboboxGroupHeadingAttrs::new(heading_id);
     let id_str = attrs.id().to_owned();
 
-    let mut base = Vec::with_capacity(3);
-    base.push(Attribute::new("id", id_str, None, false));
-    base.push(Attribute::new("data-combobox-group-label", "", None, false));
-    base.push(Attribute::new(
-        "data-combobox-group-heading",
-        "",
-        None,
-        false,
-    ));
+    let base = vec![
+        Attribute::new("id", id_str, None, false),
+        Attribute::new("data-combobox-group-label", "", None, false),
+        Attribute::new("data-combobox-group-heading", "", None, false),
+    ];
 
     let user = collect_user_attrs(props.class, props.style, props.attributes);
     let merged = merge_props(base, user);
@@ -195,10 +190,11 @@ pub struct ComboboxSeparatorProps {
 
 #[component]
 pub fn ComboboxSeparator(props: ComboboxSeparatorProps) -> Element {
-    let mut base = Vec::with_capacity(3);
-    base.push(Attribute::new("role", "presentation", None, false));
-    base.push(Attribute::new("aria-hidden", "true", None, false));
-    base.push(Attribute::new("data-combobox-separator", "", None, false));
+    let base = vec![
+        Attribute::new("role", "presentation", None, false),
+        Attribute::new("aria-hidden", "true", None, false),
+        Attribute::new("data-combobox-separator", "", None, false),
+    ];
 
     let user = collect_user_attrs(props.class, props.style, props.attributes);
     let merged = merge_props(base, user);

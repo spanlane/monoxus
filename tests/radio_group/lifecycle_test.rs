@@ -55,7 +55,7 @@ fn ControlledPropSyncApp() -> Element {
 #[component]
 fn ControlledEmptyStringCycleApp() -> Element {
     // RG-1 contract: `Some("")` = controlled unselected; `Some("pro")` = controlled selected
-    let mut controlled_val = use_signal(|| String::new());
+    let mut controlled_val = use_signal(String::new);
 
     rsx! {
         div {

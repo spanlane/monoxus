@@ -296,10 +296,8 @@ fn use_popover_runtime_inner(
     }
 
     let is_modal = popover.lifecycle().is_modal();
-    let effective_scroll_lock = scroll_lock_override
-        .read()
-        .clone()
-        .unwrap_or_else(|| popover.lifecycle().scroll_lock_policy().clone());
+    let effective_scroll_lock = (*scroll_lock_override.read())
+        .unwrap_or_else(|| *popover.lifecycle().scroll_lock_policy());
     let effective_pbpe = prevent_body_pointer_events_override.read().unwrap_or(true);
     let outside_policy = outside_interaction_override
         .read()

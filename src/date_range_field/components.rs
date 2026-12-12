@@ -82,6 +82,7 @@ pub(crate) struct RangeFieldRootSpec<P: RangeFieldPolicy + SegmentFieldUiPolicy>
     pub required: bool,
     pub read_only_segments: Vec<EditableSegmentKind>,
     pub is_date_unavailable: Option<Callback<CalendarDate, bool>>,
+    #[allow(clippy::type_complexity)]
     pub validate: Option<Callback<ChronoRange<P::Value>, Option<Vec<String>>>>,
     pub on_invalid: Option<EventHandler<FieldInvalidEvent>>,
     pub error_message_id: Option<String>,

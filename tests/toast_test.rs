@@ -5,32 +5,39 @@ use std::time::Duration;
 
 #[test]
 fn part_inventory_export_test() {
-    // Assert all compound components, hook, and imperative APIs are exported from monoxus::toast
+    // Assert all compound components, hooks, manager, and imperative APIs are exported from monoxus::toast
     let _ = ToastProvider;
     let _ = ToastPortal;
     let _ = ToastViewport;
     let _ = ToastRoot;
+    let _ = ToastContent;
     let _ = ToastTitle;
     let _ = ToastDescription;
     let _ = ToastAction;
     let _ = ToastClose;
+    let _ = create_toast_manager;
+    let _ = use_toast_manager;
+    let _ = ToastManager::global;
     let _ = monoxus::Toast::Portal;
 
-    // Verify default constants
+    // Verify Base UI default constants
     let config = ToastConfig::default();
-    assert_eq!(config.duration, Duration::from_millis(4000));
+    assert_eq!(config.duration, Duration::from_millis(5000));
     assert_eq!(config.position, ToastPosition::BottomRight);
-    assert_eq!(config.hotkey, "F8");
-    assert_eq!(config.swipe_threshold, 45.0);
+    assert_eq!(config.hotkey, "F6");
+    assert_eq!(config.swipe_threshold, 40.0);
     assert_eq!(config.visible_toasts, 3);
     assert_eq!(config.gap, 14.0);
-    assert_eq!(config.pause_when_page_is_hidden, true);
-    assert_eq!(config.container_aria_label, "Notifications ({hotkey})");
+    assert!(config.pause_when_page_is_hidden);
+    assert_eq!(config.container_aria_label, "Notifications");
     assert_eq!(config.close_button_aria_label, "Close notification");
     assert_eq!(config.dir, ToastDirection::Auto);
     assert_eq!(config.offset, ToastOffset::uniform("32px"));
     assert_eq!(config.mobile_offset, ToastOffset::uniform("16px"));
-    assert_eq!(config.swipe_directions, None);
+    assert_eq!(
+        config.swipe_directions,
+        Some(vec![SwipeDirection::Bottom, SwipeDirection::Right])
+    );
     assert_eq!(
         config.effective_swipe_directions(),
         vec![SwipeDirection::Bottom, SwipeDirection::Right]
@@ -179,28 +186,13 @@ fn visible_toasts_data_visible_test() {
     assert_eq!(visible_list.len(), 5);
 
     // Front 3 toasts (indices 0, 1, 2) must be visible=true
-    assert_eq!(
-        visible_list[0].1, true,
-        "Index 0 must have data-visible=true"
-    );
-    assert_eq!(
-        visible_list[1].1, true,
-        "Index 1 must have data-visible=true"
-    );
-    assert_eq!(
-        visible_list[2].1, true,
-        "Index 2 must have data-visible=true"
-    );
+    assert!(visible_list[0].1, "Index 0 must have data-visible=true");
+    assert!(visible_list[1].1, "Index 1 must have data-visible=true");
+    assert!(visible_list[2].1, "Index 2 must have data-visible=true");
 
     // Toasts beyond limit (indices 3, 4) must be visible=false
-    assert_eq!(
-        visible_list[3].1, false,
-        "Index 3 must have data-visible=false"
-    );
-    assert_eq!(
-        visible_list[4].1, false,
-        "Index 4 must have data-visible=false"
-    );
+    assert!(!visible_list[3].1, "Index 3 must have data-visible=false");
+    assert!(!visible_list[4].1, "Index 4 must have data-visible=false");
 }
 
 #[test]
@@ -298,7 +290,7 @@ fn block_on_with_timeout<F: std::future::Future>(future: F, timeout: Duration) -
     let mut pinned = pin!(future);
     let start = std::time::Instant::now();
     loop {
-        if let std::task::Poll::Ready(_) = pinned.as_mut().poll(&mut cx) {
+        if pinned.as_mut().poll(&mut cx).is_ready() {
             return true;
         }
         let elapsed = start.elapsed();
@@ -312,7 +304,7 @@ fn block_on_with_timeout<F: std::future::Future>(future: F, timeout: Duration) -
 
 #[test]
 fn promise_lifecycle_test() {
-    let mut dom = dioxus::prelude::VirtualDom::new(|| dioxus::prelude::VNode::empty());
+    let mut dom = dioxus::prelude::VirtualDom::new(dioxus::prelude::VNode::empty);
     dom.rebuild_in_place();
 
     // 1. Verify Success branch: Loading -> Success -> Dismissing -> Evicted
@@ -547,69 +539,134 @@ fn action_prevent_default_test() {
 #[test]
 fn wai_aria_live_region_test() {
     let config = ToastConfig {
-        hotkey: "F8".to_string(),
-        container_aria_label: "Notifications ({hotkey})".to_string(),
+        hotkey: "F6".to_string(),
+        container_aria_label: "Notifications".to_string(),
         close_button_aria_label: "Close notification".to_string(),
         visible_toasts: 3,
         ..Default::default()
     };
 
-    // 1. Viewport Landmark Attrs
-    let viewport_attrs = ToastViewportAttrs::new(&config, false, "ltr");
+    // 1. Base UI Viewport Landmark Attrs
+    let viewport_attrs = ToastViewportAttrs::with_position_and_front_height(
+        &config,
+        false,
+        "ltr",
+        ToastPosition::BottomRight,
+        Some(64.0),
+    );
     assert_eq!(viewport_attrs.role, "region");
-    assert_eq!(viewport_attrs.aria_label, "Notifications (F8)");
+    assert_eq!(viewport_attrs.aria_label, "Notifications");
     assert_eq!(viewport_attrs.tabindex, "-1");
+    assert_eq!(viewport_attrs.aria_live, "polite");
+    assert_eq!(viewport_attrs.aria_atomic, "false");
+    assert_eq!(viewport_attrs.aria_relevant, "additions text");
     assert_eq!(viewport_attrs.dir, "ltr");
-    assert_eq!(viewport_attrs.data_expanded, "false");
+    assert_eq!(viewport_attrs.data_expanded, None);
+    assert_eq!(viewport_attrs.style, "--toast-frontmost-height: 64px;");
 
-    // 2. Default / Success / Info / Loading Toast -> role="status", aria-live="polite"
-    let root_attrs_success = ToastRootAttrs::new(
-        ToastType::Success,
-        ToastPhase::Active,
-        0, // index 0 = front toast
-        3, // visible_toasts
-        None,
+    let expanded_viewport_attrs = ToastViewportAttrs::new(&config, true, "ltr");
+    assert_eq!(expanded_viewport_attrs.data_expanded, Some(""));
+
+    // 2. Low-priority Toast -> role="dialog", aria-modal="false", presence-only data attrs
+    let root_attrs_success = ToastRootAttrs::from_input(&ToastRootAttrsInput {
+        toast_type: ToastType::Success,
+        priority: ToastPriority::Low,
+        transition_status: ToastTransitionStatus::Active,
+        dom_index: 0,
+        visible_index: Some(0),
+        offset_y: 0.0,
+        height: Some(64.0),
+        expanded: false,
+        focused: false,
+        limited: false,
+        swiping: false,
+        swipe_direction: None,
+        swipe_movement_x: 0.0,
+        swipe_movement_y: 0.0,
+        aria_labelledby: Some("toast-1-title".to_string()),
+        aria_describedby: Some("toast-1-desc".to_string()),
+        test_id: None,
+    });
+    assert_eq!(root_attrs_success.role, "dialog");
+    assert_eq!(root_attrs_success.tabindex, "0");
+    assert_eq!(root_attrs_success.aria_modal, "false");
+    assert_eq!(
+        root_attrs_success.aria_labelledby.as_deref(),
+        Some("toast-1-title")
     );
-    assert_eq!(root_attrs_success.role, "status");
-    assert_eq!(root_attrs_success.aria_live, "polite");
-    assert_eq!(root_attrs_success.aria_atomic, "true");
-    assert_eq!(root_attrs_success.data_state, "open");
+    assert_eq!(
+        root_attrs_success.aria_describedby.as_deref(),
+        Some("toast-1-desc")
+    );
+    assert_eq!(root_attrs_success.aria_hidden, None);
+    assert_eq!(root_attrs_success.inert, None);
     assert_eq!(root_attrs_success.data_type, "success");
-    assert_eq!(root_attrs_success.data_visible, "true");
-    assert_eq!(root_attrs_success.data_front, "true");
-    assert_eq!(root_attrs_success.data_index, "0");
+    assert_eq!(root_attrs_success.data_expanded, None);
+    assert_eq!(root_attrs_success.data_limited, None);
+    assert_eq!(root_attrs_success.data_starting_style, None);
+    assert_eq!(root_attrs_success.data_ending_style, None);
+    assert!(root_attrs_success.style.contains("--toast-index: 0;"));
+    assert!(root_attrs_success.style.contains("--toast-offset-y: 0px;"));
+    assert!(root_attrs_success.style.contains("--toast-height: 64px;"));
 
-    // 3. Warning / Error Toast -> role="alert", aria-live="assertive"
-    let root_attrs_error = ToastRootAttrs::new(
-        ToastType::Error,
-        ToastPhase::Dismissing,
-        3, // index 3 exceeds visible_toasts 3
-        3,
-        Some("error-card-testid".to_string()),
-    );
-    assert_eq!(root_attrs_error.role, "alert");
-    assert_eq!(root_attrs_error.aria_live, "assertive");
-    assert_eq!(root_attrs_error.aria_atomic, "true");
-    assert_eq!(root_attrs_error.data_state, "closed");
+    // 3. High-priority / Ending / Limited Toast -> role="alertdialog", aria-hidden="true" when unfocused, inert=""
+    let root_attrs_error = ToastRootAttrs::from_input(&ToastRootAttrsInput {
+        toast_type: ToastType::Error,
+        priority: ToastPriority::High,
+        transition_status: ToastTransitionStatus::Ending,
+        dom_index: 3,
+        visible_index: None,
+        offset_y: 120.0,
+        height: Some(48.0),
+        expanded: true,
+        focused: false,
+        limited: true,
+        swiping: false,
+        swipe_direction: Some(SwipeDirection::Right),
+        swipe_movement_x: 24.0,
+        swipe_movement_y: 0.0,
+        aria_labelledby: None,
+        aria_describedby: None,
+        test_id: Some("error-card-testid".to_string()),
+    });
+    assert_eq!(root_attrs_error.role, "alertdialog");
+    assert_eq!(root_attrs_error.aria_hidden, Some("true"));
+    assert_eq!(root_attrs_error.inert, Some(""));
     assert_eq!(root_attrs_error.data_type, "error");
-    assert_eq!(root_attrs_error.data_visible, "false");
-    assert_eq!(root_attrs_error.data_front, "false");
-    assert_eq!(root_attrs_error.data_index, "3");
+    assert_eq!(root_attrs_error.data_expanded, Some(""));
+    assert_eq!(root_attrs_error.data_limited, Some(""));
+    assert_eq!(root_attrs_error.data_ending_style, Some(""));
+    assert_eq!(root_attrs_error.data_swipe_direction, Some("right"));
     assert_eq!(
         root_attrs_error.data_testid,
         Some("error-card-testid".to_string())
     );
+    assert!(root_attrs_error.style.contains("--toast-index: 3;"));
+    assert!(root_attrs_error.style.contains("--toast-offset-y: 120px;"));
 
-    // 4. Action button attrs
-    let action_attrs = ToastActionAttrs::new("Undo changes".to_string());
+    // 4. Content attrs
+    let content_attrs = ToastContentAttrs::new(false, true);
+    assert_eq!(content_attrs.data_expanded, None);
+    assert_eq!(content_attrs.data_behind, Some(""));
+
+    // 5. Action button attrs
+    let action_attrs = ToastActionAttrs::with_type(
+        Some("Undo changes".to_string()),
+        ToastType::Success,
+    );
     assert_eq!(action_attrs.r#type, "button");
-    assert_eq!(action_attrs.aria_label, "Undo changes");
+    assert_eq!(action_attrs.aria_label.as_deref(), Some("Undo changes"));
+    assert_eq!(action_attrs.data_type, "success");
 
-    // 5. Close button attrs
-    let close_attrs = ToastCloseAttrs::new(&config);
+    // 6. Close button attrs (aria-hidden="true" when collapsed and unfocused; no Radix compat attr)
+    let close_attrs = ToastCloseAttrs::with_state(&config, ToastType::Info, false, false);
     assert_eq!(close_attrs.r#type, "button");
     assert_eq!(close_attrs.aria_label, "Close notification");
-    assert_eq!(close_attrs.data_radix_toast_announce_exclude, "true");
+    assert_eq!(close_attrs.aria_hidden, Some("true"));
+    assert_eq!(close_attrs.data_type, "info");
+
+    let close_attrs_expanded = ToastCloseAttrs::with_state(&config, ToastType::Info, true, false);
+    assert_eq!(close_attrs_expanded.aria_hidden, None);
 }
 
 #[test]
@@ -674,6 +731,14 @@ fn toast_watcher_reset_contract_test() {
 #[test]
 fn interaction_state_precedence_test() {
     let mut store = ToastStore::new();
+    // Seed an active timed toast so pause accounting is active (FM-T3 resets paused when 0 active timed toasts)
+    store.add_toast(ToastItem::new(
+        ToastId(1),
+        ToastType::Default,
+        "Timed toast",
+        Duration::from_millis(5000),
+        ToastOptions::default(),
+    ));
     assert!(!store.paused);
     assert!(!store.expanded);
 
@@ -879,34 +944,55 @@ fn config_surface_and_directional_gesture_contract_test() {
     );
 
     // 2. Explicit swipe_directions override
-    let mut config = ToastConfig::default();
-    config.swipe_directions = Some(vec![SwipeDirection::Right]);
+    let config = ToastConfig {
+        swipe_directions: Some(vec![SwipeDirection::Right]),
+        ..Default::default()
+    };
     assert_eq!(
         config.effective_swipe_directions(),
         vec![SwipeDirection::Right]
     );
 
-    // 3. ToastViewportAttrs publishing dynamic dir and offset CSS variables
-    let mut custom_cfg = ToastConfig::default();
-    custom_cfg.dir = ToastDirection::Rtl;
-    custom_cfg.offset = ToastOffset::new()
-        .with_top("24px")
-        .with_right("20px")
-        .with_bottom("24px")
-        .with_left("20px");
-    custom_cfg.mobile_offset = ToastOffset::uniform("12px");
+    // 3. Base UI ToastViewportAttrs publishes dir and --toast-frontmost-height cleanly;
+    //    opt-in compat::toast publishes Sonner --offset-* / --mobile-offset-* variables.
+    let custom_cfg = ToastConfig {
+        dir: ToastDirection::Rtl,
+        offset: ToastOffset::new()
+            .with_top("24px")
+            .with_right("20px")
+            .with_bottom("24px")
+            .with_left("20px"),
+        mobile_offset: ToastOffset::uniform("12px"),
+        ..Default::default()
+    };
 
-    let attrs = ToastViewportAttrs::new(&custom_cfg, false, custom_cfg.dir.as_str());
+    let attrs = ToastViewportAttrs::with_position_and_front_height(
+        &custom_cfg,
+        false,
+        custom_cfg.dir.as_str(),
+        custom_cfg.position,
+        Some(56.0),
+    );
     assert_eq!(attrs.dir, "rtl");
     assert_eq!(attrs.data_position, "bottom-right");
     assert_eq!(attrs.data_x_position, "right");
     assert_eq!(attrs.data_y_position, "bottom");
-    assert!(attrs.style.contains("--offset-top: 24px;"));
-    assert!(attrs.style.contains("--offset-right: 20px;"));
-    assert!(attrs.style.contains("--offset-bottom: 24px;"));
-    assert!(attrs.style.contains("--offset-left: 20px;"));
-    assert!(attrs.style.contains("--mobile-offset-top: 12px;"));
-    assert!(attrs.style.contains("--mobile-offset-bottom: 12px;"));
+    assert_eq!(attrs.style, "--toast-frontmost-height: 56px;");
+
+    let sonner_attrs = monoxus::compat::toast::sonner_viewport_attrs(
+        &custom_cfg,
+        false,
+        custom_cfg.dir.as_str(),
+        custom_cfg.position,
+        Some(56.0),
+    );
+    assert!(sonner_attrs.style.contains("--offset-top: 24px;"));
+    assert!(sonner_attrs.style.contains("--offset-right: 20px;"));
+    assert!(sonner_attrs.style.contains("--offset-bottom: 24px;"));
+    assert!(sonner_attrs.style.contains("--offset-left: 20px;"));
+    assert!(sonner_attrs.style.contains("--mobile-offset-top: 12px;"));
+    assert!(sonner_attrs.style.contains("--mobile-offset-bottom: 12px;"));
+    assert!(sonner_attrs.style.contains("--front-toast-height: 56px;"));
 
     // 4. Viewport and Root position attribute alignment
     let top_left_attrs =
@@ -915,19 +1001,15 @@ fn config_surface_and_directional_gesture_contract_test() {
     assert_eq!(top_left_attrs.data_x_position, "left");
     assert_eq!(top_left_attrs.data_y_position, "top");
 
-    let root_attrs = ToastRootAttrs::with_options_and_position(
-        ToastType::Default,
-        ToastPhase::Active,
-        0,
-        3,
-        None,
-        false,
-        ToastPosition::TopCenter,
-    );
-    assert_eq!(root_attrs.data_position, "top-center");
-    assert_eq!(root_attrs.data_x_position, "center");
-    assert_eq!(root_attrs.data_y_position, "top");
-    assert_eq!(root_attrs.data_swipe_out, "false");
+    let root_attrs = ToastRootAttrs::from_input(&ToastRootAttrsInput {
+        toast_type: ToastType::Default,
+        transition_status: ToastTransitionStatus::Active,
+        dom_index: 0,
+        visible_index: Some(0),
+        ..Default::default()
+    });
+    assert_eq!(root_attrs.data_swiping, None);
+    assert_eq!(root_attrs.data_swipe_direction, None);
 }
 
 #[component]
@@ -1016,30 +1098,42 @@ fn measured_variable_heights_publish_front_height_and_cumulative_offsets_test() 
         .attr("#monoxus-toast-viewport", "style")
         .unwrap_or_default();
     assert!(
-        vp_style.contains("--front-toast-height: 52px;"),
-        "Viewport must publish --front-toast-height: 52px, got: {vp_style}"
+        vp_style.contains("--toast-frontmost-height: 52px;"),
+        "Viewport must publish --toast-frontmost-height: 52px, got: {vp_style}"
     );
     assert!(
-        vp_style.contains("--gap: 14px;"),
-        "Viewport must publish --gap: 14px, got: {vp_style}"
-    );
-    assert!(
-        vp_style.contains("--width: 356px;"),
-        "Viewport must publish --width: 356px, got: {vp_style}"
+        !vp_style.contains("--front-toast-height"),
+        "Default Base UI Viewport must not emit Sonner --front-toast-height, got: {vp_style}"
     );
 
     let front_sel = format!("#monoxus-toast-{}", id3.0);
     let mid_sel = format!("#monoxus-toast-{}", id2.0);
     let back_sel = format!("#monoxus-toast-{}", id1.0);
 
+    // Base UI publishes raw cumulative heights (0, 52, 52+84=136) in --toast-offset-y (gap is CSS-owned)
     let s_front_col = harness.attr(&front_sel, "style").unwrap_or_default();
     let s_mid_col = harness.attr(&mid_sel, "style").unwrap_or_default();
     let s_back_col = harness.attr(&back_sel, "style").unwrap_or_default();
-    assert!(s_front_col.contains("--height: 52px; --offset: 0px; --scale: 1.000;"));
-    assert!(s_mid_col.contains("--height: 84px; --offset: 14px; --scale: 0.950;"));
-    assert!(s_back_col.contains("--height: 116px; --offset: 28px; --scale: 0.900;"));
+    assert!(
+        s_front_col.contains("--toast-index: 0;")
+            && s_front_col.contains("--toast-offset-y: 0px;")
+            && s_front_col.contains("--toast-height: 52px;"),
+        "Front collapsed style mismatch: {s_front_col}"
+    );
+    assert!(
+        s_mid_col.contains("--toast-index: 1;")
+            && s_mid_col.contains("--toast-offset-y: 52px;")
+            && s_mid_col.contains("--toast-height: 84px;"),
+        "Middle collapsed style mismatch: {s_mid_col}"
+    );
+    assert!(
+        s_back_col.contains("--toast-index: 2;")
+            && s_back_col.contains("--toast-offset-y: 136px;")
+            && s_back_col.contains("--toast-height: 116px;"),
+        "Back collapsed style mismatch: {s_back_col}"
+    );
 
-    // Expand stack and verify cumulative offsets: 0, 52 + 14 = 66, 52 + 84 + 28 = 164
+    // Expand stack and verify presence-only data-expanded="" and preserved raw cumulative offsets
     {
         let _guard = dioxus::core::RuntimeGuard::new(harness.doc.vdom.runtime());
         TOAST_STORE.write().set_hovered(true);
@@ -1050,21 +1144,24 @@ fn measured_variable_heights_publish_front_height_and_cumulative_offsets_test() 
         harness
             .attr("#monoxus-toast-viewport", "data-expanded")
             .as_deref(),
-        Some("true")
+        Some("")
     );
     let s_front_exp = harness.attr(&front_sel, "style").unwrap_or_default();
     let s_mid_exp = harness.attr(&mid_sel, "style").unwrap_or_default();
     let s_back_exp = harness.attr(&back_sel, "style").unwrap_or_default();
     assert!(
-        s_front_exp.contains("--height: 52px; --offset: 0px; --scale: 1.000;"),
+        s_front_exp.contains("--toast-offset-y: 0px;")
+            && s_front_exp.contains("--toast-height: 52px;"),
         "Front expanded style mismatch: {s_front_exp}"
     );
     assert!(
-        s_mid_exp.contains("--height: 84px; --offset: 66px; --scale: 1.000;"),
+        s_mid_exp.contains("--toast-offset-y: 52px;")
+            && s_mid_exp.contains("--toast-height: 84px;"),
         "Middle expanded style mismatch: {s_mid_exp}"
     );
     assert!(
-        s_back_exp.contains("--height: 116px; --offset: 164px; --scale: 1.000;"),
+        s_back_exp.contains("--toast-offset-y: 136px;")
+            && s_back_exp.contains("--toast-height: 116px;"),
         "Back expanded style mismatch: {s_back_exp}"
     );
 
@@ -1200,9 +1297,9 @@ fn cancel_button_rendering_and_click_dismissal_test() {
     );
     assert_eq!(
         harness
-            .attr(&format!("#monoxus-toast-{}", id_dismiss.0), "data-state")
+            .attr(&format!("#monoxus-toast-{}", id_dismiss.0), "data-ending-style")
             .as_deref(),
-        Some("closed"),
+        Some(""),
         "Clicking [data-cancel] without prevent_default must dismiss the toast"
     );
 
@@ -1232,9 +1329,9 @@ fn cancel_button_rendering_and_click_dismissal_test() {
     assert!(prevented_clicked.load(Ordering::SeqCst));
     assert_eq!(
         harness
-            .attr(&format!("#monoxus-toast-{}", id_keep.0), "data-state")
+            .attr(&format!("#monoxus-toast-{}", id_keep.0), "data-ending-style")
             .as_deref(),
-        Some("open"),
+        None,
         "prevent_default() on cancel callback must keep toast Active"
     );
 }
@@ -1257,6 +1354,7 @@ fn close_button_config_and_provider_reactivity_test() {
                 "Toggle"
             }
             ToastProvider {
+                toast_manager: ToastManager::global(),
                 close_button: show_close(),
                 expand: force_expand(),
                 ToastViewport {}
@@ -1293,7 +1391,7 @@ fn close_button_config_and_provider_reactivity_test() {
         harness
             .attr("#monoxus-toast-viewport", "data-expanded")
             .as_deref(),
-        Some("true"),
+        Some(""),
         "ToastProvider expand=true must initialize viewport in expanded posture"
     );
     assert!(
@@ -1324,7 +1422,7 @@ fn close_button_config_and_provider_reactivity_test() {
         harness
             .attr("#monoxus-toast-viewport", "data-expanded")
             .as_deref(),
-        Some("false"),
+        None,
         "ToastProvider expand=false update must reactively collapse viewport"
     );
     assert!(
@@ -1350,10 +1448,10 @@ fn onanimationend_ignores_active_toast_and_evicts_only_dismissing_toast_test() {
             from { opacity: 1; }
             to { opacity: 0; }
         }
-        #monoxus-toast-viewport li[data-sonner-toast][data-state="open"] {
+        #monoxus-toast-viewport [role="dialog"]:not([data-ending-style]) {
             animation: toast-enter-fade 40ms linear forwards;
         }
-        #monoxus-toast-viewport li[data-sonner-toast][data-state="closed"] {
+        #monoxus-toast-viewport [role="dialog"][data-ending-style] {
             animation: toast-exit-fade 40ms linear forwards;
         }
     "#;
@@ -1393,7 +1491,7 @@ fn onanimationend_ignores_active_toast_and_evicts_only_dismissing_toast_test() {
         harness.query(&sel).is_some(),
         "onanimationend must NEVER evict a ToastPhase::Active toast after entrance animation"
     );
-    assert_eq!(harness.attr(&sel, "data-state").as_deref(), Some("open"));
+    assert_eq!(harness.attr(&sel, "data-ending-style").as_deref(), None);
 
     // Transition toast to Dismissing and advance past the 40ms exit keyframe animation
     // (well before any 200ms TIME_BEFORE_UNMOUNT fallback timer) -> must evict via onanimationend.
@@ -1402,7 +1500,7 @@ fn onanimationend_ignores_active_toast_and_evicts_only_dismissing_toast_test() {
         toast::dismiss(Some(id));
     }
     harness.pump();
-    assert_eq!(harness.attr(&sel, "data-state").as_deref(), Some("closed"));
+    assert_eq!(harness.attr(&sel, "data-ending-style").as_deref(), Some(""));
 
     harness.tick(0.06);
     harness.pump();
@@ -1603,7 +1701,7 @@ fn pointer_close_and_action_keep_viewport_unfocused_collapse_on_mouseleave_and_e
             outline: none;
             pointer-events: none;
         }
-        #monoxus-toast-viewport li[data-sonner-toast] {
+        #monoxus-toast-viewport [role="dialog"] {
             position: absolute;
             bottom: 0;
             width: 100%;
@@ -1612,27 +1710,29 @@ fn pointer_close_and_action_keep_viewport_unfocused_collapse_on_mouseleave_and_e
             padding: 14px 40px 14px 16px;
             background: #ffffff;
             border: 1px solid #e2e8f0;
+            --gap: 14px;
             --lift: -1;
-            --y: translateY(calc(var(--lift, -1) * var(--gap, 14px) * var(--toasts-before, 0))) scale(var(--scale, 1));
+            --scale: max(0.7, calc(1 - var(--toast-index, 0) * 0.05));
+            --y: translateY(calc(var(--lift, -1) * var(--gap, 14px) * var(--toast-index, 0))) scale(var(--scale));
             transform: var(--y);
         }
-        #monoxus-toast-viewport li[data-sonner-toast][data-expanded="true"] {
-            --y: translateY(calc(var(--lift, -1) * var(--offset, 0px)));
+        #monoxus-toast-viewport [role="dialog"][data-expanded] {
+            --y: translateY(calc(var(--lift, -1) * (var(--toast-offset-y, 0px) + var(--gap, 14px) * var(--toast-index, 0))));
             transform: var(--y);
-            height: var(--height, auto);
+            height: var(--toast-height, auto);
         }
-        #monoxus-toast-viewport li[data-sonner-toast][data-state="closed"] {
+        #monoxus-toast-viewport [role="dialog"][data-ending-style] {
             pointer-events: none !important;
             opacity: 0;
         }
-        #monoxus-toast-viewport li[data-sonner-toast] [data-close-button] {
+        #monoxus-toast-viewport [role="dialog"] [data-close-button] {
             position: absolute;
             top: 8px;
             right: 8px;
             width: 24px;
             height: 24px;
         }
-        #monoxus-toast-viewport li[data-sonner-toast] [data-button] {
+        #monoxus-toast-viewport [role="dialog"] [data-button] {
             display: inline-block;
             margin-top: 8px;
             padding: 4px 10px;
@@ -1723,7 +1823,7 @@ fn pointer_close_and_action_keep_viewport_unfocused_collapse_on_mouseleave_and_e
         harness
             .attr("#monoxus-toast-viewport", "data-expanded")
             .as_deref(),
-        Some("true")
+        Some("")
     );
     {
         let _guard = dioxus::core::RuntimeGuard::new(harness.doc.vdom.runtime());
@@ -1745,17 +1845,17 @@ fn pointer_close_and_action_keep_viewport_unfocused_collapse_on_mouseleave_and_e
     advance_frame(&mut harness, 0.02);
 
     assert_eq!(
-        harness.attr(&front_sel, "data-state").as_deref(),
-        Some("closed"),
+        harness.attr(&front_sel, "data-ending-style").as_deref(),
+        Some(""),
         "Pointer click on [data-close-button] must dismiss front toast"
     );
     assert_eq!(
-        harness.attr(&mid_sel, "data-state").as_deref(),
-        Some("open")
+        harness.attr(&mid_sel, "data-ending-style").as_deref(),
+        None
     );
     assert_eq!(
-        harness.attr(&back_sel, "data-state").as_deref(),
-        Some("open")
+        harness.attr(&back_sel, "data-ending-style").as_deref(),
+        None
     );
     assert_ne!(
         harness.base().active_focus_node_id(),
@@ -1775,23 +1875,23 @@ fn pointer_close_and_action_keep_viewport_unfocused_collapse_on_mouseleave_and_e
         );
     }
 
-    // 3. Move pointer out (mouseleave) -> remaining 2-card stack collapses and unpauses
+    // 3. Move pointer out (mouseleave): deferred while front toast is still dismissing, then flushes & collapses once 200ms exit finishes
     harness.move_mouse_to(10.0, 10.0);
     harness.pump();
-    advance_frame(&mut harness, 0.02);
+    advance_frame(&mut harness, 0.24);
 
     assert_eq!(
         harness
             .attr("#monoxus-toast-viewport", "data-expanded")
             .as_deref(),
-        Some("false"),
-        "mouseleave after pointer close must collapse remaining stack"
+        None,
+        "mouseleave after pointer close must collapse remaining stack once exit completes"
     );
     {
         let _guard = dioxus::core::RuntimeGuard::new(harness.doc.vdom.runtime());
         let store = TOAST_STORE.peek();
-        assert!(!store.expanded, "expanded must become false on mouseleave");
-        assert!(!store.paused, "paused must become false on mouseleave");
+        assert!(!store.expanded, "expanded must become false after deferred mouseleave flush");
+        assert!(!store.paused, "paused must become false after deferred mouseleave flush");
         assert!(!store.interaction_state.focused);
     }
 
@@ -1813,13 +1913,13 @@ fn pointer_close_and_action_keep_viewport_unfocused_collapse_on_mouseleave_and_e
         "Action handler must fire"
     );
     assert_eq!(
-        harness.attr(&mid_sel, "data-state").as_deref(),
-        Some("closed"),
+        harness.attr(&mid_sel, "data-ending-style").as_deref(),
+        Some(""),
         "Pointer click on [data-button] must dismiss actionable toast"
     );
     assert_eq!(
-        harness.attr(&back_sel, "data-state").as_deref(),
-        Some("open")
+        harness.attr(&back_sel, "data-ending-style").as_deref(),
+        None
     );
     assert_ne!(
         harness.base().active_focus_node_id(),
@@ -1839,16 +1939,16 @@ fn pointer_close_and_action_keep_viewport_unfocused_collapse_on_mouseleave_and_e
         );
     }
 
-    // 5. Move pointer out (mouseleave) -> collapses, unpauses, and remaining toast expires & unmounts
+    // 5. Move pointer out (mouseleave) -> deferred flush collapses, unpauses, and remaining toast expires & unmounts
     harness.move_mouse_to(10.0, 10.0);
     harness.pump();
-    advance_frame(&mut harness, 0.02);
+    advance_frame(&mut harness, 0.24);
 
     assert_eq!(
         harness
             .attr("#monoxus-toast-viewport", "data-expanded")
             .as_deref(),
-        Some("false")
+        None
     );
     {
         let _guard = dioxus::core::RuntimeGuard::new(harness.doc.vdom.runtime());
@@ -1863,7 +1963,7 @@ fn pointer_close_and_action_keep_viewport_unfocused_collapse_on_mouseleave_and_e
     advance_frame(&mut harness, 0.25);
 
     assert!(
-        harness.query("#monoxus-toast-viewport li").is_none(),
+        harness.query("#monoxus-toast-viewport [role=\"dialog\"]").is_none(),
         "Remaining toast(s) must expire and unmount after mouseleave resumes countdown"
     );
     {
@@ -1904,6 +2004,7 @@ fn fm_ovl_1_and_fm_ovl_8_toast_ime_escape_and_nested_dialog_escape_coordination(
                     }
                 }
                 ToastProvider {
+                    toast_manager: ToastManager::global(),
                     ToastViewport { id: "monoxus-toast-viewport" }
                 }
             }
@@ -1947,8 +2048,8 @@ fn fm_ovl_1_and_fm_ovl_8_toast_ime_escape_and_nested_dialog_escape_coordination(
         "First Escape must close active Dialog"
     );
     assert_eq!(
-        harness.attr(&toast_sel, "data-state").as_deref(),
-        Some("open"),
+        harness.attr(&toast_sel, "data-ending-style").as_deref(),
+        None,
         "Toast must remain active when Dialog consumes Escape"
     );
 
@@ -1978,8 +2079,8 @@ fn fm_ovl_1_and_fm_ovl_8_toast_ime_escape_and_nested_dialog_escape_coordination(
     harness.dispatch(UiEvent::untimed(blitz_traits::events::UiEventData::KeyUp(ime_up)));
     crate::common::native_fixture::drain_polls_and_resolve(&mut harness);
     assert_eq!(
-        harness.attr(&toast_sel, "data-state").as_deref(),
-        Some("open"),
+        harness.attr(&toast_sel, "data-ending-style").as_deref(),
+        None,
         "IME composing Escape must not dismiss focused Toast"
     );
 
@@ -1991,8 +2092,8 @@ fn fm_ovl_1_and_fm_ovl_8_toast_ime_escape_and_nested_dialog_escape_coordination(
     );
     crate::common::native_fixture::advance_frame_and_pump(&mut harness, 0.02);
     assert_eq!(
-        harness.attr(&toast_sel, "data-state").as_deref(),
-        Some("closed"),
+        harness.attr(&toast_sel, "data-ending-style").as_deref(),
+        Some(""),
         "Second normal Escape must dismiss focused Toast"
     );
 }
@@ -2048,7 +2149,7 @@ fn fm_api_3_toast_root_merge_global_attributes() {
     let style = node.attr("style".into()).unwrap_or_default();
     assert!(
         style.contains("pointer-events: auto")
-            && style.contains("--swipe-amount-x:")
+            && style.contains("--toast-swipe-movement-x:")
             && style.contains("margin: 0")
             && style.contains("color: red"),
         "Expected internal ToastRoot CSS vars and user styles merged, got: {style}"
@@ -2259,20 +2360,20 @@ fn multi_viewport_watcher_ref_counting_preserves_hotkey_until_last_unmount_test(
         "Unmounting 1 viewport must keep global watcher alive for remaining viewport"
     );
 
-    // Live hotkey (F8) must still focus the remaining BottomRight viewport, and Escape must dismiss its toast
+    // Live hotkey (F6) must still focus the remaining BottomRight viewport, and Escape must dismiss its toast
     crate::common::native_fixture::focus_node(&mut harness, "#outside-btn");
     crate::common::native_fixture::send_key_and_pump(
         &mut harness,
-        Key::Named(NamedKey::F8),
-        Code::F8,
+        Key::Named(NamedKey::F6),
+        Code::F6,
     );
     crate::common::native_fixture::advance_frame_and_pump(&mut harness, 0.02);
     assert_eq!(
         harness
             .attr("#monoxus-toast-viewport-bottom-right", "data-expanded")
             .as_deref(),
-        Some("true"),
-        "F8 hotkey must still focus and expand remaining BottomRight viewport after TopLeft unmounted"
+        Some(""),
+        "F6 hotkey must still focus and expand remaining BottomRight viewport after TopLeft unmounted"
     );
 
     crate::common::native_fixture::send_key_and_pump(
@@ -2283,9 +2384,9 @@ fn multi_viewport_watcher_ref_counting_preserves_hotkey_until_last_unmount_test(
     crate::common::native_fixture::advance_frame_and_pump(&mut harness, 0.02);
     assert_eq!(
         harness
-            .attr(&format!("#monoxus-toast-{}", br_id.0), "data-state")
+            .attr(&format!("#monoxus-toast-{}", br_id.0), "data-ending-style")
             .as_deref(),
-        Some("closed"),
+        Some(""),
         "Escape inside remaining viewport must still dismiss active toast"
     );
 
@@ -2401,14 +2502,15 @@ fn position_filtered_viewports_isolate_cards_and_stack_layout_heights_test() {
         .attr("#monoxus-toast-viewport-top-left", "style")
         .unwrap_or_default();
     assert!(
-        tl_vp_style.contains("--front-toast-height: 110px;"),
-        "TopLeft viewport must compute --front-toast-height strictly from TopLeft slice, got: {tl_vp_style}"
+        tl_vp_style.contains("--toast-frontmost-height: 110px;"),
+        "TopLeft viewport must compute --toast-frontmost-height strictly from TopLeft slice, got: {tl_vp_style}"
     );
-    assert_eq!(
-        harness
-            .attr(&format!("#monoxus-toast-{}", tl_only.0), "data-index")
-            .as_deref(),
-        Some("0")
+    let tl_card_style = harness
+        .attr(&format!("#monoxus-toast-{}", tl_only.0), "style")
+        .unwrap_or_default();
+    assert!(
+        tl_card_style.contains("--toast-index: 0;"),
+        "TopLeft card must have --toast-index: 0;, got: {tl_card_style}"
     );
 
     // BottomRight viewport renders ONLY br_front (index 0) and br_back (index 1), unaffected by tl_only
@@ -2441,8 +2543,8 @@ fn position_filtered_viewports_isolate_cards_and_stack_layout_heights_test() {
         .attr("#monoxus-toast-viewport-bottom-right", "style")
         .unwrap_or_default();
     assert!(
-        br_vp_style.contains("--front-toast-height: 80px;"),
-        "BottomRight viewport must compute --front-toast-height strictly from BottomRight slice (80px), got: {br_vp_style}"
+        br_vp_style.contains("--toast-frontmost-height: 80px;"),
+        "BottomRight viewport must compute --toast-frontmost-height strictly from BottomRight slice (80px), got: {br_vp_style}"
     );
 
     let br_front_style = harness
@@ -2452,12 +2554,14 @@ fn position_filtered_viewports_isolate_cards_and_stack_layout_heights_test() {
         .attr(&format!("#monoxus-toast-{}", br_back.0), "style")
         .unwrap_or_default();
     assert!(
-        br_front_style.contains("--offset: 0px;") && br_front_style.contains("--index: 0;"),
+        br_front_style.contains("--toast-offset-y: 0px;")
+            && br_front_style.contains("--toast-index: 0;"),
         "BottomRight front card style mismatch: {br_front_style}"
     );
-    // Expanded offset for br_back = 80px (br_front) + 14px (gap) = 94px (NOT including tl_only's 110px!)
+    // Raw cumulative preceding height for br_back = 80px (br_front height, NOT including tl_only's 110px)
     assert!(
-        br_back_style.contains("--offset: 94px;") && br_back_style.contains("--index: 1;"),
+        br_back_style.contains("--toast-offset-y: 80px;")
+            && br_back_style.contains("--toast-index: 1;"),
         "BottomRight back card offset must ignore TopLeft toast height, got: {br_back_style}"
     );
 }
@@ -2483,6 +2587,7 @@ fn isolated_toaster_id_stores_do_not_cross_fire_between_concurrent_providers_tes
     fn DualIsolatedProvidersScenario() -> Element {
         rsx! {
             ToastProvider {
+                toast_manager: ToastManager::global(),
                 ToastViewport {}
             }
             ToastProvider {
@@ -2589,16 +2694,16 @@ fn isolated_toaster_id_stores_do_not_cross_fire_between_concurrent_providers_tes
         harness
             .attr(
                 &format!("#monoxus-toast-custom-toast-{}", custom_id_2.0),
-                "data-state"
+                "data-ending-style"
             )
             .as_deref(),
-        Some("closed")
+        Some("")
     );
     assert_eq!(
         harness
-            .attr(&format!("#monoxus-toast-{}", default_id.0), "data-state")
+            .attr(&format!("#monoxus-toast-{}", default_id.0), "data-ending-style")
             .as_deref(),
-        Some("open"),
+        None,
         "Closing toast in isolated toaster must not affect default store"
     );
 
@@ -2610,18 +2715,18 @@ fn isolated_toaster_id_stores_do_not_cross_fire_between_concurrent_providers_tes
     harness.pump();
     assert_eq!(
         harness
-            .attr(&format!("#monoxus-toast-{}", default_id.0), "data-state")
+            .attr(&format!("#monoxus-toast-{}", default_id.0), "data-ending-style")
             .as_deref(),
-        Some("closed")
+        Some("")
     );
     assert_eq!(
         harness
             .attr(
                 &format!("#monoxus-toast-custom-toast-{}", custom_id_1.0),
-                "data-state"
+                "data-ending-style"
             )
             .as_deref(),
-        Some("open"),
+        None,
         "toast::dismiss(None) must not dismiss toasts in isolated custom-toast store"
     );
 }
@@ -2709,5 +2814,873 @@ fn toast_portal_renders_viewport_through_overlay_portal_test() {
             ))
             .is_some(),
         "Dispatched toast must render cleanly inside portaled ToastViewport"
+    );
+}
+
+
+#[test]
+fn fm_t1_duration_zero_is_strictly_persistent_never_auto_dismissed_test() {
+    let mut dom = VirtualDom::new(AutoMountViewportComponent);
+    dom.rebuild_in_place();
+
+    let persistent_id = dom.in_runtime(|| {
+        TOAST_STORE.write().toasts.clear();
+        TOAST_STORE.write().toast_heights.clear();
+        TOAST_STORE.write().config = ToastConfig::default();
+        toast::message(
+            "Persistent zero-duration toast",
+            Some(ToastOptions {
+                duration: Some(Duration::ZERO),
+                ..Default::default()
+            }),
+        )
+    });
+
+    // Drive VirtualDom well past 200ms — Duration::ZERO must NEVER auto-dismiss.
+    let start = std::time::Instant::now();
+    while start.elapsed() < Duration::from_millis(240) {
+        if block_on_with_timeout(dom.wait_for_work(), Duration::from_millis(20)) {
+            dom.render_immediate(&mut dioxus::core::NoOpMutations);
+        }
+    }
+
+    dom.in_runtime(|| {
+        let store = TOAST_STORE.read();
+        assert_eq!(
+            store.toasts.len(),
+            1,
+            "FM-T1: Duration::ZERO toast must remain mounted past 200ms"
+        );
+        assert_eq!(store.toasts[0].id, persistent_id);
+        assert_eq!(
+            store.toasts[0].phase,
+            ToastPhase::Active,
+            "FM-T1: Duration::ZERO toast must stay Active (never auto-dismiss)"
+        );
+        assert!(!store.toasts[0].has_timer());
+        drop(store);
+        TOAST_STORE.write().toasts.clear();
+    });
+}
+
+#[test]
+fn fm_t2_dismissed_pending_promise_never_reopens_and_update_with_ending_is_noop_test() {
+    let mut dom = VirtualDom::new(AutoMountViewportComponent);
+    dom.rebuild_in_place();
+
+    let manager = create_toast_manager();
+
+    // 1. Dismissing a pending promise toast before future completion must prevent reopening on resolve.
+    dom.in_runtime(|| {
+        block_on(async {
+            let mgr = manager.clone();
+            let res = manager
+                .promise_options(
+                    async move {
+                        let pending = mgr.toasts();
+                        assert_eq!(pending.len(), 1);
+                        assert_eq!(pending[0].toast_type, ToastType::Loading);
+                        // User closes the toast while promise is still pending
+                        mgr.close(Some(pending[0].id));
+                        Ok::<&str, &str>("late-result")
+                    },
+                    ToastPromiseState::new()
+                        .with_title("Uploading...")
+                        .with_timeout(Duration::from_millis(50)),
+                    |val| format!("Finished: {val}"),
+                    |err| format!("Failed: {err}"),
+                )
+                .await;
+            assert_eq!(res, Ok("late-result"));
+        });
+
+        let toasts = manager.toasts();
+        assert_eq!(toasts.len(), 1);
+        assert_eq!(
+            toasts[0].phase,
+            ToastPhase::Dismissing,
+            "FM-T2: Dismissed pending promise toast must stay Dismissing (never reopen on resolve)"
+        );
+        assert_eq!(
+            toasts[0].toast_type,
+            ToastType::Loading,
+            "FM-T2: Dismissed pending promise toast must not mutate to Success"
+        );
+
+        // 2. update_with on a Dismissing toast must return false and NEVER invoke closure.
+        let mut closure_invoked = false;
+        let updated = manager.update_with(toasts[0].id, |_prev| {
+            closure_invoked = true;
+            ToastUpdate::new().with_title("Should not run")
+        });
+        assert!(
+            !updated,
+            "FM-T2: update_with on Dismissing toast must return false"
+        );
+        assert!(
+            !closure_invoked,
+            "FM-T2: update_with must never invoke updater closure on Dismissing toast"
+        );
+
+        // 3. promise_options must NOT inherit loading's explicit timeout when success omits timeout.
+        let mgr2 = create_toast_manager();
+        block_on(async {
+            let res = mgr2
+                .promise_options(
+                    async { Ok::<&str, &str>("ok") },
+                    ToastPromiseState::new()
+                        .with_title("Loading")
+                        .with_timeout(Duration::from_millis(123)),
+                    |_v| "Completed",
+                    |_e| "Errored",
+                )
+                .await;
+            assert_eq!(res, Ok("ok"));
+        });
+        let settled = mgr2.toasts();
+        assert_eq!(settled.len(), 1);
+        assert_eq!(settled[0].toast_type, ToastType::Success);
+        assert_eq!(settled[0].description.as_deref(), Some("Completed"));
+        assert_eq!(
+            settled[0].duration,
+            Duration::from_millis(5000),
+            "FM-T2: promise_options success state must use store default timeout (5000ms), never inheriting loading's 123ms timeout"
+        );
+    });
+}
+
+#[cfg(feature = "native")]
+#[test]
+fn fm_t4_blitz_mount_starting_style_measures_height_and_transitions_after_next_frame_test() {
+    use crate::common::native_fixture::{
+        NATIVE_TEST_LOCK, advance_frame_and_pump as advance_frame, mount_native_scenario,
+    };
+
+    let _lock = NATIVE_TEST_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+
+    struct CleanupGuard;
+    impl Drop for CleanupGuard {
+        fn drop(&mut self) {
+            reset_toast_watcher();
+            oxidase::dom::Document::set_current(None);
+        }
+    }
+    let _cleanup = CleanupGuard;
+    reset_toast_watcher();
+
+    const MOUNT_CSS: &str = r#"
+        #monoxus-toast-viewport { position: fixed; right: 24px; bottom: 24px; width: 320px; }
+        #monoxus-toast-viewport [role="dialog"] { width: 100%; padding: 14px 16px; box-sizing: border-box; }
+    "#;
+
+    #[component]
+    fn MountLifecycleScenario() -> Element {
+        rsx! {
+            style { "{MOUNT_CSS}" }
+            ToastViewport {}
+        }
+    }
+
+    let mut harness = mount_native_scenario(MountLifecycleScenario);
+    harness.set_viewport_size(800, 600);
+    harness.pump();
+
+    let id = {
+        let _guard = dioxus::core::RuntimeGuard::new(harness.doc.vdom.runtime());
+        TOAST_STORE.write().toasts.clear();
+        TOAST_STORE.write().toast_heights.clear();
+        toast::message(
+            "Mount lifecycle toast",
+            Some(ToastOptions {
+                duration: Some(Duration::from_secs(30)),
+                ..Default::default()
+            }),
+        )
+    };
+
+    // Frame 0: initial mount renders data-starting-style=""
+    harness.pump();
+    let sel = format!("#monoxus-toast-{}", id.0);
+    assert_eq!(
+        harness.attr(&sel, "data-starting-style").as_deref(),
+        Some(""),
+        "FM-T4: Frame 0 mount must render data-starting-style=\"\""
+    );
+
+    // Advance one animation frame -> next_frame().await resolves, transitioning Starting -> Active
+    advance_frame(&mut harness, 0.02);
+    advance_frame(&mut harness, 0.02);
+
+    assert_eq!(
+        harness.attr(&sel, "data-starting-style").as_deref(),
+        None,
+        "FM-T4: data-starting-style must clear after next_frame() transition"
+    );
+    let measured_h = {
+        let _guard = dioxus::core::RuntimeGuard::new(harness.doc.vdom.runtime());
+        TOAST_STORE.peek().toast_height(id)
+    };
+    assert!(
+        measured_h.is_some_and(|h| h > 0.0),
+        "FM-T4: onmounted must measure non-zero border-box height, got {measured_h:?}"
+    );
+    let style = harness.attr(&sel, "style").unwrap_or_default();
+    assert!(
+        style.contains("--toast-height:"),
+        "FM-T4: ToastRoot style must publish measured --toast-height, got: {style}"
+    );
+}
+
+#[cfg(feature = "native")]
+#[test]
+fn fm_t5_base_ui_zero_sonner_leak_and_opt_in_compat_toast_isolation_test() {
+    use crate::common::native_fixture::{
+        NATIVE_TEST_LOCK, advance_frame_and_pump as advance_frame, mount_native_scenario,
+    };
+    use monoxus::compat::toast::{
+        SONNER_DEFAULT_AUTO_DISMISS, SONNER_DEFAULT_DURATION, SONNER_DEFAULT_HOTKEY,
+        SONNER_DEFAULT_SWIPE_THRESHOLD, SonnerCompat, sonner_default_toast_config,
+    };
+
+    // Verify Sonner compat defaults are cleanly isolated from Base UI defaults
+    let sonner_cfg = sonner_default_toast_config();
+    assert_eq!(sonner_cfg.duration, SONNER_DEFAULT_DURATION);
+    assert_eq!(sonner_cfg.duration, Duration::from_millis(4000));
+    assert_eq!(sonner_cfg.hotkey, SONNER_DEFAULT_HOTKEY);
+    assert_eq!(sonner_cfg.hotkey, "F8");
+    assert_eq!(sonner_cfg.swipe_threshold, SONNER_DEFAULT_SWIPE_THRESHOLD);
+    assert_eq!(sonner_cfg.swipe_threshold, 45.0);
+    const { assert!(SONNER_DEFAULT_AUTO_DISMISS) };
+
+    let _lock = NATIVE_TEST_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+
+    struct CleanupGuard;
+    impl Drop for CleanupGuard {
+        fn drop(&mut self) {
+            reset_toast_watcher();
+            oxidase::dom::Document::set_current(None);
+        }
+    }
+    let _cleanup = CleanupGuard;
+    reset_toast_watcher();
+
+    #[component]
+    fn BaseUiVsSonnerCompatScenario() -> Element {
+        rsx! {
+            ToastProvider {
+                toaster_id: "base-ui-isolated",
+                close_button: true,
+                ToastViewport { id: "base-ui-vp" }
+            }
+            SonnerCompat {
+                ToastProvider {
+                    toaster_id: "sonner-compat-isolated",
+                    config: sonner_default_toast_config(),
+                    close_button: true,
+                    ToastViewport { id: "sonner-compat-vp" }
+                }
+            }
+        }
+    }
+
+    let mut harness = mount_native_scenario(BaseUiVsSonnerCompatScenario);
+    harness.pump();
+
+    let (base_id, sonner_id) = {
+        let _guard = dioxus::core::RuntimeGuard::new(harness.doc.vdom.runtime());
+        let base_id = toast::for_toaster("base-ui-isolated").success(
+            "Base UI Toast",
+            Some(ToastOptions {
+                duration: Some(Duration::from_secs(30)),
+                ..Default::default()
+            }),
+        );
+        let sonner_id = toast::for_toaster("sonner-compat-isolated").success(
+            "Sonner Compat Toast",
+            Some(ToastOptions {
+                duration: Some(Duration::from_secs(30)),
+                ..Default::default()
+            }),
+        );
+        (base_id, sonner_id)
+    };
+    advance_frame(&mut harness, 0.02);
+    advance_frame(&mut harness, 0.02);
+
+    // 1. Default Base UI Toast emits ZERO Sonner/Radix compat attributes
+    assert_eq!(harness.attr("#base-ui-vp", "data-sonner-toaster"), None);
+    let base_card = format!("#monoxus-toast-base-ui-isolated-{}", base_id.0);
+    assert_eq!(harness.attr(&base_card, "data-sonner-toast"), None);
+    assert_eq!(harness.attr(&base_card, "role").as_deref(), Some("dialog"));
+    let base_close = format!("{base_card} [data-close-button]");
+    assert_eq!(
+        harness.attr(&base_close, "data-radix-toast-announce-exclude"),
+        None
+    );
+
+    // 2. Opt-in SonnerCompat emits full Sonner/Radix parity attributes and CSS variables
+    assert_eq!(
+        harness
+            .attr("#sonner-compat-vp", "data-sonner-toaster")
+            .as_deref(),
+        Some("true")
+    );
+    let sonner_card = format!("#monoxus-toast-sonner-compat-isolated-{}", sonner_id.0);
+    assert_eq!(
+        harness.attr(&sonner_card, "data-sonner-toast").as_deref(),
+        Some("")
+    );
+    assert_eq!(
+        harness.attr(&sonner_card, "role").as_deref(),
+        Some("status")
+    );
+    let sonner_style = harness.attr(&sonner_card, "style").unwrap_or_default();
+    assert!(
+        sonner_style.contains("--offset:")
+            && sonner_style.contains("--scale:")
+            && sonner_style.contains("--swipe-amount-x:"),
+        "FM-T5: SonnerCompat card must publish Sonner CSS vars, got: {sonner_style}"
+    );
+    let sonner_close = format!("{sonner_card} [data-close-button]");
+    assert_eq!(
+        harness
+            .attr(&sonner_close, "data-radix-toast-announce-exclude")
+            .as_deref(),
+        Some("true")
+    );
+}
+
+#[cfg(feature = "native")]
+#[test]
+fn fm_t7_sibling_providers_without_manager_or_id_have_isolated_local_stores_test() {
+    use crate::common::native_fixture::{
+        NATIVE_TEST_LOCK, advance_frame_and_pump as advance_frame, click_and_pump,
+        mount_native_scenario,
+    };
+
+    let _lock = NATIVE_TEST_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+
+    struct CleanupGuard;
+    impl Drop for CleanupGuard {
+        fn drop(&mut self) {
+            reset_toast_watcher();
+            oxidase::dom::Document::set_current(None);
+        }
+    }
+    let _cleanup = CleanupGuard;
+    reset_toast_watcher();
+
+    #[component]
+    fn LocalProviderBranch(branch_id: &'static str) -> Element {
+        let manager = use_toast_manager();
+        rsx! {
+            button {
+                id: "dispatch-{branch_id}",
+                onclick: move |_| {
+                    manager.success(
+                        format!("Toast from {branch_id}"),
+                        Some(ToastOptions {
+                            duration: Some(Duration::from_secs(30)),
+                            ..Default::default()
+                        }),
+                    );
+                },
+                "Dispatch {branch_id}"
+            }
+            ToastViewport { id: "vp-{branch_id}" }
+        }
+    }
+
+    #[component]
+    fn SiblingIsolatedProvidersScenario() -> Element {
+        rsx! {
+            ToastProvider {
+                LocalProviderBranch { branch_id: "alpha" }
+            }
+            ToastProvider {
+                LocalProviderBranch { branch_id: "beta" }
+            }
+        }
+    }
+
+    let mut harness = mount_native_scenario(SiblingIsolatedProvidersScenario);
+    advance_frame(&mut harness, 0.02);
+
+    // Dispatch only inside provider alpha
+    click_and_pump(&mut harness, "#dispatch-alpha");
+    advance_frame(&mut harness, 0.02);
+
+    assert!(
+        harness.query("#vp-alpha [role=\"dialog\"]").is_some(),
+        "FM-T7: Provider alpha must render its own local toast"
+    );
+    assert!(
+        harness.query("#vp-beta [role=\"dialog\"]").is_none(),
+        "FM-T7: Sibling provider beta must NOT receive toasts from provider alpha"
+    );
+
+    // Dispatch inside provider beta
+    click_and_pump(&mut harness, "#dispatch-beta");
+    advance_frame(&mut harness, 0.02);
+
+    assert!(harness.query("#vp-beta [role=\"dialog\"]").is_some());
+    assert_eq!(
+        harness.query_all("#vp-alpha [role=\"dialog\"]").len(),
+        1,
+        "FM-T7: Provider alpha must stay isolated at 1 toast when beta dispatches"
+    );
+}
+
+#[test]
+fn fm_t8_same_id_upsert_during_dismissing_skips_old_on_remove_and_fires_new_once_test() {
+    use std::sync::Arc;
+    use std::sync::atomic::AtomicUsize;
+
+    let mut dom = VirtualDom::new(AutoMountViewportComponent);
+    dom.rebuild_in_place();
+
+    let old_removed = Arc::new(AtomicUsize::new(0));
+    let new_removed = Arc::new(AtomicUsize::new(0));
+    let target_id = ToastId(888);
+
+    dom.in_scope(dioxus::core::ScopeId::ROOT, || {
+        TOAST_STORE.write().toasts.clear();
+        let old_counter = old_removed.clone();
+        toast::message(
+            "Old generation",
+            Some(ToastOptions {
+                id: Some(target_id),
+                duration: Some(Duration::from_secs(30)),
+                on_remove: Some(Callback::new(move |()| {
+                    old_counter.fetch_add(1, Ordering::SeqCst);
+                })),
+                ..Default::default()
+            }),
+        );
+        // Enter Dismissing phase
+        toast::dismiss(Some(target_id));
+        assert_eq!(TOAST_STORE.read().toasts[0].phase, ToastPhase::Dismissing);
+
+        // Upsert same ID during Dismissing -> old toast evicted with skip_on_remove = true
+        let new_counter = new_removed.clone();
+        toast::success(
+            "Replacement generation",
+            Some(ToastOptions {
+                id: Some(target_id),
+                duration: Some(Duration::from_secs(30)),
+                on_remove: Some(Callback::new(move |()| {
+                    new_counter.fetch_add(1, Ordering::SeqCst);
+                })),
+                ..Default::default()
+            }),
+        );
+
+        let store = TOAST_STORE.read();
+        assert_eq!(store.toasts.len(), 1);
+        assert_eq!(store.toasts[0].generation, 1);
+        assert_eq!(store.toasts[0].phase, ToastPhase::Active);
+    });
+
+    assert_eq!(
+        old_removed.load(Ordering::SeqCst),
+        0,
+        "FM-T8: Old ending toast's on_remove must NOT fire when replaced by same-ID upsert"
+    );
+
+    // Now dismiss the replacement toast and wait past 200ms eviction
+    dom.in_runtime(|| {
+        toast::dismiss(Some(target_id));
+    });
+    let start = std::time::Instant::now();
+    while start.elapsed() < Duration::from_millis(800) {
+        if dom.in_runtime(|| TOAST_STORE.read().toasts.is_empty()) {
+            break;
+        }
+        if block_on_with_timeout(dom.wait_for_work(), Duration::from_millis(20)) {
+            dom.render_immediate(&mut dioxus::core::NoOpMutations);
+        }
+    }
+
+    assert_eq!(
+        old_removed.load(Ordering::SeqCst),
+        0,
+        "FM-T8: Old toast's on_remove must remain 0 even after replacement evicts"
+    );
+    assert_eq!(
+        new_removed.load(Ordering::SeqCst),
+        1,
+        "FM-T8: Replacement toast's on_remove must fire strictly once after eviction"
+    );
+}
+
+#[cfg(feature = "native")]
+#[test]
+fn fm_t10_window_blur_pauses_and_window_focus_resumes_countdown_timers_test() {
+    use crate::common::native_fixture::{
+        NATIVE_TEST_LOCK, advance_frame_and_pump as advance_frame, mount_native_scenario,
+    };
+
+    let _lock = NATIVE_TEST_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+
+    struct CleanupGuard;
+    impl Drop for CleanupGuard {
+        fn drop(&mut self) {
+            reset_toast_watcher();
+            oxidase::dom::Document::set_current(None);
+        }
+    }
+    let _cleanup = CleanupGuard;
+    reset_toast_watcher();
+
+    let mut harness = mount_native_scenario(AutoMountViewportComponent);
+    advance_frame(&mut harness, 0.02);
+
+    // 1. Dispatch window blur while toast list is empty, then dispatch a short toast ->
+    //    watcher must already be active and store must remain paused until window focus!
+    let id = {
+        let _guard = dioxus::core::RuntimeGuard::new(harness.doc.vdom.runtime());
+        TOAST_STORE.write().toasts.clear();
+        TOAST_STORE.write().config = ToastConfig::default();
+        toast::message(
+            "Blur pause toast",
+            Some(ToastOptions {
+                duration: Some(Duration::from_millis(140)),
+                ..Default::default()
+            }),
+        )
+    };
+    advance_frame(&mut harness, 0.03);
+
+    // Blur window -> pauses countdown
+    oxidase::dom::Document::current()
+        .expect("native document active")
+        .dispatch_window_blur();
+    harness.pump();
+
+    {
+        let _guard = dioxus::core::RuntimeGuard::new(harness.doc.vdom.runtime());
+        let store = TOAST_STORE.peek();
+        assert!(
+            store.paused,
+            "FM-T10: dispatch_window_blur must pause active toast timers"
+        );
+    }
+
+    // Wait well past full 140ms lifespan while window is blurred -> toast MUST stay Active
+    std::thread::sleep(Duration::from_millis(180));
+    advance_frame(&mut harness, 0.02);
+    {
+        let _guard = dioxus::core::RuntimeGuard::new(harness.doc.vdom.runtime());
+        let store = TOAST_STORE.peek();
+        assert_eq!(store.toasts.len(), 1);
+        assert_eq!(
+            store.toasts[0].phase,
+            ToastPhase::Active,
+            "FM-T10: Toast must NOT auto-dismiss while window is blurred"
+        );
+    }
+
+    // Focus window -> resumes countdown and expires remaining duration
+    oxidase::dom::Document::current()
+        .expect("native document active")
+        .dispatch_window_focus();
+    harness.pump();
+
+    {
+        let _guard = dioxus::core::RuntimeGuard::new(harness.doc.vdom.runtime());
+        assert!(
+            !TOAST_STORE.peek().paused,
+            "FM-T10: dispatch_window_focus must resume paused toast timers"
+        );
+    }
+
+    let wait_expire = std::time::Instant::now();
+    let mut dismissed = false;
+    while wait_expire.elapsed() < Duration::from_millis(900) {
+        advance_frame(&mut harness, 0.02);
+        let is_done = {
+            let _guard = dioxus::core::RuntimeGuard::new(harness.doc.vdom.runtime());
+            TOAST_STORE
+                .peek()
+                .toasts
+                .iter()
+                .find(|t| t.id == id)
+                .is_none_or(|t| t.phase == ToastPhase::Dismissing)
+        };
+        if is_done {
+            dismissed = true;
+            break;
+        }
+        std::thread::sleep(Duration::from_millis(15));
+    }
+    assert!(
+        dismissed,
+        "FM-T10: Resumed toast must expire after window focus restores countdown"
+    );
+}
+
+#[cfg(feature = "native")]
+#[test]
+fn base_ui_f6_toggle_focus_and_high_priority_aria_mirror_test() {
+    use crate::common::native_fixture::{
+        NATIVE_TEST_LOCK, advance_frame_and_pump as advance_frame, focus_node,
+        mount_native_scenario, send_key_and_pump,
+    };
+    use keyboard_types::{Code, Key, NamedKey};
+
+    let _lock = NATIVE_TEST_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+
+    struct CleanupGuard;
+    impl Drop for CleanupGuard {
+        fn drop(&mut self) {
+            reset_toast_watcher();
+            oxidase::dom::Document::set_current(None);
+        }
+    }
+    let _cleanup = CleanupGuard;
+    reset_toast_watcher();
+
+    #[component]
+    fn F6AndHighPriorityScenario() -> Element {
+        rsx! {
+            button { id: "prev-focus-btn", "Trigger" }
+            ToastViewport {}
+        }
+    }
+
+    let mut harness = mount_native_scenario(F6AndHighPriorityScenario);
+    advance_frame(&mut harness, 0.02);
+
+    let high_id = {
+        let _guard = dioxus::core::RuntimeGuard::new(harness.doc.vdom.runtime());
+        TOAST_STORE.write().toasts.clear();
+        TOAST_STORE.write().config = ToastConfig::default();
+        toast::error(
+            "Critical alert",
+            Some(ToastOptions {
+                description: Some("Database connection lost".to_string()),
+                priority: ToastPriority::High,
+                duration: Some(Duration::from_secs(30)),
+                ..Default::default()
+            }),
+        )
+    };
+    advance_frame(&mut harness, 0.02);
+    advance_frame(&mut harness, 0.02);
+
+    let card_sel = format!("#monoxus-toast-{}", high_id.0);
+    assert_eq!(
+        harness.attr(&card_sel, "role").as_deref(),
+        Some("alertdialog"),
+        "High-priority toast must render role=\"alertdialog\""
+    );
+    assert_eq!(
+        harness.attr(&card_sel, "aria-hidden").as_deref(),
+        Some("true"),
+        "Unfocused high-priority toast must set aria-hidden=\"true\" while mirrored in viewport alert live region"
+    );
+    assert!(
+        harness
+            .query("[data-toast-high-priority-mirror] [role=\"alert\"][aria-atomic=\"true\"]")
+            .is_some(),
+        "Viewport must render visually-hidden role=\"alert\" aria-atomic=\"true\" mirror for unfocused high-priority toast"
+    );
+
+    // Focus outside button, press F6 -> moves focus into ToastViewport
+    focus_node(&mut harness, "#prev-focus-btn");
+    let prev_nid = harness.node("#prev-focus-btn");
+    assert_eq!(harness.base().active_focus_node_id(), Some(prev_nid));
+
+    send_key_and_pump(&mut harness, Key::Named(NamedKey::F6), Code::F6);
+    advance_frame(&mut harness, 0.02);
+
+    let vp_nid = harness.node("#monoxus-toast-viewport");
+    assert_eq!(
+        harness.base().active_focus_node_id(),
+        Some(vp_nid),
+        "First F6 must move focus into ToastViewport"
+    );
+    assert_eq!(
+        harness
+            .attr("#monoxus-toast-viewport", "data-expanded")
+            .as_deref(),
+        Some("")
+    );
+
+    // Press F6 again while inside viewport -> toggles focus back to saved prev_focus_element
+    send_key_and_pump(&mut harness, Key::Named(NamedKey::F6), Code::F6);
+    advance_frame(&mut harness, 0.02);
+
+    assert_eq!(
+        harness.base().active_focus_node_id(),
+        Some(prev_nid),
+        "Second F6 inside viewport must restore focus to saved previous element"
+    );
+}
+
+#[cfg(feature = "native")]
+#[test]
+fn base_ui_toast_root_context_subparts_and_toast_content_behind_attrs_test() {
+    use crate::common::native_fixture::{
+        NATIVE_TEST_LOCK, advance_frame_and_pump as advance_frame, click_and_pump,
+        mount_native_scenario,
+    };
+
+    let _lock = NATIVE_TEST_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+
+    struct CleanupGuard;
+    impl Drop for CleanupGuard {
+        fn drop(&mut self) {
+            reset_toast_watcher();
+            oxidase::dom::Document::set_current(None);
+        }
+    }
+    let _cleanup = CleanupGuard;
+    reset_toast_watcher();
+
+    #[component]
+    fn CustomSubpartsScenario() -> Element {
+        let manager = use_toast_manager();
+        let toasts = manager.toasts();
+        rsx! {
+            ToastViewport {
+                for item in toasts {
+                    ToastRoot {
+                        key: "{item.id.0}",
+                        id: item.id,
+                        toast_type: item.toast_type,
+                        phase: item.phase,
+                        ToastContent {
+                            id: format!("content-{}", item.id.0),
+                            ToastTitle {}
+                            ToastDescription {}
+                            ToastAction {}
+                            ToastClose {}
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    #[component]
+    fn WrappedSubpartsApp() -> Element {
+        rsx! {
+            ToastProvider {
+                toast_manager: ToastManager::global(),
+                CustomSubpartsScenario {}
+            }
+        }
+    }
+
+    let mut harness = mount_native_scenario(WrappedSubpartsApp);
+    advance_frame(&mut harness, 0.02);
+
+    let (id_back, id_front) = {
+        let _guard = dioxus::core::RuntimeGuard::new(harness.doc.vdom.runtime());
+        TOAST_STORE.write().toasts.clear();
+        TOAST_STORE.write().toast_heights.clear();
+        let back = toast::info(
+            "Back Title",
+            Some(ToastOptions {
+                duration: Some(Duration::from_secs(30)),
+                ..Default::default()
+            }),
+        );
+        let front = toast::success(
+            "Front Title",
+            Some(ToastOptions {
+                description: Some("Front Description".to_string()),
+                duration: Some(Duration::from_secs(30)),
+                action: Some(ToastActionData::with_label("Retry")),
+                ..Default::default()
+            }),
+        );
+        (back, front)
+    };
+    advance_frame(&mut harness, 0.02);
+    advance_frame(&mut harness, 0.02);
+
+    let front_sel = format!("#monoxus-toast-{}", id_front.0);
+    let back_sel = format!("#monoxus-toast-{}", id_back.0);
+
+    // Front toast: ToastTitle (h2) and ToastDescription (p) fall back to store text and bind ARIA IDs
+    let title_id = harness
+        .attr(&format!("{front_sel} h2[data-title]"), "id")
+        .expect("ToastTitle must render <h2> with deterministic id");
+    let desc_id = harness
+        .attr(&format!("{front_sel} p[data-description]"), "id")
+        .expect("ToastDescription must render <p> with deterministic id");
+    assert_eq!(
+        harness.attr(&front_sel, "aria-labelledby").as_deref(),
+        Some(title_id.as_str())
+    );
+    assert_eq!(
+        harness.attr(&front_sel, "aria-describedby").as_deref(),
+        Some(desc_id.as_str())
+    );
+    assert_eq!(
+        harness
+            .attr(&format!("{front_sel} h2[data-title]"), "data-type")
+            .as_deref(),
+        Some("success")
+    );
+
+    // Back toast has no description -> ToastDescription suppresses DOM render and omits aria-describedby
+    assert!(
+        harness
+            .query(&format!("{back_sel} p[data-description]"))
+            .is_none(),
+        "Empty ToastDescription must suppress DOM render"
+    );
+    assert_eq!(harness.attr(&back_sel, "aria-describedby"), None);
+
+    // ToastContent emits data-behind="" strictly on non-front toast (visible_index > 0)
+    assert_eq!(
+        harness
+            .attr(&format!("#content-{}", id_front.0), "data-behind")
+            .as_deref(),
+        None
+    );
+    assert_eq!(
+        harness
+            .attr(&format!("#content-{}", id_back.0), "data-behind")
+            .as_deref(),
+        Some("")
+    );
+
+    // Collapsed unfocused ToastClose must emit aria-hidden="true" before hover/expand
+    let close_sel = format!("{front_sel} button[data-close-button]");
+    assert_eq!(
+        harness.attr(&close_sel, "aria-hidden").as_deref(),
+        Some("true"),
+        "Collapsed unfocused ToastClose must emit aria-hidden=\"true\""
+    );
+
+    // ToastAction inherits label from ToastRootContext and defaults to auto_dismiss: false (G-D1)
+    let action_sel = format!("{front_sel} button[data-button]");
+    assert!(harness.query(&action_sel).is_some());
+    click_and_pump(&mut harness, &action_sel);
+    advance_frame(&mut harness, 0.02);
+    assert_eq!(
+        harness.attr(&front_sel, "data-ending-style"),
+        None,
+        "Base UI ToastAction must default auto_dismiss=false (clicking does not auto-dismiss)"
+    );
+
+    // Clicking inside viewport expanded stack via hover -> ToastClose aria-hidden clears
+    assert_eq!(
+        harness.attr(&close_sel, "aria-hidden"),
+        None,
+        "Expanded ToastClose must omit aria-hidden"
+    );
+
+    // ToastClose inherits toast_id from ToastRootContext and dismisses on click
+    click_and_pump(&mut harness, &close_sel);
+    advance_frame(&mut harness, 0.02);
+    assert_eq!(
+        harness.attr(&front_sel, "data-ending-style").as_deref(),
+        Some(""),
+        "ToastClose inheriting toast_id from ToastRootContext must dismiss toast on click"
     );
 }

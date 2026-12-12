@@ -273,13 +273,13 @@ fn prune_expired_escape_handlers_locked(
     let dead_keys: Vec<String> = reg
         .handlers
         .iter()
-        .filter_map(|(key, entry)| {
+        .filter(|(_, entry)| {
             entry
                 .runtime
                 .as_ref()
                 .is_some_and(|weak| weak.upgrade().is_none())
-                .then(|| key.clone())
         })
+        .map(|(key, _)| key.clone())
         .collect();
     let mut expired = Vec::with_capacity(dead_keys.len());
     for key in dead_keys {

@@ -63,6 +63,7 @@ struct DialogRuntimeState {
     is_nested: Signal<bool>,
     nested_open_count: Signal<usize>,
     on_dismiss_request: CopyValue<Option<EventHandler<bool>>>,
+    #[allow(clippy::type_complexity)]
     on_dismiss_details_request: CopyValue<Option<EventHandler<(DismissEvent, ChangeEvent<bool>)>>>,
     on_open_change: CopyValue<Option<EventHandler<bool>>>,
     has_on_open_change_slot: CopyValue<bool>,
@@ -139,10 +140,8 @@ pub fn use_dialog_runtime(dialog: Dialog) -> DialogRuntime {
         .clone()
         .unwrap_or_else(|| dialog.relationships().trigger_id().to_string());
 
-    let effective_scroll_lock = scroll_lock_override
-        .read()
-        .clone()
-        .unwrap_or_else(|| dialog.lifecycle().scroll_lock_policy().clone());
+    let effective_scroll_lock = (*scroll_lock_override.read())
+        .unwrap_or_else(|| *dialog.lifecycle().scroll_lock_policy());
     let effective_pbpe = prevent_body_pointer_events_override
         .read()
         .unwrap_or_else(|| effective_scroll_lock.prevent_body_pointer_events());

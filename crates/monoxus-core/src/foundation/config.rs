@@ -47,8 +47,8 @@ pub struct MonoxusConfigProps {
 /// ancestor.
 #[component]
 pub fn MonoxusConfig(props: MonoxusConfigProps) -> Element {
-    let parent_config = use_hook(|| try_consume_context::<MonoxusConfigContext>());
-    let parent_dir_ctx = use_hook(|| try_consume_context::<DirectionContext>());
+    let parent_config = use_hook(try_consume_context::<MonoxusConfigContext>);
+    let parent_dir_ctx = use_hook(try_consume_context::<DirectionContext>);
 
     let resolved_dir = props
         .dir

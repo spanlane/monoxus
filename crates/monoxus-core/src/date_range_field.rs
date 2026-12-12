@@ -44,14 +44,18 @@ pub struct RangeFieldRuntime<P: RangeFieldPolicy + SegmentFieldUiPolicy> {
     pub end_ctl: ControllableSignal<Option<P::Value>>,
     pub placeholder_ctl: ControllableSignal<P::Value>,
     pub on_value_change: CopyValue<Option<EventHandler<ChronoRange<P::Value>>>>,
+    #[allow(clippy::type_complexity)]
     pub on_value_change_details:
         CopyValue<Option<EventHandler<ChangeEvent<ChronoRange<P::Value>>>>>,
     pub on_start_value_change: CopyValue<Option<EventHandler<Option<P::Value>>>>,
+    #[allow(clippy::type_complexity)]
     pub on_start_value_change_details:
         CopyValue<Option<EventHandler<ChangeEvent<Option<P::Value>>>>>,
     pub on_end_value_change: CopyValue<Option<EventHandler<Option<P::Value>>>>,
+    #[allow(clippy::type_complexity)]
     pub on_end_value_change_details: CopyValue<Option<EventHandler<ChangeEvent<Option<P::Value>>>>>,
     pub is_date_unavailable: CopyValue<Option<Callback<CalendarDate, bool>>>,
+    #[allow(clippy::type_complexity)]
     pub validate: CopyValue<Option<Callback<ChronoRange<P::Value>, Option<Vec<String>>>>>,
     pub on_invalid: CopyValue<Option<EventHandler<FieldInvalidEvent>>>,
     pub parent_focus_in: CopyValue<Option<EventHandler<FocusEvent>>>,

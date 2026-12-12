@@ -123,7 +123,7 @@ pub struct CalendarTodayProviderProps {
 /// Nested providers inherit any ancestor pinned date when `today` is `None`.
 #[component]
 pub fn CalendarTodayProvider(props: CalendarTodayProviderProps) -> Element {
-    let parent = use_hook(|| try_consume_context::<CalendarTodayContext>());
+    let parent = use_hook(try_consume_context::<CalendarTodayContext>);
     let resolved = props
         .today
         .or_else(|| parent.and_then(|ctx| (ctx.0)()));
@@ -158,6 +158,8 @@ fn visible_today_in_months(
         .then_some(target)
 }
 
+pub type CalendarDayIdOverrides = Rc<RefCell<HashMap<(usize, CalendarDate), (u64, String)>>>;
+
 /// Shared base runtime embedded in both [`CalendarRuntime`] and
 /// [`crate::range_calendar::RangeCalendarRuntime`], eliminating the 2-arm dispatch enum.
 #[derive(Clone)]
@@ -176,7 +178,7 @@ pub struct CalendarBaseRuntime {
     pub is_date_disabled_cb: CopyValue<Option<Callback<CalendarDate, bool>>>,
     pub is_date_unavailable_cb: CopyValue<Option<Callback<CalendarDate, bool>>>,
     pub predicate_rev: Signal<u64>,
-    pub day_id_overrides: Rc<RefCell<HashMap<(usize, CalendarDate), (u64, String)>>>,
+    pub day_id_overrides: CalendarDayIdOverrides,
     pub next_day_id_token: Rc<Cell<u64>>,
     pub pending_focus_target: Rc<RefCell<Option<CalendarDate>>>,
     pub pending_focus_rev: Signal<u64>,

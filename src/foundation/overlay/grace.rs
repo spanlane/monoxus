@@ -236,8 +236,7 @@ impl GraceCorridorHandle {
             *w = Some(transit.clone());
         }
 
-        let outcome_cb: Rc<RefCell<Box<dyn FnMut(GraceCorridorOutcome)>>> =
-            Rc::new(RefCell::new(Box::new(on_outcome)));
+        let outcome_cb: GraceOutcomeCallbackCell = Rc::new(RefCell::new(Box::new(on_outcome)));
 
         let handle = *self;
         if let Some(ms) = stall_timeout_ms {
@@ -301,10 +300,12 @@ impl GraceCorridorHandle {
     }
 }
 
+type GraceOutcomeCallbackCell = Rc<RefCell<Box<dyn FnMut(GraceCorridorOutcome)>>>;
+
 fn arm_stall_timer(
     handle: GraceCorridorHandle,
     ms: u64,
-    cb_cell: Rc<RefCell<Box<dyn FnMut(GraceCorridorOutcome)>>>,
+    cb_cell: GraceOutcomeCallbackCell,
 ) {
     handle.timeout_delay.schedule(ms, move || {
         if !handle.alive.try_read().is_ok_and(|a| *a) || !handle.is_active() {

@@ -379,8 +379,8 @@ where
         .any(|a| a.namespace.is_none() && a.name == "dir");
     let surface_dir = (!has_custom_dir).then_some(active_dir).flatten();
 
-    let mut mount_cb = runtime.mount_content();
-    let mut keydown_cb = runtime.escape_keydown();
+    let mount_cb = runtime.mount_content();
+    let keydown_cb = runtime.escape_keydown();
 
     let inner = rsx! {
         div {
@@ -396,8 +396,8 @@ where
             "data-side": spec.floating.then_some(content.data_side()),
             "data-align": spec.floating.then_some(content.data_align()),
             tabindex: "-1",
-            onmounted: move |evt| mount_cb(evt),
-            onkeydown: move |evt| keydown_cb(evt),
+            onmounted: mount_cb,
+            onkeydown: keydown_cb,
             onclick: move |evt: MouseEvent| evt.stop_propagation(),
             onfocusin: move |evt: FocusEvent| {
                 if let Some(handler) = focus_in_slot.try_read().ok().and_then(|s| *s) {

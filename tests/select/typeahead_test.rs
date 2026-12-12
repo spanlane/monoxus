@@ -5,7 +5,7 @@ use monoxus::{
 
 #[test]
 fn select_synchronous_typeahead_prefix_matching() {
-    let items = vec![
+    let items = [
         SelectItemData::new("apple", "Apple", false),
         SelectItemData::new("banana", "Banana", false),
         SelectItemData::new("blueberry", "Blueberry", false),

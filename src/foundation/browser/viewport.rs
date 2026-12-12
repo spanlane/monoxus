@@ -86,7 +86,7 @@ pub(crate) fn start_element_scroll_monitor(
     oxidase::dom::observer::observe_element_scroll(element_id, move || {
         if let Some(rt) = &runtime {
             let scope = scope_id.unwrap_or(dioxus::core::ScopeId::ROOT);
-            rt.in_scope(scope, || on_scroll());
+            rt.in_scope(scope, &mut on_scroll);
         } else {
             on_scroll();
         }

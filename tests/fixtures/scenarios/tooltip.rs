@@ -471,7 +471,7 @@ fn tooltip_arrow_style(placement: Option<&FloatingPlacement>, background: &str) 
                 ));
             }
         }
-        PlacementSide::Right => {
+        PlacementSide::Right | PlacementSide::InlineEnd => {
             if let Some(center_y) = placement.arrow().y() {
                 style.push_str(&format!(
                     " left: -{}px; top: {}px;",
@@ -480,7 +480,7 @@ fn tooltip_arrow_style(placement: Option<&FloatingPlacement>, background: &str) 
                 ));
             }
         }
-        PlacementSide::Left => {
+        PlacementSide::Left | PlacementSide::InlineStart => {
             if let Some(center_y) = placement.arrow().y() {
                 style.push_str(&format!(
                     " right: -{}px; top: {}px;",

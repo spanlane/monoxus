@@ -149,9 +149,9 @@ fn fm_s1_1_three_layer_child_composition_merges_attrs_listeners_and_respects_pre
 
     fn scenario() -> Element {
         let mut veto = use_signal(|| false);
-        let push = |tag: &'static str| {
+        fn push(tag: &'static str) {
             LOG.with(|l| l.borrow_mut().push(tag));
-        };
+        }
 
         rsx! {
             button {
@@ -181,15 +181,15 @@ fn fm_s1_1_three_layer_child_composition_merges_attrs_listeners_and_respects_pre
                 onmounted: move |_evt: Event<MountedData>| {
                     push("user:mounted");
                 },
-                on_trace: move |tag| push(tag),
+                on_trace: push,
                 child: move |outer_props: Vec<Attribute>| rsx! {
                     InnerTrigger {
                         attributes: outer_props,
-                        on_trace: move |tag| push(tag),
+                        on_trace: push,
                         child: move |inner_props: Vec<Attribute>| rsx! {
                             LeafButton {
                                 attributes: inner_props,
-                                on_trace: move |tag| push(tag),
+                                on_trace: push,
                                 "Action"
                             }
                         }

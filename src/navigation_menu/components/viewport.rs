@@ -1,19 +1,25 @@
 use dioxus::prelude::*;
 
-use crate::foundation::{
-    browser::spawn_root_task,
-    compose::{collect_user_attrs, merge_props, push_attr_opt, push_event_handler},
-    overlay::{use_presence, use_watcher_slot},
+use crate::{
+    foundation::{
+        browser::spawn_root_task,
+        compose::{collect_user_attrs, merge_props, push_attr_opt, push_event_handler},
+        overlay::{use_presence, use_watcher_slot},
+    },
+    visually_hidden::VisuallyHiddenState,
 };
 
 use super::{
     super::{
         runtime::{
-            NavigationMenuContext, measure_viewport_offset_size, start_offset_resize_observer,
+            NavigationMenuContext, focus_content_candidates, focus_element_reliable,
+            is_active_element_inside, map_transition_status, measure_viewport_offset_size,
+            start_offset_resize_observer, update_signal_if_changed,
         },
-        types::NavigationMenuViewportSize,
+        types::{NavigationMenuFocusProxySide, NavigationMenuViewportSize},
     },
     content::{NavigationMenuContentImplSpec, render_navigation_menu_content_impl},
+    positioner::NavigationMenuPositionerContext,
 };
 
 #[derive(Clone, PartialEq, Props)]
@@ -76,6 +82,9 @@ fn commit_measured_size(
 #[component]
 pub fn NavigationMenuViewport(props: NavigationMenuViewportProps) -> Element {
     let ctx = use_context::<NavigationMenuContext>();
+    let positioner_ctx = try_consume_context::<NavigationMenuPositionerContext>();
+    let has_positioner = positioner_ctx.is_some();
+
     let viewport_id = props
         .id
         .clone()
@@ -83,10 +92,15 @@ pub fn NavigationMenuViewport(props: NavigationMenuViewportProps) -> Element {
 
     ctx.register_viewport(viewport_id.clone());
 
+    let before_inside_id = format!("{viewport_id}-guard-before");
+    let after_inside_id = format!("{viewport_id}-guard-after");
+    update_signal_if_changed(ctx.before_inside_id, Some(before_inside_id.clone()));
+    update_signal_if_changed(ctx.after_inside_id, Some(after_inside_id.clone()));
+
     let current_val = ctx.current_value();
     let previous_val = ctx.previous_value_str();
     let is_open = !current_val.is_empty();
-    let desired_present = props.force_mount || is_open;
+    let desired_present = has_positioner || props.force_mount || is_open;
 
     let mut size = use_signal(|| None::<NavigationMenuViewportSize>);
     let mut instant_open = use_signal(|| false);
@@ -125,14 +139,14 @@ pub fn NavigationMenuViewport(props: NavigationMenuViewportProps) -> Element {
         })
     });
     let presence = use_presence(
-        desired_present,
+        !has_positioner && desired_present,
         &viewport_id,
         true,
         Some(on_presence_complete),
     );
     let resize_guard = use_watcher_slot();
 
-    let should_render = desired_present || presence.should_render();
+    let should_render = has_positioner || desired_present || presence.should_render();
     let active_content_value = if is_open { current_val } else { previous_val };
 
     let entries = ctx.viewport_contents.read().clone();
@@ -153,8 +167,10 @@ pub fn NavigationMenuViewport(props: NavigationMenuViewportProps) -> Element {
         *w = active_content_id.clone();
     }
 
+    let ctx_for_mount = ctx.clone();
     let on_content_mounted = use_hook(move || {
         let mut rev_sig = content_mount_rev;
+        let ctx_m = ctx_for_mount.clone();
         Callback::new(move |mounted_cid: String| {
             let is_active_cid = active_cid_slot
                 .try_read()
@@ -163,6 +179,9 @@ pub fn NavigationMenuViewport(props: NavigationMenuViewportProps) -> Element {
                 return;
             }
             commit_measured_size(&mounted_cid, size, instant_open);
+            if ctx_m.popup_id.try_peek().is_ok_and(|p| p.is_some()) {
+                ctx_m.begin_popup_size_transition(None);
+            }
             if let Ok(mut w) = rev_sig.try_write() {
                 *w = w.wrapping_add(1);
             }
@@ -172,8 +191,8 @@ pub fn NavigationMenuViewport(props: NavigationMenuViewportProps) -> Element {
     let mount_rev = *content_mount_rev.read();
     let ctx_alive = ctx.clone();
     use_effect(use_reactive(
-        (&should_render, &active_content_id, &mount_rev),
-        move |(render, cid_opt, _rev)| {
+        (&should_render, &active_content_id, &mount_rev, &has_positioner),
+        move |(render, cid_opt, _rev, positioned)| {
             resize_guard.clear();
             let mut gen_slot = measure_gen;
             let expected_gen = gen_slot
@@ -201,6 +220,9 @@ pub fn NavigationMenuViewport(props: NavigationMenuViewportProps) -> Element {
             let Some(cid) = cid_opt else {
                 return;
             };
+            if positioned {
+                return;
+            }
             let measure_now = {
                 let cid = cid.clone();
                 move || {
@@ -286,10 +308,6 @@ pub fn NavigationMenuViewport(props: NavigationMenuViewportProps) -> Element {
         return rsx! {};
     }
 
-    let current_size = *size.read();
-    let has_size = current_size.is_some();
-    let vp_attrs = ctx.viewport_attributes(is_open, current_size, Some(viewport_id), None);
-
     let on_pointer_enter = {
         let ctx = ctx.clone();
         EventHandler::new(move |_: PointerEvent| {
@@ -308,6 +326,139 @@ pub fn NavigationMenuViewport(props: NavigationMenuViewportProps) -> Element {
             }
         })
     };
+
+    let on_blur = {
+        let ctx = ctx.clone();
+        let vp_id = viewport_id.clone();
+        EventHandler::new(move |_: FocusEvent| {
+            if !is_active_element_inside(&vp_id) {
+                let active_tid = ctx.active_trigger_id.try_peek().ok().and_then(|g| g.clone());
+                let focused_is_trigger = active_tid.as_deref().is_some_and(is_active_element_inside);
+                if !focused_is_trigger {
+                    ctx.set_viewport_inert(true);
+                }
+            }
+        })
+    };
+
+    let combined_children = rsx! {
+        {props.children}
+        for (val, _) in entries.into_iter() {
+            NavigationMenuViewportItem {
+                key: "{val}",
+                value: val.clone(),
+                is_item_open: is_open && active_content_value == val,
+                is_active: active_content_value == val,
+                on_content_mounted: on_content_mounted,
+            }
+        }
+    };
+
+    // Positioned Base UI mode (`Portal > Positioner > Popup > Viewport`):
+    // wraps Viewport in FocusGuard pair and acts as the clipping portal target.
+    if has_positioner {
+        let vp_attrs = ctx.viewport_attributes(is_open, None, Some(viewport_id.clone()), None);
+        let vh_attrs = VisuallyHiddenState::new().attributes();
+
+        let on_before_inside_focus = {
+            let ctx = ctx.clone();
+            let vp_id = viewport_id.clone();
+            move |_| {
+                let from_outside = ctx
+                    .focus_tracker
+                    .try_borrow()
+                    .is_ok_and(|ft| !ft.prev_within_any(std::slice::from_ref(&vp_id)));
+                if from_outside {
+                    focus_content_candidates(&vp_id, NavigationMenuFocusProxySide::Start);
+                } else if let Ok(Some(before_out)) =
+                    ctx.before_outside_id.try_peek().map(|g| g.clone())
+                {
+                    focus_element_reliable(&before_out);
+                }
+            }
+        };
+
+        let on_after_inside_focus = {
+            let ctx = ctx.clone();
+            let vp_id = viewport_id.clone();
+            move |_| {
+                let from_outside = ctx
+                    .focus_tracker
+                    .try_borrow()
+                    .is_ok_and(|ft| !ft.prev_within_any(std::slice::from_ref(&vp_id)));
+                if from_outside {
+                    focus_content_candidates(&vp_id, NavigationMenuFocusProxySide::End);
+                } else if let Ok(Some(after_out)) =
+                    ctx.after_outside_id.try_peek().map(|g| g.clone())
+                {
+                    focus_element_reliable(&after_out);
+                }
+            }
+        };
+
+        let mut base = Vec::with_capacity(8);
+        base.push(Attribute::new("id", vp_attrs.id().to_owned(), None, false));
+        base.push(Attribute::new(
+            "data-state",
+            vp_attrs.data_state().as_str(),
+            None,
+            false,
+        ));
+        base.push(Attribute::new(
+            "data-orientation",
+            vp_attrs.data_orientation(),
+            None,
+            false,
+        ));
+        base.push(Attribute::new(
+            "data-monoxus-navigation-menu-viewport",
+            vp_attrs.data_monoxus_navigation_menu_viewport(),
+            None,
+            false,
+        ));
+        push_event_handler::<FocusData>(&mut base, "onblur", Some(on_blur));
+
+        let mut user = collect_user_attrs(props.class, props.style, props.attributes);
+        push_event_handler::<MountedData>(&mut user, "onmounted", props.on_mounted);
+        let merged = merge_props(base, user);
+
+        let vp_el = if let Some(child) = props.child {
+            child.call(merged)
+        } else {
+            rsx! {
+                div {
+                    ..merged,
+                    {combined_children}
+                }
+            }
+        };
+
+        return rsx! {
+            span {
+                id: "{before_inside_id}",
+                aria_hidden: "true",
+                tabindex: "0",
+                style: "{vh_attrs.style}",
+                "data-monoxus-focus-guard": "",
+                onfocus: on_before_inside_focus,
+            }
+            {vp_el}
+            span {
+                id: "{after_inside_id}",
+                aria_hidden: "true",
+                tabindex: "0",
+                style: "{vh_attrs.style}",
+                "data-monoxus-focus-guard": "",
+                onfocus: on_after_inside_focus,
+            }
+        };
+    }
+
+    // Standalone inline / nested Viewport mode (backward-compatible).
+    let current_size = *size.read();
+    let has_size = current_size.is_some();
+    let vp_attrs = ctx.viewport_attributes(is_open, current_size, Some(viewport_id), None);
+    let viewport_inert = *ctx.viewport_inert.read();
 
     let base_style = {
         let raw = vp_attrs.style().trim();
@@ -342,7 +493,7 @@ pub fn NavigationMenuViewport(props: NavigationMenuViewportProps) -> Element {
     };
     let data_instant = (is_open && (!has_size || is_instant)).then_some("");
 
-    let mut base = Vec::with_capacity(11);
+    let mut base = Vec::with_capacity(13);
     base.push(Attribute::new("id", vp_attrs.id().to_owned(), None, false));
     base.push(Attribute::new("style", base_style, None, false));
     base.push(Attribute::new(
@@ -360,6 +511,9 @@ pub fn NavigationMenuViewport(props: NavigationMenuViewportProps) -> Element {
     push_attr_opt(&mut base, "data-starting-style", data_starting_style);
     push_attr_opt(&mut base, "data-ending-style", presence.data_ending_style());
     push_attr_opt(&mut base, "data-instant", data_instant);
+    if viewport_inert {
+        base.push(Attribute::new("inert", true, None, false));
+    }
     base.push(Attribute::new(
         "data-monoxus-navigation-menu-viewport",
         vp_attrs.data_monoxus_navigation_menu_viewport(),
@@ -368,6 +522,7 @@ pub fn NavigationMenuViewport(props: NavigationMenuViewportProps) -> Element {
     ));
     push_event_handler::<PointerData>(&mut base, "onpointerenter", Some(on_pointer_enter));
     push_event_handler::<PointerData>(&mut base, "onpointerleave", Some(on_pointer_leave));
+    push_event_handler::<FocusData>(&mut base, "onblur", Some(on_blur));
 
     let mut user = collect_user_attrs(props.class, props.style, props.attributes);
     push_event_handler::<MountedData>(&mut user, "onmounted", props.on_mounted);
@@ -376,19 +531,6 @@ pub fn NavigationMenuViewport(props: NavigationMenuViewportProps) -> Element {
     if let Some(child) = props.child {
         return child.call(merged);
     }
-
-    let combined_children = rsx! {
-        {props.children}
-        for (val, _) in entries.into_iter() {
-            NavigationMenuViewportItem {
-                key: "{val}",
-                value: val.clone(),
-                is_item_open: is_open && active_content_value == val,
-                is_active: active_content_value == val,
-                on_content_mounted: on_content_mounted,
-            }
-        }
-    };
 
     rsx! {
         div {
@@ -422,12 +564,13 @@ fn NavigationMenuViewportItem(props: NavigationMenuViewportItemProps) -> Element
         .unwrap_or_else(|| ctx.relationships.content_id(&props.value));
     let desired_present = entry_opt
         .as_ref()
-        .is_some_and(|e| e.force_mount || props.is_active);
+        .is_some_and(|e| e.force_mount || e.keep_mounted || props.is_active);
     let presence = use_presence(desired_present, &content_id, true, None);
 
     let Some(entry) = entry_opt else {
         return rsx! {};
     };
+    let is_exiting = !props.is_item_open && presence.transition_status().is_ending();
     let active = desired_present || presence.should_render();
 
     let mounted_cb = props.on_content_mounted;
@@ -446,7 +589,10 @@ fn NavigationMenuViewportItem(props: NavigationMenuViewportItemProps) -> Element
             focus_proxy_id: entry.focus_proxy_id,
             item_state: entry.item_state,
             is_open: props.is_item_open,
+            is_exiting,
+            keep_mounted: entry.keep_mounted,
             inline_mode: false,
+            transition_status: map_transition_status(presence.transition_status()),
             data_starting_style: presence.data_starting_style(),
             data_ending_style: presence.data_ending_style(),
             class: entry.class,

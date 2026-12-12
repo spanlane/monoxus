@@ -5,19 +5,30 @@ use futures_timer::Delay;
 
 use crate::{
     foundation::{
-        browser::spawn_root_task,
+        browser::{get_element_client_rect, get_element_offset_rect, spawn_root_task},
         compose::{collect_user_attrs, merge_props, push_attr_opt, push_event_handler},
         keyboard::is_ime_composing_key,
+        overlay::{
+            DEFAULT_GRACE_PADDING, GraceCorridorOutcome, GraceTransit, Point2D, is_on_opposite_side,
+        },
         roving_focus::{RovingItemMeta, key_to_roving_str, use_roving_focus_item},
     },
     visually_hidden::VisuallyHiddenState,
 };
 
 use super::super::{
-    runtime::{NavigationMenuContext, NavigationMenuItemContext, advance_guard_token},
+    runtime::{
+        NavigationMenuContext, NavigationMenuItemContext, advance_guard_token,
+        focus_element_reliable, update_signal_if_changed,
+    },
     state::{is_content_entry_key, is_item_hover_enabled},
-    types::NAVIGATION_MENU_POINTER_CLICK_GUARD_MS,
+    types::{
+        NAVIGATION_MENU_POINTER_CLICK_GUARD_MS, NavigationMenuOpenChangeReason,
+        NavigationMenuPopupSize,
+    },
 };
+
+const GRACE_STALL_TIMEOUT_MS: u64 = 400;
 
 #[derive(Clone, PartialEq, Props)]
 pub struct NavigationMenuTriggerProps {
@@ -50,14 +61,21 @@ pub fn NavigationMenuTrigger(props: NavigationMenuTriggerProps) -> Element {
     let item_open_on_hover = item_ctx.open_on_hover_opt();
 
     let effective_content_id = item_ctx.effective_content_id(&ctx.relationships);
-    let trigger_attrs = ctx.trigger_attributes(
+    let controls_target_id = ctx
+        .current_popup_id()
+        .unwrap_or_else(|| effective_content_id.clone());
+
+    let mut is_pressed = use_signal(|| false);
+    let is_open = ctx.current_value() == item_value;
+
+    let trigger_attrs = ctx.trigger_attributes_with_pressed(
         &item_value,
         props.disabled,
+        *is_pressed.read() || is_open,
         props.id.clone(),
-        Some(effective_content_id.clone()),
+        Some(controls_target_id),
     );
     let trigger_id = trigger_attrs.id().to_owned();
-    let is_open = ctx.current_value() == item_value;
 
     if item_ctx.trigger_id.peek().as_deref() != Some(trigger_id.as_str()) {
         item_ctx.trigger_id.set(Some(trigger_id.clone()));
@@ -83,21 +101,47 @@ pub fn NavigationMenuTrigger(props: NavigationMenuTriggerProps) -> Element {
     let effective_open_on_hover =
         is_item_hover_enabled(ctx.current_activation_mode(), item_open_on_hover);
 
-    let on_pointer_enter = EventHandler::new(move |_: PointerEvent| {
-        if *was_click_close.peek() {
-            was_click_close.set(false);
+    let on_pointer_down = {
+        let ctx = ctx.clone();
+        let disabled = props.disabled;
+        EventHandler::new(move |_: PointerEvent| {
+            if disabled {
+                return;
+            }
+            ctx.grace_corridor.clear();
+            is_pressed.set(true);
+        })
+    };
+
+    let on_pointer_up = EventHandler::new(move |_: PointerEvent| {
+        if *is_pressed.peek() {
+            is_pressed.set(false);
         }
-        item_ctx.set_was_escape_close(false);
     });
+
+    let on_pointer_enter = {
+        let ctx = ctx.clone();
+        EventHandler::new(move |evt: PointerEvent| {
+            let coords = evt.client_coordinates();
+            ctx.grace_corridor.record_pointer(coords.x, coords.y);
+            if *was_click_close.peek() {
+                was_click_close.set(false);
+            }
+            item_ctx.set_was_escape_close(false);
+        })
+    };
 
     let on_pointer_move = {
         let ctx = ctx.clone();
         let item_value = item_value.clone();
+        let trigger_id = trigger_id.clone();
         let disabled = props.disabled;
         EventHandler::new(move |evt: PointerEvent| {
             if evt.pointer_type() != "mouse" {
                 return;
             }
+            let coords = evt.client_coordinates();
+            ctx.grace_corridor.record_pointer(coords.x, coords.y);
             if disabled
                 || *was_click_close.peek()
                 || item_ctx.was_escape_close()
@@ -105,6 +149,9 @@ pub fn NavigationMenuTrigger(props: NavigationMenuTriggerProps) -> Element {
                 || !effective_open_on_hover
             {
                 return;
+            }
+            if ctx.is_popup_mounted() {
+                ctx.update_activation_direction_for_trigger(&trigger_id);
             }
             ctx.on_trigger_enter(&item_value, item_open_on_hover);
             has_pointer_move_opened.set(true);
@@ -131,8 +178,12 @@ pub fn NavigationMenuTrigger(props: NavigationMenuTriggerProps) -> Element {
 
     let on_pointer_leave = {
         let ctx = ctx.clone();
+        let trigger_id = trigger_id.clone();
         let disabled = props.disabled;
         EventHandler::new(move |evt: PointerEvent| {
+            if *is_pressed.peek() {
+                is_pressed.set(false);
+            }
             if evt.pointer_type() != "mouse" || disabled {
                 return;
             }
@@ -140,15 +191,71 @@ pub fn NavigationMenuTrigger(props: NavigationMenuTriggerProps) -> Element {
             if *has_pointer_move_opened.peek() {
                 has_pointer_move_opened.set(false);
             }
-            if effective_open_on_hover {
-                ctx.on_trigger_leave(item_open_on_hover);
+            if !effective_open_on_hover {
+                return;
             }
+
+            let coords = evt.client_coordinates();
+            let exit_point = Point2D::new(coords.x, coords.y);
+            ctx.grace_corridor.record_pointer(exit_point.x, exit_point.y);
+
+            // When a floating Positioner or Viewport is open, arm diagonal safe-polygon transit
+            // via `use_grace_corridor` so moving diagonally across `sideOffset` stays open (`FM-NM-3`).
+            let hover_popup_id = ctx
+                .positioner_id
+                .try_peek()
+                .ok()
+                .and_then(|g| g.clone())
+                .or_else(|| ctx.viewport_id.try_peek().ok().and_then(|g| g.clone()));
+            if !ctx.value.try_peek().is_ok_and(|v| v.is_empty())
+                && let Some(ref popup_id) = hover_popup_id
+                && let Some(trigger_rect) = get_element_client_rect(&trigger_id)
+                && let Some(popup_rect) = get_element_client_rect(popup_id)
+            {
+                if popup_rect.contains_point(exit_point) {
+                    ctx.on_content_enter();
+                    return;
+                }
+                if is_on_opposite_side(exit_point, &trigger_rect, &popup_rect) {
+                    ctx.grace_corridor.clear();
+                    ctx.on_trigger_leave(item_open_on_hover);
+                    return;
+                }
+                let transit = GraceTransit::new(
+                    exit_point,
+                    trigger_rect,
+                    popup_rect,
+                    Some(DEFAULT_GRACE_PADDING),
+                    true,
+                );
+                let ctx_gc = ctx.clone();
+                ctx.grace_corridor
+                    .start(transit, Some(GRACE_STALL_TIMEOUT_MS), move |outcome| {
+                        if !ctx_gc.is_alive() {
+                            return;
+                        }
+                        match outcome {
+                            GraceCorridorOutcome::ReachedTarget(_) => {
+                                ctx_gc.on_content_enter();
+                            }
+                            GraceCorridorOutcome::ExitedCorridor(_)
+                            | GraceCorridorOutcome::Stalled => {
+                                ctx_gc.on_trigger_leave(item_open_on_hover);
+                            }
+                            GraceCorridorOutcome::InTransit(_) => {}
+                        }
+                    });
+                return;
+            }
+
+            ctx.on_trigger_leave(item_open_on_hover);
         })
     };
 
     let on_click = {
         let ctx = ctx.clone();
         let item_value = item_value.clone();
+        let trigger_id = trigger_id.clone();
         let disabled = props.disabled;
         EventHandler::new(move |evt: MouseEvent| {
             if disabled {
@@ -156,17 +263,41 @@ pub fn NavigationMenuTrigger(props: NavigationMenuTriggerProps) -> Element {
                 return;
             }
             let currently_open = ctx.value.try_peek().is_ok_and(|v| *v == item_value);
-            if *has_pointer_move_opened.peek() && currently_open {
+            // 500ms patient-click stick-if-open (`FM-NM-10`) + rapid pointermove click guard.
+            if currently_open
+                && (*has_pointer_move_opened.peek() || !ctx.should_close_on_trigger_click(true))
+            {
                 return;
             }
             let _ = advance_guard_token(pointer_move_guard_token);
             if *has_pointer_move_opened.peek() {
                 has_pointer_move_opened.set(false);
             }
+
+            let prev_popup_size = ctx
+                .popup_id
+                .try_peek()
+                .ok()
+                .and_then(|g| g.clone())
+                .and_then(|pid| get_element_offset_rect(&pid))
+                .map(|r| NavigationMenuPopupSize::new(r.width() as f64, r.height() as f64))
+                .filter(|s| s.is_positive());
+
+            if !currently_open && ctx.is_popup_mounted() {
+                ctx.update_activation_direction_for_trigger(&trigger_id);
+            }
+
             let disable_toggle = ctx.disable_toggle.try_peek().map(|d| *d).unwrap_or(false);
-            let should_close = currently_open && (ctx.is_root_menu || !disable_toggle);
-            ctx.on_item_select(&item_value);
+            let should_close = currently_open && !disable_toggle;
+            ctx.on_item_select_with_reason(
+                &item_value,
+                NavigationMenuOpenChangeReason::TriggerPress,
+            );
             was_click_close.set(should_close);
+
+            if !should_close {
+                ctx.begin_popup_size_transition(prev_popup_size);
+            }
         })
     };
 
@@ -178,41 +309,68 @@ pub fn NavigationMenuTrigger(props: NavigationMenuTriggerProps) -> Element {
         EventHandler::new(move |_: FocusEvent| {
             ctx.record_element_focus(&trigger_id);
             ctx.roving.handle_item_focus(&item_value, !disabled);
+            if ctx.value.try_peek().is_ok_and(|v| *v == item_value) {
+                ctx.set_viewport_inert(false);
+            }
         })
     };
 
     let on_key_down = {
         let ctx = ctx.clone();
         let item_value = item_value.clone();
+        let trigger_id = trigger_id.clone();
         let disabled = props.disabled;
         EventHandler::new(move |evt: KeyboardEvent| {
             if disabled || is_ime_composing_key(&evt) {
                 return;
             }
             let currently_open = ctx.value.try_peek().is_ok_and(|v| *v == item_value);
-            if currently_open
-                && let Some(ks) = key_to_roving_str(&evt.key())
+            if let Some(ks) = key_to_roving_str(&evt.key())
                 && is_content_entry_key(ctx.current_orientation(), ctx.current_dir(), ks)
             {
-                item_ctx.on_entry_key_down(&ctx.relationships);
-                evt.prevent_default();
-                evt.stop_propagation();
-                return;
+                if currently_open {
+                    item_ctx.on_entry_key_down(&ctx.relationships);
+                    evt.prevent_default();
+                    evt.stop_propagation();
+                    return;
+                } else if !ctx.nested {
+                    if ctx.is_popup_mounted() {
+                        ctx.update_activation_direction_for_trigger(&trigger_id);
+                    }
+                    let _ = ctx.set_value_with_reason(
+                        item_value.clone(),
+                        NavigationMenuOpenChangeReason::ListNavigation,
+                    );
+                    ctx.begin_popup_size_transition(None);
+                    evt.prevent_default();
+                    evt.stop_propagation();
+                    return;
+                }
             }
-            ctx.roving
-                .handle_keydown(Some(&item_value), &evt, None::<fn(&str)>);
+            if !ctx.nested {
+                ctx.roving
+                    .handle_keydown(Some(&item_value), &evt, None::<fn(&str)>);
+            }
         })
     };
 
     let focus_proxy_attrs = ctx.focus_proxy_attributes(&item_value);
-    let aria_owns_attrs = ctx.aria_owns_attributes(&item_value, Some(effective_content_id.clone()));
+    let after_guard_id = format!("{}-after", focus_proxy_attrs.id);
+    let owns_target_id = ctx
+        .current_viewport_id()
+        .unwrap_or_else(|| effective_content_id.clone());
+    let aria_owns_attrs = ctx.aria_owns_attributes(&item_value, Some(owns_target_id));
     let vh_attrs = VisuallyHiddenState::new().attributes();
 
     if *item_ctx.focus_proxy_id.peek() != focus_proxy_attrs.id {
         item_ctx.focus_proxy_id.set(focus_proxy_attrs.id.clone());
     }
+    if is_open {
+        update_signal_if_changed(ctx.before_outside_id, Some(focus_proxy_attrs.id.clone()));
+        update_signal_if_changed(ctx.after_outside_id, Some(after_guard_id.clone()));
+    }
 
-    let on_proxy_focus = {
+    let on_before_proxy_focus = {
         let ctx = ctx.clone();
         let trigger_id = trigger_id.clone();
         let content_id = effective_content_id.clone();
@@ -221,7 +379,45 @@ pub fn NavigationMenuTrigger(props: NavigationMenuTriggerProps) -> Element {
         }
     };
 
-    let show_aria_owns = is_open && ctx.has_viewport();
+    let on_after_proxy_focus = {
+        let ctx = ctx.clone();
+        let trigger_id = trigger_id.clone();
+        let content_id = effective_content_id.clone();
+        move |_| {
+            let from_popup = ctx
+                .focus_tracker
+                .try_borrow()
+                .is_ok_and(|ft| {
+                    let mut ids = vec![content_id.clone()];
+                    if let Ok(g) = ctx.popup_id.try_peek()
+                        && let Some(ref pid) = *g
+                    {
+                        ids.push(pid.clone());
+                    }
+                    if let Ok(g) = ctx.viewport_id.try_peek()
+                        && let Some(ref vid) = *g
+                    {
+                        ids.push(vid.clone());
+                    }
+                    ft.prev_within_any(&ids)
+                });
+            if !from_popup {
+                ctx.set_viewport_inert(false);
+                if let Ok(Some(after_in)) = ctx.after_inside_id.try_peek().map(|g| g.clone()) {
+                    focus_element_reliable(&after_in);
+                } else {
+                    item_ctx.on_focus_proxy_enter(
+                        &ctx.relationships,
+                        super::super::types::NavigationMenuFocusProxySide::End,
+                    );
+                }
+            } else {
+                focus_element_reliable(&trigger_id);
+            }
+        }
+    };
+
+    let show_aria_owns = is_open && (ctx.has_viewport() || ctx.has_positioner());
     let proxies = rsx! {
         if is_open {
             span {
@@ -229,19 +425,30 @@ pub fn NavigationMenuTrigger(props: NavigationMenuTriggerProps) -> Element {
                 aria_hidden: "{focus_proxy_attrs.aria_hidden}",
                 tabindex: "{focus_proxy_attrs.tabindex}",
                 style: "{vh_attrs.style}",
+                "data-monoxus-focus-guard": "",
                 "data-visually-hidden-root": "{vh_attrs.data_visually_hidden_root}",
-                onfocus: on_proxy_focus,
+                onfocus: on_before_proxy_focus,
             }
             if show_aria_owns {
                 span {
                     id: "{aria_owns_attrs.id}",
                     aria_owns: "{aria_owns_attrs.aria_owns}",
+                    style: "{vh_attrs.style}",
                 }
+            }
+            span {
+                id: "{after_guard_id}",
+                aria_hidden: "true",
+                tabindex: "0",
+                style: "{vh_attrs.style}",
+                "data-monoxus-focus-guard": "",
+                "data-visually-hidden-root": "{vh_attrs.data_visually_hidden_root}",
+                onfocus: on_after_proxy_focus,
             }
         }
     };
 
-    let mut base = Vec::with_capacity(18);
+    let mut base = Vec::with_capacity(22);
     base.push(Attribute::new(
         "id",
         trigger_attrs.id().to_owned(),
@@ -274,7 +481,15 @@ pub fn NavigationMenuTrigger(props: NavigationMenuTriggerProps) -> Element {
         None,
         false,
     ));
+    push_attr_opt(&mut base, "data-popup-open", trigger_attrs.data_popup_open());
+    push_attr_opt(&mut base, "data-pressed", trigger_attrs.data_pressed());
     push_attr_opt(&mut base, "data-disabled", trigger_attrs.data_disabled());
+    base.push(Attribute::new(
+        "data-navigation-menu-trigger",
+        trigger_attrs.data_navigation_menu_trigger(),
+        None,
+        false,
+    ));
     base.push(Attribute::new(
         "data-value",
         trigger_attrs.data_value().to_owned(),
@@ -287,6 +502,8 @@ pub fn NavigationMenuTrigger(props: NavigationMenuTriggerProps) -> Element {
         None,
         false,
     ));
+    push_event_handler::<PointerData>(&mut base, "onpointerdown", Some(on_pointer_down));
+    push_event_handler::<PointerData>(&mut base, "onpointerup", Some(on_pointer_up));
     push_event_handler::<PointerData>(&mut base, "onpointerenter", Some(on_pointer_enter));
     push_event_handler::<PointerData>(&mut base, "onpointermove", Some(on_pointer_move));
     push_event_handler::<PointerData>(&mut base, "onpointerleave", Some(on_pointer_leave));

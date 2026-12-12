@@ -108,10 +108,12 @@ pub fn use_async_action() -> AsyncActionHandle {
     }
 }
 
+type AsyncButtonActionHandler = dyn Fn(MouseEvent) -> Pin<Box<dyn Future<Output = ()>>>;
+
 /// Cloneable async click action wrapper for `ButtonProps::on_action`.
 #[derive(Clone)]
 pub struct AsyncButtonAction {
-    handler: Rc<dyn Fn(MouseEvent) -> Pin<Box<dyn Future<Output = ()>>>>,
+    handler: Rc<AsyncButtonActionHandler>,
 }
 
 impl PartialEq for AsyncButtonAction {

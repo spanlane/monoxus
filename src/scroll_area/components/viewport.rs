@@ -365,21 +365,12 @@ pub fn ScrollAreaContent(props: ScrollAreaContentProps) -> Element {
         }
     });
 
-    let mut base = Vec::with_capacity(4);
-    base.push(Attribute::new(
-        "id",
-        content_attrs.id().to_string(),
-        None,
-        false,
-    ));
-    base.push(Attribute::new("style", base_style, None, false));
-    base.push(Attribute::new("role", content_attrs.role(), None, false));
-    base.push(Attribute::new(
-        "data-monoxus-scroll-area-content",
-        "",
-        None,
-        false,
-    ));
+    let base = vec![
+        Attribute::new("id", content_attrs.id().to_string(), None, false),
+        Attribute::new("style", base_style, None, false),
+        Attribute::new("role", content_attrs.role(), None, false),
+        Attribute::new("data-monoxus-scroll-area-content", "", None, false),
+    ];
 
     let user = collect_user_attrs(props.class, props.style, props.attributes);
     let merged = merge_props(base, user);

@@ -22,9 +22,13 @@ use super::super::{
         NavigationMenuItemContext, NavigationMenuRootDismissContext, ViewportContentData,
         active_element_id, first_data_focused_id, focus_element_reliable, focus_first_candidate_id,
         handle_proxy_focus, is_active_element_inside, is_ignored_arrow_element_by_id,
+        map_transition_status,
     },
     state::{is_item_hover_enabled, resolve_content_arrow_target},
-    types::{NavigationMenuMotion, NavigationMenuOutsideBehavior},
+    types::{
+        NavigationMenuMotion, NavigationMenuOpenChangeReason, NavigationMenuOutsideBehavior,
+        NavigationMenuTransitionStatus,
+    },
 };
 
 #[derive(Clone, PartialEq, Props)]
@@ -35,6 +39,8 @@ pub struct NavigationMenuContentProps {
     pub class: Option<String>,
     #[props(default, into)]
     pub style: Option<String>,
+    #[props(default = false)]
+    pub keep_mounted: bool,
     #[props(default = false)]
     pub force_mount: bool,
     #[props(default)]
@@ -85,7 +91,8 @@ pub fn NavigationMenuContent(props: NavigationMenuContentProps) -> Element {
     });
 
     let is_open = ctx.current_value() == item_value;
-    let desired_present = props.force_mount || is_open;
+    let effective_keep = props.keep_mounted || props.force_mount;
+    let desired_present = effective_keep || is_open;
     let presence = use_presence(desired_present && !has_viewport, &content_id, true, None);
 
     if has_viewport {
@@ -96,6 +103,7 @@ pub fn NavigationMenuContent(props: NavigationMenuContentProps) -> Element {
             focus_proxy_id: focus_proxy_id.clone(),
             item_state: item_ctx,
             force_mount: props.force_mount,
+            keep_mounted: props.keep_mounted,
             class: props.class.clone(),
             style: props.style.clone(),
             child: props.child,
@@ -113,6 +121,7 @@ pub fn NavigationMenuContent(props: NavigationMenuContentProps) -> Element {
         ctx.unregister_viewport_content(&item_value);
     }
 
+    let is_exiting = !is_open && presence.transition_status().is_ending();
     let active = !has_viewport && (desired_present || presence.should_render());
 
     render_navigation_menu_content_impl(
@@ -125,7 +134,10 @@ pub fn NavigationMenuContent(props: NavigationMenuContentProps) -> Element {
             focus_proxy_id,
             item_state: item_ctx,
             is_open,
+            is_exiting,
+            keep_mounted: props.keep_mounted,
             inline_mode: true,
+            transition_status: map_transition_status(presence.transition_status()),
             data_starting_style: presence.data_starting_style(),
             data_ending_style: presence.data_ending_style(),
             class: props.class,
@@ -153,7 +165,10 @@ pub(crate) struct NavigationMenuContentImplSpec {
     pub focus_proxy_id: String,
     pub item_state: NavigationMenuItemContext,
     pub is_open: bool,
+    pub is_exiting: bool,
+    pub keep_mounted: bool,
     pub inline_mode: bool,
+    pub transition_status: NavigationMenuTransitionStatus,
     pub data_starting_style: Option<&'static str>,
     pub data_ending_style: Option<&'static str>,
     pub class: Option<String>,
@@ -172,17 +187,15 @@ pub(crate) struct NavigationMenuContentImplSpec {
 }
 
 /// Plain Rust render helper for `NavigationMenuContent` (both inline and viewport-rendered modes).
-///
-/// Called unconditionally inside `NavigationMenuContent` and `NavigationMenuViewportItem` so
-/// Dioxus hook order remains invariant while avoiding an internal `#[component]` with optional
-/// callback props (`Dioxus #5894`).
 pub(crate) fn render_navigation_menu_content_impl(
     ctx: &NavigationMenuContext,
     spec: NavigationMenuContentImplSpec,
 ) -> Element {
     let parent_root_dismiss = try_consume_context::<NavigationMenuRootDismissContext>();
     let parent_branch = try_consume_context::<OverlayBranchContext>();
-    let guard_style = use_mount_animation_guard_for_id(&spec.content_id, spec.active && spec.is_open);
+    let guard_style =
+        use_mount_animation_guard_for_id(&spec.content_id, spec.active && spec.is_open);
+    let mut focus_inside = use_signal(|| false);
 
     use_context_provider(|| NavigationMenuInContent(true));
     use_context_provider(|| spec.item_state);
@@ -211,7 +224,7 @@ pub(crate) fn render_navigation_menu_content_impl(
             let on_dismiss = Callback::new(move |()| {
                 let was_inside = is_active_element_inside(&content_id_for_dismiss);
                 item_for_dismiss.on_root_content_close(&dismiss_ctx.relationships);
-                dismiss_ctx.on_item_dismiss();
+                dismiss_ctx.on_item_dismiss_with_reason(NavigationMenuOpenChangeReason::LinkPress);
                 if was_inside {
                     focus_element_reliable(&trigger_id_for_dismiss);
                 }
@@ -232,6 +245,7 @@ pub(crate) fn render_navigation_menu_content_impl(
     };
 
     if spec.active && spec.is_open {
+        ctx.set_active_content_id(Some(spec.content_id.clone()));
         ctx.set_active_content_config(Some(ContentDismissConfig {
             value: spec.value.clone(),
             content_id: spec.content_id.clone(),
@@ -265,9 +279,14 @@ pub(crate) fn render_navigation_menu_content_impl(
         return rsx! {};
     }
 
-    let content_attrs = ctx.content_attributes(
+    let activation_direction = ctx.current_activation_direction();
+    let content_attrs = ctx.content_attributes_with_transition(
         &spec.value,
         spec.is_open,
+        spec.is_open || spec.is_exiting,
+        *focus_inside.read(),
+        spec.transition_status,
+        activation_direction,
         motion,
         spec.inline_mode,
         Some(spec.content_id.clone()),
@@ -297,6 +316,24 @@ pub(crate) fn render_navigation_menu_content_impl(
             }
             if is_item_hover_enabled(ctx.current_activation_mode(), item_open_on_hover) {
                 ctx.on_content_leave(item_open_on_hover);
+            }
+        })
+    };
+
+    let on_focus = {
+        let content_id = spec.content_id.clone();
+        EventHandler::new(move |_: FocusEvent| {
+            if is_active_element_inside(&content_id) {
+                focus_inside.set(true);
+            }
+        })
+    };
+
+    let on_blur = {
+        let content_id = spec.content_id.clone();
+        EventHandler::new(move |_: FocusEvent| {
+            if !is_active_element_inside(&content_id) {
+                focus_inside.set(false);
             }
         })
     };
@@ -331,7 +368,7 @@ pub(crate) fn render_navigation_menu_content_impl(
                     if escape_behavior.should_close() && !esc_evt.is_default_prevented() {
                         item_state.set_was_escape_close(true);
                         let was_inside = is_active_element_inside(&content_id);
-                        ctx.on_item_dismiss();
+                        ctx.on_item_dismiss_with_reason(NavigationMenuOpenChangeReason::EscapeKey);
                         if was_inside {
                             focus_element_reliable(&trigger_id);
                         }
@@ -399,20 +436,30 @@ pub(crate) fn render_navigation_menu_content_impl(
         })
     };
 
-    let pointer_events_style = if spec.inline_mode && !spec.is_open && ctx.is_root_menu {
-        "pointer-events: none;"
+    let base_style = if !content_attrs.style().is_empty() {
+        content_attrs.style().to_owned()
+    } else if spec.inline_mode && !spec.is_open && ctx.is_root_menu {
+        "pointer-events: none;".to_owned()
     } else {
-        "pointer-events: auto;"
+        "pointer-events: auto;".to_owned()
     };
 
-    let mut base = Vec::with_capacity(18);
+    let hidden_keep_mounted = spec.keep_mounted && !spec.is_open && !spec.is_exiting;
+    let starting_attr = spec
+        .data_starting_style
+        .or_else(|| content_attrs.data_starting_style());
+    let ending_attr = spec
+        .data_ending_style
+        .or_else(|| content_attrs.data_ending_style());
+
+    let mut base = Vec::with_capacity(24);
     base.push(Attribute::new(
         "id",
         content_attrs.id().to_owned(),
         None,
         false,
     ));
-    base.push(Attribute::new("style", pointer_events_style, None, false));
+    base.push(Attribute::new("style", base_style, None, false));
     if guard_style.is_some() {
         base.push(Attribute::new(
             "animation-name",
@@ -445,6 +492,8 @@ pub(crate) fn render_navigation_menu_content_impl(
         None,
         false,
     ));
+    push_attr_opt(&mut base, "data-open", content_attrs.data_open());
+    push_attr_opt(&mut base, "data-closed", content_attrs.data_closed());
     base.push(Attribute::new(
         "data-orientation",
         content_attrs.data_orientation(),
@@ -452,8 +501,19 @@ pub(crate) fn render_navigation_menu_content_impl(
         false,
     ));
     push_attr_opt(&mut base, "data-motion", content_attrs.data_motion());
-    push_attr_opt(&mut base, "data-starting-style", spec.data_starting_style);
-    push_attr_opt(&mut base, "data-ending-style", spec.data_ending_style);
+    push_attr_opt(
+        &mut base,
+        "data-activation-direction",
+        content_attrs.data_activation_direction(),
+    );
+    push_attr_opt(&mut base, "data-starting-style", starting_attr);
+    push_attr_opt(&mut base, "data-ending-style", ending_attr);
+    if content_attrs.is_inert() {
+        base.push(Attribute::new("inert", true, None, false));
+    }
+    if hidden_keep_mounted {
+        base.push(Attribute::new("hidden", true, None, false));
+    }
     base.push(Attribute::new(
         "data-monoxus-navigation-menu-content",
         content_attrs.data_monoxus_navigation_menu_content(),
@@ -462,6 +522,8 @@ pub(crate) fn render_navigation_menu_content_impl(
     ));
     push_event_handler::<PointerData>(&mut base, "onpointerenter", Some(on_pointer_enter));
     push_event_handler::<PointerData>(&mut base, "onpointerleave", Some(on_pointer_leave));
+    push_event_handler::<FocusData>(&mut base, "onfocus", Some(on_focus));
+    push_event_handler::<FocusData>(&mut base, "onblur", Some(on_blur));
     push_event_handler::<KeyboardData>(&mut base, "onkeydown", Some(on_key_down));
     push_event_handler::<MountedData>(&mut base, "onmounted", spec.internal_on_mounted);
 

@@ -200,28 +200,19 @@ pub fn PaginationRoot(props: PaginationRootProps) -> Element {
         props.children
     };
 
-    let mut base = Vec::with_capacity(6);
-    base.push(Attribute::new("id", root_attrs.id, None, false));
-    base.push(Attribute::new("role", resolved_role, None, false));
-    base.push(Attribute::new(
-        "aria-label",
-        root_attrs.aria_label,
-        None,
-        false,
-    ));
-    base.push(Attribute::new("dir", root_attrs.dir, None, false));
-    base.push(Attribute::new(
-        "data-orientation",
-        root_attrs.data_orientation,
-        None,
-        false,
-    ));
-    base.push(Attribute::new(
-        "data-monoxus-pagination-root",
-        root_attrs.data_pagination_root,
-        None,
-        false,
-    ));
+    let base = vec![
+        Attribute::new("id", root_attrs.id, None, false),
+        Attribute::new("role", resolved_role, None, false),
+        Attribute::new("aria-label", root_attrs.aria_label, None, false),
+        Attribute::new("dir", root_attrs.dir, None, false),
+        Attribute::new("data-orientation", root_attrs.data_orientation, None, false),
+        Attribute::new(
+            "data-monoxus-pagination-root",
+            root_attrs.data_pagination_root,
+            None,
+            false,
+        ),
+    ];
 
     let mut user = collect_user_attrs(props.class, props.style, props.attributes);
     push_event_handler(&mut user, "onmounted", props.on_mounted);

@@ -13,7 +13,7 @@ use crate::foundation::{
 
 use super::{runtime::SelectRuntime, types::SelectItemData};
 
-pub fn apply_document_order(items: &mut Vec<SelectItemData>, order: &[String]) {
+pub fn apply_document_order(items: &mut [SelectItemData], order: &[String]) {
     if !order.is_empty() {
         items.sort_by_key(|item| {
             order

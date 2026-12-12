@@ -23,4 +23,4 @@ pub(crate) mod pagination;
 pub(crate) mod pin_input;
 pub(crate) mod range_calendar;
 pub(crate) mod resizable;
-pub(crate) mod toast;
+pub mod toast;

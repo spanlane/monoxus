@@ -76,10 +76,10 @@ pub fn Label(props: LabelProps) -> Element {
     let handle_mouse_down = EventHandler::new(move |evt: MouseEvent| {
         // Only prevent text selection if clicking inside the label itself,
         // preserving interaction/selection on nested interactive elements.
-        if let Some(target) = oxidase::dom::mouse_event_target(&evt.data()) {
-            if target.closest(LABEL_INTERACTIVE_TARGET_SELECTOR).is_some() {
-                return;
-            }
+        if let Some(target) = oxidase::dom::mouse_event_target(&evt.data())
+            && target.closest(LABEL_INTERACTIVE_TARGET_SELECTOR).is_some()
+        {
+            return;
         }
 
         if let Some(handler) = on_mouse_down {

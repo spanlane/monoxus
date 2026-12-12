@@ -2,13 +2,19 @@ use dioxus::prelude::*;
 use monoxus::toast::*;
 use std::time::Duration;
 
-const SONNER_STYLE: &str = r#"
+const BASE_UI_TOAST_STYLE: &str = r#"
 html, body, main {
     min-height: 100%;
     height: 100%;
 }
 
 #monoxus-toast-viewport {
+    --gap: 14px;
+    --width: 356px;
+    --offset-top: 24px;
+    --offset-right: 24px;
+    --offset-bottom: 24px;
+    --offset-left: 24px;
     position: fixed;
     width: var(--width, 356px);
     max-width: calc(100vw - 32px);
@@ -47,7 +53,8 @@ html, body, main {
     top: auto;
 }
 
-#monoxus-toast-viewport li[data-sonner-toast] {
+#monoxus-toast-viewport [role="dialog"],
+#monoxus-toast-viewport [role="alertdialog"] {
     position: absolute;
     width: 100%;
     box-sizing: border-box;
@@ -63,19 +70,24 @@ html, body, main {
     font-size: 0.875rem;
     line-height: 1.25rem;
     transition: transform 350ms cubic-bezier(0.16, 1, 0.3, 1), opacity 300ms ease, height 350ms ease;
-    z-index: var(--z-index, 1);
+    z-index: calc(1000 - var(--toast-index, 0));
     outline: none;
 }
 
-#monoxus-toast-viewport li[data-sonner-toast] [data-title] {
+#monoxus-toast-viewport [role="dialog"] [data-title],
+#monoxus-toast-viewport [role="alertdialog"] [data-title] {
+    margin: 0;
+    font-size: 0.875rem;
+    line-height: 1.25rem;
     font-weight: 600;
     color: #0f172a;
     min-width: 0;
     overflow-wrap: anywhere;
 }
 
-#monoxus-toast-viewport li[data-sonner-toast] [data-description] {
-    margin-top: 4px;
+#monoxus-toast-viewport [role="dialog"] [data-description],
+#monoxus-toast-viewport [role="alertdialog"] [data-description] {
+    margin: 4px 0 0 0;
     color: #475569;
     font-size: 0.8125rem;
     line-height: 1.2rem;
@@ -83,7 +95,8 @@ html, body, main {
     overflow-wrap: anywhere;
 }
 
-#monoxus-toast-viewport li[data-sonner-toast] [data-button] {
+#monoxus-toast-viewport [role="dialog"] [data-button],
+#monoxus-toast-viewport [role="alertdialog"] [data-button] {
     margin-top: 10px;
     margin-right: 6px;
     padding: 4px 10px;
@@ -100,7 +113,8 @@ html, body, main {
     justify-content: center;
 }
 
-#monoxus-toast-viewport li[data-sonner-toast] [data-cancel] {
+#monoxus-toast-viewport [role="dialog"] [data-cancel],
+#monoxus-toast-viewport [role="alertdialog"] [data-cancel] {
     margin-top: 10px;
     margin-right: 6px;
     padding: 4px 10px;
@@ -117,7 +131,8 @@ html, body, main {
     justify-content: center;
 }
 
-#monoxus-toast-viewport li[data-sonner-toast] [data-close-button] {
+#monoxus-toast-viewport [role="dialog"] [data-close-button],
+#monoxus-toast-viewport [role="alertdialog"] [data-close-button] {
     position: absolute;
     top: 8px;
     right: 8px;
@@ -138,62 +153,68 @@ html, body, main {
     cursor: pointer;
 }
 
-#monoxus-toast-viewport li[data-sonner-toast] [data-close-button]:hover {
+#monoxus-toast-viewport [role="dialog"] [data-close-button]:hover,
+#monoxus-toast-viewport [role="alertdialog"] [data-close-button]:hover {
     background-color: #f1f5f9;
     color: #0f172a;
 }
 
-#monoxus-toast-viewport li[data-sonner-toast] [data-close-button]:empty::before {
+#monoxus-toast-viewport [role="dialog"] [data-close-button]:empty::before,
+#monoxus-toast-viewport [role="alertdialog"] [data-close-button]:empty::before {
     content: '×';
 }
 
-#monoxus-toast-viewport li[data-sonner-toast][data-y-position="bottom"] {
+#monoxus-toast-viewport [role="dialog"][data-y-position="bottom"],
+#monoxus-toast-viewport [role="alertdialog"][data-y-position="bottom"] {
     bottom: 0;
     top: auto;
     --lift: -1;
 }
 
-#monoxus-toast-viewport li[data-sonner-toast][data-y-position="top"] {
+#monoxus-toast-viewport [role="dialog"][data-y-position="top"],
+#monoxus-toast-viewport [role="alertdialog"][data-y-position="top"] {
     top: 0;
     bottom: auto;
     --lift: 1;
 }
 
-#monoxus-toast-viewport li[data-sonner-toast]:focus-visible {
+#monoxus-toast-viewport [role="dialog"]:focus-visible,
+#monoxus-toast-viewport [role="alertdialog"]:focus-visible {
     box-shadow: 0 0 0 2px #9333ea, 0 10px 25px -5px rgba(0, 0, 0, 0.1);
 }
 
-/* Stack Resting Transformations */
-#monoxus-toast-viewport li[data-sonner-toast] {
-    --y: translateY(calc(var(--lift, -1) * var(--gap, 14px) * var(--toasts-before, 0))) scale(var(--scale, 1));
+/* Stack Resting Transformations (Base UI CSS vars) */
+#monoxus-toast-viewport [role="dialog"],
+#monoxus-toast-viewport [role="alertdialog"] {
+    --scale: max(0.7, calc(1 - var(--toast-index, 0) * 0.05));
+    --y: translateY(calc(var(--lift, -1) * var(--gap, 14px) * var(--toast-index, 0))) scale(var(--scale));
     transform: var(--y);
+    height: var(--toast-frontmost-height, var(--toast-height, auto));
 }
 
-#monoxus-toast-viewport li[data-sonner-toast][data-expanded="false"][data-front="true"] {
-    --y: translateY(0px) scale(1);
-    transform: var(--y);
-    height: auto;
-}
-
-#monoxus-toast-viewport li[data-sonner-toast][data-expanded="false"][data-front="false"] {
-    height: var(--front-toast-height, auto);
+#monoxus-toast-viewport [role="dialog"]:not([data-expanded]),
+#monoxus-toast-viewport [role="alertdialog"]:not([data-expanded]) {
     overflow: hidden;
 }
 
-#monoxus-toast-viewport li[data-sonner-toast][data-expanded="false"][data-front="false"] > *:not([data-close-button]) {
+#monoxus-toast-viewport [role="dialog"] > [data-behind]:not([data-expanded]),
+#monoxus-toast-viewport [role="alertdialog"] > [data-behind]:not([data-expanded]) {
     opacity: 0;
     pointer-events: none;
 }
 
-/* Expanded Stack: reveal items with measured offset */
-#monoxus-toast-viewport li[data-sonner-toast][data-expanded="true"] {
-    --y: translateY(calc(var(--lift, -1) * var(--offset, 0px)));
+/* Expanded Stack: reveal items with measured offset + gap */
+#monoxus-toast-viewport [role="dialog"][data-expanded],
+#monoxus-toast-viewport [role="alertdialog"][data-expanded] {
+    --y: translateY(calc(var(--lift, -1) * (var(--toast-offset-y, 0px) + var(--gap, 14px) * var(--toast-index, 0))));
     transform: var(--y);
-    height: var(--height, auto);
+    height: var(--toast-height, auto);
+    overflow: visible;
 }
 
-/* Sonner Gap Bridge: fills the empty gap between expanded cards so hover is continuous */
-#monoxus-toast-viewport li[data-sonner-toast][data-expanded="true"]::after {
+/* Gap Bridge: fills the empty gap between expanded cards so hover is continuous */
+#monoxus-toast-viewport [role="dialog"][data-expanded]::after,
+#monoxus-toast-viewport [role="alertdialog"][data-expanded]::after {
     content: '';
     position: absolute;
     left: 0;
@@ -202,108 +223,131 @@ html, body, main {
     pointer-events: auto;
 }
 
-#monoxus-toast-viewport li[data-sonner-toast][data-expanded="true"][data-y-position="bottom"]::after {
+#monoxus-toast-viewport [role="dialog"][data-expanded][data-y-position="bottom"]::after,
+#monoxus-toast-viewport [role="alertdialog"][data-expanded][data-y-position="bottom"]::after {
     bottom: 100%;
 }
 
-#monoxus-toast-viewport li[data-sonner-toast][data-expanded="true"][data-y-position="top"]::after {
+#monoxus-toast-viewport [role="dialog"][data-expanded][data-y-position="top"]::after,
+#monoxus-toast-viewport [role="alertdialog"][data-expanded][data-y-position="top"]::after {
     top: 100%;
 }
 
-/* Active Swiping Gesture: transforms both X and Y components independently and prevents text selection */
-#monoxus-toast-viewport li[data-sonner-toast][data-swiping="true"],
-#monoxus-toast-viewport li[data-sonner-toast][data-swiped="true"] {
+/* Active Swiping Gesture: transforms both X and Y components independently */
+#monoxus-toast-viewport [role="dialog"][data-swiping],
+#monoxus-toast-viewport [role="alertdialog"][data-swiping] {
     transform: var(--y)
-               translateY(var(--swipe-amount-y, 0px))
-               translateX(var(--swipe-amount-x, 0px)) !important;
+               translateY(var(--toast-swipe-movement-y, 0px))
+               translateX(var(--toast-swipe-movement-x, 0px)) !important;
     transition: none !important;
     -webkit-user-select: none !important;
     user-select: none !important;
 }
 
-/* Directional Swipe-Out Exit Animations (matching upstream Sonner / Svelte-Sonner) */
-#monoxus-toast-viewport li[data-sonner-toast][data-swipe-out='true'] {
+/* Entrance starting style */
+#monoxus-toast-viewport [role="dialog"][data-starting-style][data-y-position="bottom"],
+#monoxus-toast-viewport [role="alertdialog"][data-starting-style][data-y-position="bottom"] {
+    opacity: 0;
+    transform: translateY(100%);
+}
+
+#monoxus-toast-viewport [role="dialog"][data-starting-style][data-y-position="top"],
+#monoxus-toast-viewport [role="alertdialog"][data-starting-style][data-y-position="top"] {
+    opacity: 0;
+    transform: translateY(-100%);
+}
+
+/* Directional Swipe-Out Exit Animations */
+#monoxus-toast-viewport [role="dialog"][data-ending-style][data-swipe-direction],
+#monoxus-toast-viewport [role="alertdialog"][data-ending-style][data-swipe-direction] {
     animation-duration: 200ms;
     animation-timing-function: ease-out;
     animation-fill-mode: forwards;
     pointer-events: none;
 }
 
-#monoxus-toast-viewport li[data-sonner-toast][data-swipe-out='true'][data-swipe-direction='left'] {
+#monoxus-toast-viewport [role="dialog"][data-ending-style][data-swipe-direction='left'],
+#monoxus-toast-viewport [role="alertdialog"][data-ending-style][data-swipe-direction='left'] {
     animation-name: swipe-out-left;
 }
 
-#monoxus-toast-viewport li[data-sonner-toast][data-swipe-out='true'][data-swipe-direction='right'] {
+#monoxus-toast-viewport [role="dialog"][data-ending-style][data-swipe-direction='right'],
+#monoxus-toast-viewport [role="alertdialog"][data-ending-style][data-swipe-direction='right'] {
     animation-name: swipe-out-right;
 }
 
-#monoxus-toast-viewport li[data-sonner-toast][data-swipe-out='true'][data-swipe-direction='up'] {
+#monoxus-toast-viewport [role="dialog"][data-ending-style][data-swipe-direction='up'],
+#monoxus-toast-viewport [role="alertdialog"][data-ending-style][data-swipe-direction='up'] {
     animation-name: swipe-out-up;
 }
 
-#monoxus-toast-viewport li[data-sonner-toast][data-swipe-out='true'][data-swipe-direction='down'] {
+#monoxus-toast-viewport [role="dialog"][data-ending-style][data-swipe-direction='down'],
+#monoxus-toast-viewport [role="alertdialog"][data-ending-style][data-swipe-direction='down'] {
     animation-name: swipe-out-down;
 }
 
 @keyframes swipe-out-left {
     from {
-        transform: var(--y) translateX(var(--swipe-amount-x, 0px));
+        transform: var(--y) translateX(var(--toast-swipe-movement-x, 0px));
         opacity: 1;
     }
     to {
-        transform: var(--y) translateX(calc(var(--swipe-amount-x, 0px) - 100%));
+        transform: var(--y) translateX(calc(var(--toast-swipe-movement-x, 0px) - 100%));
         opacity: 0;
     }
 }
 
 @keyframes swipe-out-right {
     from {
-        transform: var(--y) translateX(var(--swipe-amount-x, 0px));
+        transform: var(--y) translateX(var(--toast-swipe-movement-x, 0px));
         opacity: 1;
     }
     to {
-        transform: var(--y) translateX(calc(var(--swipe-amount-x, 0px) + 100%));
+        transform: var(--y) translateX(calc(var(--toast-swipe-movement-x, 0px) + 100%));
         opacity: 0;
     }
 }
 
 @keyframes swipe-out-up {
     from {
-        transform: var(--y) translateY(var(--swipe-amount-y, 0px));
+        transform: var(--y) translateY(var(--toast-swipe-movement-y, 0px));
         opacity: 1;
     }
     to {
-        transform: var(--y) translateY(calc(var(--swipe-amount-y, 0px) - 100%));
+        transform: var(--y) translateY(calc(var(--toast-swipe-movement-y, 0px) - 100%));
         opacity: 0;
     }
 }
 
 @keyframes swipe-out-down {
     from {
-        transform: var(--y) translateY(var(--swipe-amount-y, 0px));
+        transform: var(--y) translateY(var(--toast-swipe-movement-y, 0px));
         opacity: 1;
     }
     to {
-        transform: var(--y) translateY(calc(var(--swipe-amount-y, 0px) + 100%));
+        transform: var(--y) translateY(calc(var(--toast-swipe-movement-y, 0px) + 100%));
         opacity: 0;
     }
 }
 
 /* Dismissing State without swipe (e.g. timeout / close button) */
-#monoxus-toast-viewport li[data-sonner-toast]:not([data-swipe-out="true"])[data-y-position="bottom"][data-state="closed"] {
+#monoxus-toast-viewport [role="dialog"][data-ending-style]:not([data-swipe-direction])[data-y-position="bottom"],
+#monoxus-toast-viewport [role="alertdialog"][data-ending-style]:not([data-swipe-direction])[data-y-position="bottom"] {
     opacity: 0;
     transform: translateY(100%) scale(0.95);
     pointer-events: none;
 }
 
-#monoxus-toast-viewport li[data-sonner-toast]:not([data-swipe-out="true"])[data-y-position="top"][data-state="closed"] {
+#monoxus-toast-viewport [role="dialog"][data-ending-style]:not([data-swipe-direction])[data-y-position="top"],
+#monoxus-toast-viewport [role="alertdialog"][data-ending-style]:not([data-swipe-direction])[data-y-position="top"] {
     opacity: 0;
     transform: translateY(-100%) scale(0.95);
     pointer-events: none;
 }
 
 /* Hidden beyond limit */
-#monoxus-toast-viewport li[data-sonner-toast][data-visible="false"] {
+#monoxus-toast-viewport [role="dialog"][data-limited],
+#monoxus-toast-viewport [role="alertdialog"][data-limited] {
     opacity: 0;
     pointer-events: none;
 }
@@ -322,7 +366,7 @@ pub fn ToastPage() -> Element {
         .join(", ");
 
     rsx! {
-        style { "{SONNER_STYLE}" }
+        style { "{BASE_UI_TOAST_STYLE}" }
 
         div {
             style: "display: flex; flex-direction: column; gap: 2rem; max-width: 52rem; margin: 0 auto; padding-bottom: 5rem;",
@@ -338,12 +382,12 @@ pub fn ToastPage() -> Element {
                     }
                     span {
                         style: "font-size: 0.75rem; font-weight: 600; padding: 0.2rem 0.5rem; border-radius: 9999px; background-color: #f3e8ff; color: #7e22ce;",
-                        "Sonner Physics"
+                        "Base UI Stack"
                     }
                 }
                 p {
                     style: "margin: 0; font-size: 0.9375rem; color: #64748b; line-height: 1.5;",
-                    "Live demonstration of multi-position screen anchoring, card stacking geometry, DOM height measurement (ResizeObserver), hover expand/collapse, hotkey F8 landmark focus, and directional swipe gestures with spring damping."
+                    "Live demonstration of multi-position screen anchoring, card stacking geometry, DOM height measurement (ResizeObserver), hover expand/collapse, hotkey F6 landmark focus toggling, and directional swipe gestures with spring damping."
                 }
             }
 
@@ -575,7 +619,7 @@ pub fn ToastPage() -> Element {
                     li { "Position Anchor: Select any of the 6 screen placement positions. Cards dynamically pivot and stack towards the screen interior." }
                     li { "Directional Swipe: Dragging towards allowed directions dismisses the card; dragging against allowed directions encounters spring damping resistance." }
                     li { "Stacking & Hover Expand: Click 'Dispatch 3 Stacked Toasts', then hover over cards. Notice continuous cursor traversal without flicker." }
-                    li { "Hotkey F8: Press F8 anywhere on the page to jump focus directly to the landmark notification region." }
+                    li { "Hotkey F6: Press F6 anywhere on the page to toggle focus into the landmark notification region and back." }
                 }
             }
         }

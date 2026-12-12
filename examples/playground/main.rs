@@ -499,7 +499,13 @@ pub fn App() -> Element {
                                 ComponentPage::RadioGroup => "nav-radio-group",
                                 _ => "",
                             };
-                            let legacy_id = format!("nav-link-{}", page.title().to_lowercase().replace(' ', "-").replace('(', "").replace(')', ""));
+                            let legacy_id = format!(
+                                "nav-link-{}",
+                                page.title()
+                                    .to_lowercase()
+                                    .replace(' ', "-")
+                                    .replace(['(', ')'], "")
+                            );
                             let primary_id = if !page_id.is_empty() {
                                 page_id.to_string()
                             } else {

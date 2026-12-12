@@ -3,13 +3,16 @@ use serde::{Deserialize, Serialize};
 use ui_sdk::foundation::shared::Orientation;
 
 pub use ui_sdk::navigation_menu::types::{
-    NAVIGATION_MENU_CLOSE_GRACE_MS, NAVIGATION_MENU_DEFAULT_DELAY_MS,
-    NAVIGATION_MENU_DEFAULT_SKIP_DELAY_MS, NAVIGATION_MENU_GEOMETRY_NAMESPACE,
-    NAVIGATION_MENU_PARTS, NAVIGATION_MENU_POINTER_CLICK_GUARD_MS, NavigationMenuActivationMode,
-    NavigationMenuConfig, NavigationMenuFocusProxySide, NavigationMenuIndicatorPosition,
-    NavigationMenuIndicatorState, NavigationMenuLinkSelectDetail, NavigationMenuLinkSelectEvent,
-    NavigationMenuMotion, NavigationMenuOutsideBehavior, NavigationMenuPart,
-    NavigationMenuTriggerPosition, NavigationMenuViewportSize,
+    NAVIGATION_MENU_CLOSE_GRACE_MS, NAVIGATION_MENU_DEFAULT_CLOSE_DELAY_MS,
+    NAVIGATION_MENU_DEFAULT_DELAY_MS, NAVIGATION_MENU_DEFAULT_SKIP_DELAY_MS,
+    NAVIGATION_MENU_GEOMETRY_NAMESPACE, NAVIGATION_MENU_LINK_DEFAULT_CLOSE_ON_CLICK,
+    NAVIGATION_MENU_PARTS, NAVIGATION_MENU_POINTER_CLICK_GUARD_MS, NavigationMenuActivationDirection,
+    NavigationMenuActivationMode, NavigationMenuConfig, NavigationMenuFocusProxySide,
+    NavigationMenuIndicatorPosition, NavigationMenuIndicatorState, NavigationMenuLinkSelectDetail,
+    NavigationMenuLinkSelectEvent, NavigationMenuMotion, NavigationMenuOpenChangeReason,
+    NavigationMenuOutsideBehavior, NavigationMenuPart, NavigationMenuPopupSize,
+    NavigationMenuPopupSizeMode, NavigationMenuTransitionStatus, NavigationMenuTriggerPosition,
+    NavigationMenuViewportSize, PATIENT_CLICK_THRESHOLD_MS,
 };
 
 // [KEEP-MONOXUS-BRAND] Legacy Radix compatibility prefix and dual `--monoxus-*`/`--radix-*` geometry vars.

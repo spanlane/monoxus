@@ -246,11 +246,10 @@ fn test_pin_input_cell_drop_unregisters_live_index_and_id() {
         rsx! {}
     }
 
+    type ReindexControls = Rc<RefCell<Option<(Signal<usize>, Signal<String>, Signal<bool>)>>>;
+
     #[component]
-    fn ReindexHost(
-        runtime_holder: RuntimeHolder,
-        controls: Rc<RefCell<Option<(Signal<usize>, Signal<String>, Signal<bool>)>>>,
-    ) -> Element {
+    fn ReindexHost(runtime_holder: RuntimeHolder, controls: ReindexControls) -> Element {
         let idx = use_signal(|| 0usize);
         let id = use_signal(|| "cell-initial".to_string());
         let mounted = use_signal(|| true);

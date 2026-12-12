@@ -259,10 +259,12 @@ fn fm_aid_4_per_vdom_stable_id_sequence_determinism() {
     assert_eq!(first_run[1], ("id-1".to_string(), "monoxus-1".to_string()));
     assert_eq!(first_run[2], ("id-2".to_string(), "monoxus-2".to_string()));
 
+    type OptionalIdSignalSlot = Rc<RefCell<Option<Signal<Option<Cow<'static, str>>>>>>;
+
     // Verify `Some` <-> `None` prop transitions keep the initial fallback ID stable.
     #[derive(Clone, PartialEq, Props)]
     struct ToggleProbeProps {
-        signal_slot: Rc<RefCell<Option<Signal<Option<Cow<'static, str>>>>>>,
+        signal_slot: OptionalIdSignalSlot,
         observed: Rc<RefCell<Vec<String>>>,
     }
 
@@ -434,12 +436,11 @@ mod native_auto_id_tests {
         let base = harness.base();
         let mut ids = Vec::new();
         for node_id in node_ids {
-            if let Some(node) = base.get_node(node_id) {
-                if let Some(id_val) = node.attr(blitz_dom::local_name!("id")) {
-                    if !id_val.is_empty() {
-                        ids.push(id_val.to_string());
-                    }
-                }
+            if let Some(node) = base.get_node(node_id)
+                && let Some(id_val) = node.attr(blitz_dom::local_name!("id"))
+                && !id_val.is_empty()
+            {
+                ids.push(id_val.to_string());
             }
         }
         ids

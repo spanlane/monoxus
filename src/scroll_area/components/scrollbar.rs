@@ -120,11 +120,7 @@ fn stop_drag_guards(
     doc_move_guard: &Rc<RefCell<DocumentPointerStreamGuard>>,
     doc_up_guard: &Rc<RefCell<WatcherGuard>>,
 ) {
-    std::mem::replace(
-        &mut *doc_move_guard.borrow_mut(),
-        DocumentPointerStreamGuard::noop(),
-    )
-    .stop();
+    std::mem::take(&mut *doc_move_guard.borrow_mut()).stop();
     std::mem::replace(&mut *doc_up_guard.borrow_mut(), WatcherGuard::noop()).stop();
 }
 
@@ -405,7 +401,6 @@ pub fn ScrollAreaScrollbar(props: ScrollAreaScrollbarProps) -> Element {
         let captured_pid = Rc::clone(&captured_pid);
         let doc_move_guard = Rc::clone(&doc_move_guard);
         let doc_up_guard = Rc::clone(&doc_up_guard);
-        let is_dragging = is_dragging;
         let mut runtime = ctx.runtime;
         let type_sig = ctx.r#type;
         let scroll_hide_delay_sig = ctx.scroll_hide_delay;

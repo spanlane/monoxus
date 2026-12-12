@@ -1,8 +1,33 @@
 // [KEEP-MONOXUS-BRAND] Re-exports `ui_sdk::toast::types::*` with single type identity
-// (so `ToastConfig.class_names` and `ToastClassNames` are identical types) while preserving
-// Monoxus's Tailwind default class presets via explicit constructor helpers.
+// (so `ToastConfig.class_names` and `ToastClassNames` are identical types) while providing
+// explicit opt-in Sonner defaults and Monoxus Tailwind default class presets.
+
+use core::time::Duration;
 
 pub use ui_sdk::toast::types::*;
+
+/// Default auto-dismiss duration (`4000ms`) for Sonner compatibility mode.
+pub const SONNER_DEFAULT_DURATION: Duration = Duration::from_millis(4000);
+/// Default landmark focus hotkey (`"F8"`) for Sonner compatibility mode.
+pub const SONNER_DEFAULT_HOTKEY: &str = "F8";
+/// Default swipe dismissal distance threshold (`45.0px`) for Sonner compatibility mode.
+pub const SONNER_DEFAULT_SWIPE_THRESHOLD: f64 = 45.0;
+/// Default `ToastAction` auto-dismiss behavior (`true`) for Sonner compatibility mode.
+pub const SONNER_DEFAULT_AUTO_DISMISS: bool = true;
+
+/// Returns a [`ToastConfig`] initialized with upstream Sonner defaults
+/// (`duration = 4000ms`, `hotkey = "F8"`, `swipe_threshold = 45.0`,
+/// `container_aria_label = "Notifications ({hotkey})"`, position-derived `swipe_directions`).
+pub fn sonner_default_toast_config() -> ToastConfig {
+    ToastConfig {
+        duration: SONNER_DEFAULT_DURATION,
+        hotkey: SONNER_DEFAULT_HOTKEY.to_string(),
+        swipe_threshold: SONNER_DEFAULT_SWIPE_THRESHOLD,
+        container_aria_label: "Notifications ({hotkey})".to_string(),
+        swipe_directions: None,
+        ..ToastConfig::default()
+    }
+}
 
 /// Returns the Monoxus Tailwind default slot classes for toast components.
 pub fn monoxus_default_toast_class_names() -> ToastClassNames {
@@ -51,7 +76,6 @@ mod tests {
     #[test]
     fn toast_class_names_shares_single_type_identity_with_toast_config_and_preserves_monoxus_preset()
      {
-        // Single type identity: ToastClassNames can be placed directly in ToastConfig literals.
         let headless_cfg = ToastConfig {
             class_names: ToastClassNames::default(),
             ..ToastConfig::default()
@@ -71,5 +95,15 @@ mod tests {
             monoxus_cfg.class_names.success.as_deref(),
             Some("border-emerald-800")
         );
+    }
+
+    #[test]
+    fn sonner_default_toast_config_preserves_sonner_defaults() {
+        let cfg = sonner_default_toast_config();
+        assert_eq!(cfg.duration, Duration::from_millis(4000));
+        assert_eq!(cfg.hotkey, "F8");
+        assert_eq!(cfg.swipe_threshold, 45.0);
+        assert_eq!(cfg.container_aria_label, "Notifications ({hotkey})");
+        assert_eq!(cfg.swipe_directions, None);
     }
 }

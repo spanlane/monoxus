@@ -8,14 +8,8 @@ pub use ui_sdk::aspect_ratio::{
     ASPECT_RATIO_ROOT_STYLE, ASPECT_RATIO_WRAPPER_STYLE, normalize_aspect_ratio, root_style,
 };
 
-#[derive(Clone, Copy, Debug, PartialEq, serde::Serialize, serde::Deserialize)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, serde::Serialize, serde::Deserialize)]
 pub struct AspectRatio(ui_sdk::aspect_ratio::AspectRatio);
-
-impl Default for AspectRatio {
-    fn default() -> Self {
-        Self(ui_sdk::aspect_ratio::AspectRatio::default())
-    }
-}
 
 impl AspectRatio {
     pub const fn new(ratio: f64) -> Self {

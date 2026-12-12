@@ -64,9 +64,7 @@ impl SelectRuntime {
 
         let query = {
             let mut buf = ta_sig.write();
-            let Some(q) = buf.push_query_char(ch, effective_ms_u64) else {
-                return None;
-            };
+            let q = buf.push_query_char(ch, effective_ms_u64)?;
             q.to_owned()
         };
 

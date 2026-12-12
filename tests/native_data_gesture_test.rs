@@ -236,63 +236,71 @@ fn test_native_toast_swipe_dismiss_gesture() {
     );
 
     // Initial state: no toasts active
+    let toast_card_sel = "#monoxus-toast-viewport [role=\"dialog\"]";
     assert!(
-        harness.query("li[data-sonner-toast]").is_none(),
+        harness.query(toast_card_sel).is_none(),
         "No toasts should be mounted initially"
     );
 
     // b. Click #dispatch-info to dispatch a toast with standard duration (so it does not auto-close early)
     click_and_pump(&mut harness, "#dispatch-info");
+    advance_frame_and_pump(&mut harness, 0.02);
 
-    // c. Assert toast mounts with data-state="open" and non-empty rect
+    // c. Assert toast mounts active (no data-ending-style) and non-empty rect
     assert!(
-        harness.query("#monoxus-toast-viewport li").is_some(),
+        harness.query(toast_card_sel).is_some(),
         "Toast item should mount after #dispatch-info click"
     );
-    assert_rect_non_empty(&harness, "#monoxus-toast-viewport li");
+    assert_rect_non_empty(&harness, toast_card_sel);
     assert_eq!(
-        harness
-            .attr("#monoxus-toast-viewport li", "data-state")
-            .as_deref(),
-        Some("open"),
-        "Active toast should have data-state='open'"
+        harness.attr(toast_card_sel, "data-ending-style").as_deref(),
+        None,
+        "Active toast should not have data-ending-style"
+    );
+    assert_eq!(
+        harness.attr(toast_card_sel, "data-sonner-toast"),
+        None,
+        "Base UI toast must not emit data-sonner-toast"
     );
 
     // d. Query toast layout rect
-    let rect = harness.layout_rect("#monoxus-toast-viewport li");
+    let rect = harness.layout_rect(toast_card_sel);
     assert!(
         rect.width > 0.0 && rect.height > 0.0,
         "Toast should have non-empty rect"
     );
 
-    // e. Synthesize real pointer drag exceeding 45px swipe threshold:
+    // e. Synthesize real pointer drag exceeding 40px swipe threshold:
     harness.mouse_down_at(rect.x + 20.0, rect.y + 20.0);
     harness.move_mouse_to(rect.x + 100.0, rect.y + 20.0);
     harness.pump();
 
-    // Assert transient attributes:
+    // Assert transient presence-only data-swiping="" and live data-swipe-direction="right":
+    assert_eq!(
+        harness.attr(toast_card_sel, "data-swiping").as_deref(),
+        Some(""),
+        "Toast should reflect presence-only data-swiping while actively dragging"
+    );
     assert_eq!(
         harness
-            .attr("#monoxus-toast-viewport li", "data-swiping")
+            .attr(toast_card_sel, "data-swipe-direction")
             .as_deref(),
-        Some("true"),
-        "Toast should reflect data-swiping='true' while actively dragging"
+        Some("right"),
+        "Toast should publish live data-swipe-direction='right' while dragging"
     );
 
     harness.mouse_up_at(rect.x + 100.0, rect.y + 20.0);
     harness.pump();
 
-    // Assert swipe out attributes:
+    // Assert swipe-out exit attributes:
     assert_eq!(
-        harness
-            .attr("#monoxus-toast-viewport li", "data-swipe-out")
-            .as_deref(),
-        Some("true"),
-        "Toast should reflect data-swipe-out='true' after release exceeding threshold"
+        harness.attr(toast_card_sel, "data-ending-style").as_deref(),
+        Some(""),
+        "Toast should reflect data-ending-style after release exceeding threshold"
     );
     assert_eq!(
         harness
-            .attr("#monoxus-toast-viewport li", "data-swipe-direction")
+            .attr(toast_card_sel, "data-swipe-direction")
             .as_deref(),
         Some("right"),
         "Toast should reflect data-swipe-direction='right'"
@@ -303,7 +311,7 @@ fn test_native_toast_swipe_dismiss_gesture() {
 
     // Assert toast is unmounted from #monoxus-toast-viewport
     assert!(
-        harness.query("#monoxus-toast-viewport li").is_none(),
+        harness.query(toast_card_sel).is_none(),
         "Toast should be unmounted from #monoxus-toast-viewport after swipe dismissal"
     );
 }
@@ -344,18 +352,17 @@ fn test_native_toast_timer_auto_close_lifecycle() {
     }
     harness.pump();
 
-    // c. Assert toast mounts with data-state="open"
+    // c. Assert toast mounts active
+    let toast_card_sel = "#monoxus-toast-viewport [role=\"dialog\"]";
     assert!(
-        harness.query("#monoxus-toast-viewport li").is_some(),
+        harness.query(toast_card_sel).is_some(),
         "Timer toast should mount"
     );
-    assert_rect_non_empty(&harness, "#monoxus-toast-viewport li");
+    assert_rect_non_empty(&harness, toast_card_sel);
     assert_eq!(
-        harness
-            .attr("#monoxus-toast-viewport li", "data-state")
-            .as_deref(),
-        Some("open"),
-        "Timer toast should initially have data-state='open'"
+        harness.attr(toast_card_sel, "data-ending-style").as_deref(),
+        None,
+        "Timer toast should initially not have data-ending-style"
     );
 
     // d. Advance virtual frame past timer duration (60ms) and exit transition (350ms)
@@ -364,7 +371,7 @@ fn test_native_toast_timer_auto_close_lifecycle() {
 
     // e. Assert toast is automatically evicted from DOM without any pointer interaction
     assert!(
-        harness.query("#monoxus-toast-viewport li").is_none(),
+        harness.query(toast_card_sel).is_none(),
         "Timer toast should be automatically evicted after duration expires"
     );
 }
@@ -1034,14 +1041,14 @@ fn test_native_toast_pointer_capture_out_of_bounds_release_button_guard_and_lost
     harness.pump();
     advance_frame_and_pump(&mut harness, 0.02);
 
-    let toast_sel = "#monoxus-toast-viewport li";
+    let toast_sel = "#monoxus-toast-viewport [role=\"dialog\"]";
     assert!(harness.query(toast_sel).is_some(), "Toast must mount");
     let toast_nid = harness.node(toast_sel);
 
     // -------------------------------------------------------------------------
     // Part A: Interactive <button> child guard (ToastAction button)
     // -------------------------------------------------------------------------
-    let action_sel = "#monoxus-toast-viewport li button[aria-label=\"Undo action\"]";
+    let action_sel = "#monoxus-toast-viewport [role=\"dialog\"] button[aria-label=\"Undo action\"]";
     assert!(
         harness.query(action_sel).is_some(),
         "ToastAction button must be mounted"
@@ -1060,14 +1067,14 @@ fn test_native_toast_pointer_capture_out_of_bounds_release_button_guard_and_lost
     );
     assert!(
         !harness.base().has_pointer_capture(toast_nid, mouse_pid),
-        "Toast <li> must NOT acquire pointer capture when pressing a descendant <button>"
+        "Toast root must NOT acquire pointer capture when pressing a descendant <button>"
     );
     // Release outside the button so click does not dismiss toast
     harness.mouse_up_at(10.0, 10.0);
     harness.pump();
     assert_eq!(
-        harness.attr(toast_sel, "data-state").as_deref(),
-        Some("open")
+        harness.attr(toast_sel, "data-ending-style").as_deref(),
+        None
     );
 
     // -------------------------------------------------------------------------
@@ -1081,13 +1088,13 @@ fn test_native_toast_pointer_capture_out_of_bounds_release_button_guard_and_lost
     harness.pump();
     assert!(
         harness.base().has_pointer_capture(toast_nid, mouse_pid),
-        "Toast <li> must acquire native W3C pointer capture on pointerdown"
+        "Toast root must acquire native W3C pointer capture on pointerdown"
     );
 
     drag_move_to(&mut harness, start_x + 30.0, start_y);
     assert_eq!(
         harness.attr(toast_sel, "data-swiping").as_deref(),
-        Some("true"),
+        Some(""),
         "Toast must enter swiping state during captured drag"
     );
 
@@ -1106,14 +1113,9 @@ fn test_native_toast_pointer_capture_out_of_bounds_release_button_guard_and_lost
         "lostpointercapture must cancel active swipe and clear data-swiping"
     );
     assert_eq!(
-        harness.attr(toast_sel, "data-swipe-out").as_deref(),
-        Some("false"),
+        harness.attr(toast_sel, "data-ending-style").as_deref(),
+        None,
         "lostpointercapture must snap back instead of dismissing"
-    );
-    assert_eq!(
-        harness.attr(toast_sel, "data-state").as_deref(),
-        Some("open"),
-        "Toast must remain open after lostpointercapture snap-back"
     );
     {
         let _guard = dioxus::core::RuntimeGuard::new(harness.doc.vdom.runtime());
@@ -1148,16 +1150,20 @@ fn test_native_toast_pointer_capture_out_of_bounds_release_button_guard_and_lost
     drag_move_to(&mut harness, out_x, out_y);
     assert_eq!(
         harness.attr(toast_sel, "data-swiping").as_deref(),
-        Some("true")
+        Some("")
     );
 
     harness.mouse_up_at(out_x, out_y);
     harness.pump();
 
     assert_eq!(
-        harness.attr(toast_sel, "data-swipe-out").as_deref(),
-        Some("true"),
+        harness.attr(toast_sel, "data-ending-style").as_deref(),
+        Some(""),
         "Out-of-bounds pointerup under pointer capture must finalize swipe-out dismissal"
+    );
+    assert_eq!(
+        harness.attr(toast_sel, "data-swipe-direction").as_deref(),
+        Some("right")
     );
     assert!(
         !harness.base().has_pointer_capture(toast_nid, mouse_pid),
@@ -1203,17 +1209,21 @@ fn test_native_toast_stack_collapsed_clamp_hover_expand_gap_bridge_and_timer_pau
     click_and_pump(&mut harness, "#dispatch-stack-3");
     advance_frame_and_pump(&mut harness, 0.4);
 
-    let sel0 = "#monoxus-toast-viewport li[data-index=\"0\"]";
-    let sel1 = "#monoxus-toast-viewport li[data-index=\"1\"]";
-    let sel2 = "#monoxus-toast-viewport li[data-index=\"2\"]";
+    let (id0, id1, id2) = {
+        let _guard = dioxus::core::RuntimeGuard::new(harness.doc.vdom.runtime());
+        let store = TOAST_STORE.read();
+        (store.toasts[0].id, store.toasts[1].id, store.toasts[2].id)
+    };
+    let sel0 = format!("#monoxus-toast-{}", id0.0);
+    let sel1 = format!("#monoxus-toast-{}", id1.0);
+    let sel2 = format!("#monoxus-toast-{}", id2.0);
 
-    assert!(harness.query(sel0).is_some(), "Front toast must mount");
-    assert!(harness.query(sel1).is_some(), "Middle toast must mount");
-    assert!(harness.query(sel2).is_some(), "Back toast must mount");
+    assert!(harness.query(&sel0).is_some(), "Front toast must mount");
+    assert!(harness.query(&sel1).is_some(), "Middle toast must mount");
+    assert!(harness.query(&sel2).is_some(), "Back toast must mount");
 
     // Verify default [data-close-button] has visible 24x24 clickable geometry
-    let close_rect =
-        harness.layout_rect("#monoxus-toast-viewport li[data-index=\"0\"] [data-close-button]");
+    let close_rect = harness.layout_rect(&format!("{sel0} [data-close-button]"));
     assert!(
         (close_rect.width - 24.0).abs() <= 1.0 && (close_rect.height - 24.0).abs() <= 1.0,
         "Default [data-close-button] must render at 24x24px, got {}x{}",
@@ -1221,21 +1231,19 @@ fn test_native_toast_stack_collapsed_clamp_hover_expand_gap_bridge_and_timer_pau
         close_rect.height
     );
 
-    // Verify --front-toast-height, --gap, --width published on <ol>
+    // Verify --toast-frontmost-height published on Base UI viewport
     let vp_style = harness
         .attr("#monoxus-toast-viewport", "style")
         .unwrap_or_default();
     assert!(
-        vp_style.contains("--front-toast-height:"),
-        "Viewport must publish --front-toast-height after mount measurement, got: {vp_style}"
+        vp_style.contains("--toast-frontmost-height:"),
+        "Viewport must publish --toast-frontmost-height after mount measurement, got: {vp_style}"
     );
-    assert!(vp_style.contains("--gap: 14px;"));
-    assert!(vp_style.contains("--width: 356px;"));
 
-    // Verify collapsed back cards are clamped to --front-toast-height and scaled by (1 - 0.05 * idx)
-    let r0_col = harness.layout_rect(sel0);
-    let r1_col = harness.layout_rect(sel1);
-    let r2_col = harness.layout_rect(sel2);
+    // Verify collapsed back cards are clamped to --toast-frontmost-height and scaled by (1 - 0.05 * idx)
+    let r0_col = harness.layout_rect(&sel0);
+    let r1_col = harness.layout_rect(&sel1);
+    let r2_col = harness.layout_rect(&sel2);
     assert!(
         r0_col.height > 30.0,
         "Front card must have real measured height"
@@ -1243,7 +1251,7 @@ fn test_native_toast_stack_collapsed_clamp_hover_expand_gap_bridge_and_timer_pau
     assert!(
         (r1_col.height - r0_col.height * 0.95).abs() <= 1.5
             && (r2_col.height - r0_col.height * 0.90).abs() <= 1.5,
-        "Collapsed back cards must clamp to --front-toast-height ({}) with stack scale (0.95 / 0.90): got r1={}, r2={}",
+        "Collapsed back cards must clamp to --toast-frontmost-height ({}) with stack scale (0.95 / 0.90): got r1={}, r2={}",
         r0_col.height,
         r1_col.height,
         r2_col.height
@@ -1265,8 +1273,8 @@ fn test_native_toast_stack_collapsed_clamp_hover_expand_gap_bridge_and_timer_pau
         harness
             .attr("#monoxus-toast-viewport", "data-expanded")
             .as_deref(),
-        Some("true"),
-        "Hovering toast stack must set data-expanded='true'"
+        Some(""),
+        "Hovering toast stack must set presence-only data-expanded"
     );
     {
         let _guard = dioxus::core::RuntimeGuard::new(harness.doc.vdom.runtime());
@@ -1288,9 +1296,9 @@ fn test_native_toast_stack_collapsed_clamp_hover_expand_gap_bridge_and_timer_pau
     }
 
     // Verify expanded cards have non-overlapping visual screen intervals separated by ~14px gap
-    let (top0, bot0) = visual_y_bounds(&harness, sel0);
-    let (top1, bot1) = visual_y_bounds(&harness, sel1);
-    let (top2, bot2) = visual_y_bounds(&harness, sel2);
+    let (top0, bot0) = visual_y_bounds(&harness, &sel0);
+    let (top1, bot1) = visual_y_bounds(&harness, &sel1);
+    let (top2, bot2) = visual_y_bounds(&harness, &sel2);
 
     assert!(
         bot1 <= top0 + 1.0,
@@ -1310,11 +1318,11 @@ fn test_native_toast_stack_collapsed_clamp_hover_expand_gap_bridge_and_timer_pau
     // Move pointer into the middle of the 14px gap between card 0 and card 1 ->
     // ::after gap-bridge must hit-test as card 0 and keep hover active so stack does NOT collapse
     let gap_mid_y = (top0 + bot1) * 0.5;
-    let card0_node = harness.node(sel0);
+    let card0_node = harness.node(&sel0);
     assert_eq!(
         harness.base().element_from_point(cx, gap_mid_y),
         Some(card0_node),
-        "Blitz Stylo/Taffy ::after pseudo-element gap-bridge must hit-test to front toast <li> at gap midpoint ({cx}, {gap_mid_y})"
+        "Blitz Stylo/Taffy ::after pseudo-element gap-bridge must hit-test to front toast root at gap midpoint ({cx}, {gap_mid_y})"
     );
     harness.move_mouse_to(cx, gap_mid_y);
     harness.pump();
@@ -1324,7 +1332,7 @@ fn test_native_toast_stack_collapsed_clamp_hover_expand_gap_bridge_and_timer_pau
         harness
             .attr("#monoxus-toast-viewport", "data-expanded")
             .as_deref(),
-        Some("true"),
+        Some(""),
         "Expanded ::after gap-bridge must keep stack expanded when pointer traverses inter-card gap (y={gap_mid_y})"
     );
 
@@ -1337,7 +1345,7 @@ fn test_native_toast_stack_collapsed_clamp_hover_expand_gap_bridge_and_timer_pau
         harness
             .attr("#monoxus-toast-viewport", "data-expanded")
             .as_deref(),
-        Some("false"),
+        None,
         "Moving pointer outside viewport must collapse stack"
     );
     {
@@ -1436,8 +1444,8 @@ fn test_native_toast_loading_and_non_dismissible_swipe_immunity() {
 
     let loading_sel = format!("#monoxus-toast-{}", loading_id.0);
     assert_eq!(
-        harness.attr(&loading_sel, "data-dismissible").as_deref(),
-        Some("false")
+        harness.attr(&loading_sel, "data-type").as_deref(),
+        Some("loading")
     );
     assert!(
         harness
@@ -1463,8 +1471,8 @@ fn test_native_toast_loading_and_non_dismissible_swipe_immunity() {
         "Loading toast must remain mounted after attempted swipe"
     );
     assert_eq!(
-        harness.attr(&loading_sel, "data-state").as_deref(),
-        Some("open")
+        harness.attr(&loading_sel, "data-ending-style").as_deref(),
+        None
     );
 
     // 2. dismissible: Some(false) must also ignore pointer swipe and omit close button
@@ -1484,10 +1492,6 @@ fn test_native_toast_loading_and_non_dismissible_swipe_immunity() {
     advance_frame_and_pump(&mut harness, 0.02);
 
     let locked_sel = format!("#monoxus-toast-{}", locked_id.0);
-    assert_eq!(
-        harness.attr(&locked_sel, "data-dismissible").as_deref(),
-        Some("false")
-    );
     assert!(
         harness
             .query(&format!("{locked_sel} [data-close-button]"))
@@ -1508,15 +1512,15 @@ fn test_native_toast_loading_and_non_dismissible_swipe_immunity() {
     harness.pump();
     advance_frame_and_pump(&mut harness, 0.3);
     assert_eq!(
-        harness.attr(&locked_sel, "data-state").as_deref(),
-        Some("open")
+        harness.attr(&locked_sel, "data-ending-style").as_deref(),
+        None
     );
 }
 
-/// Test 11: Global `F8` landmark hotkey focus, `Escape` targeted & frontmost dismissal,
+/// Test 11: Global `F6` landmark hotkey focus, `Escape` targeted & frontmost dismissal,
 /// and focus restoration to `#monoxus-toast-viewport`.
 #[test]
-fn test_native_toast_f8_landmark_focus_and_escape_dismissal() {
+fn test_native_toast_f6_landmark_focus_and_escape_dismissal() {
     let _lock = NATIVE_TEST_LOCK.lock().unwrap_or_else(|e| e.into_inner());
 
     let mut harness = mount_native_scenario(playground_toast::ToastPage);
@@ -1529,6 +1533,7 @@ fn test_native_toast_f8_landmark_focus_and_escape_dismissal() {
         let mut store = TOAST_STORE.write();
         store.toasts.clear();
         store.toast_heights.clear();
+        store.config = monoxus::toast::ToastConfig::default();
         drop(store);
         let b = toast::message(
             "Older toast",
@@ -1554,37 +1559,37 @@ fn test_native_toast_f8_landmark_focus_and_escape_dismissal() {
     send_key_and_pump(&mut harness, Key::Named(NamedKey::Escape), Code::Escape);
     assert_eq!(
         harness
-            .attr(&format!("#monoxus-toast-{}", id_front.0), "data-state")
+            .attr(&format!("#monoxus-toast-{}", id_front.0), "data-ending-style")
             .as_deref(),
-        Some("open"),
+        None,
         "Escape outside viewport must never intercept or dismiss toasts"
     );
 
-    // 2. Pressing F8 focuses #monoxus-toast-viewport and expands/pauses the stack
-    send_key_and_pump(&mut harness, Key::Named(NamedKey::F8), Code::F8);
+    // 2. Pressing F6 focuses #monoxus-toast-viewport and expands/pauses the stack
+    send_key_and_pump(&mut harness, Key::Named(NamedKey::F6), Code::F6);
     assert_native_focus_id(&harness, "#monoxus-toast-viewport");
     assert_eq!(
         harness
             .attr("#monoxus-toast-viewport", "data-expanded")
             .as_deref(),
-        Some("true"),
-        "Focusing viewport via F8 must expand stack"
+        Some(""),
+        "Focusing viewport via F6 must expand stack"
     );
 
     // 3. Pressing Escape on #monoxus-toast-viewport dismisses ONLY frontmost toast (id_front)
     send_key_and_pump(&mut harness, Key::Named(NamedKey::Escape), Code::Escape);
     assert_eq!(
         harness
-            .attr(&format!("#monoxus-toast-{}", id_front.0), "data-state")
+            .attr(&format!("#monoxus-toast-{}", id_front.0), "data-ending-style")
             .as_deref(),
-        Some("closed"),
+        Some(""),
         "Escape on viewport must dismiss frontmost active toast"
     );
     assert_eq!(
         harness
-            .attr(&format!("#monoxus-toast-{}", id_back.0), "data-state")
+            .attr(&format!("#monoxus-toast-{}", id_back.0), "data-ending-style")
             .as_deref(),
-        Some("open"),
+        None,
         "Escape on viewport must leave older toasts open"
     );
     advance_frame_and_pump(&mut harness, 0.4);
@@ -1611,6 +1616,7 @@ fn test_native_toast_f8_landmark_focus_and_escape_dismissal() {
     };
     harness.pump();
     advance_frame_and_pump(&mut harness, 0.02);
+    advance_frame_and_pump(&mut harness, 0.40);
 
     let mid_sel = format!("#monoxus-toast-{}", id_mid.0);
     focus_node(&mut harness, &mid_sel);
@@ -1618,22 +1624,22 @@ fn test_native_toast_f8_landmark_focus_and_escape_dismissal() {
 
     send_key_and_pump(&mut harness, Key::Named(NamedKey::Escape), Code::Escape);
     assert_eq!(
-        harness.attr(&mid_sel, "data-state").as_deref(),
-        Some("closed"),
+        harness.attr(&mid_sel, "data-ending-style").as_deref(),
+        Some(""),
         "Escape on focused toast card must dismiss that specific card"
     );
     assert_eq!(
         harness
-            .attr(&format!("#monoxus-toast-{}", id_top.0), "data-state")
+            .attr(&format!("#monoxus-toast-{}", id_top.0), "data-ending-style")
             .as_deref(),
-        Some("open"),
+        None,
         "Front toast must remain open when Escape targeted middle card"
     );
     assert_eq!(
         harness
-            .attr(&format!("#monoxus-toast-{}", id_back.0), "data-state")
+            .attr(&format!("#monoxus-toast-{}", id_back.0), "data-ending-style")
             .as_deref(),
-        Some("open"),
+        None,
         "Back toast must remain open when Escape targeted middle card"
     );
     assert_native_focus_id(&harness, "#monoxus-toast-viewport");
@@ -1644,9 +1650,9 @@ fn test_native_toast_f8_landmark_focus_and_escape_dismissal() {
     click_and_pump(&mut harness, &top_close_sel);
     assert_eq!(
         harness
-            .attr(&format!("#monoxus-toast-{}", id_top.0), "data-state")
+            .attr(&format!("#monoxus-toast-{}", id_top.0), "data-ending-style")
             .as_deref(),
-        Some("closed")
+        Some("")
     );
     assert_native_focus_id(&harness, "#monoxus-toast-viewport");
 }
@@ -1772,7 +1778,7 @@ fn test_native_toast_three_card_distinct_heights_collapsed_clamp_and_hover_expan
     };
     harness.pump();
     advance_frame_and_pump(&mut harness, 0.05);
-    advance_frame_and_pump(&mut harness, 0.05);
+    advance_frame_and_pump(&mut harness, 0.40);
 
     let sel_short = format!("#monoxus-toast-{}", id_short.0);
     let sel_mid = format!("#monoxus-toast-{}", id_mid.0);
@@ -1780,14 +1786,15 @@ fn test_native_toast_three_card_distinct_heights_collapsed_clamp_and_hover_expan
 
     for sel in [&sel_short, &sel_mid, &sel_tall] {
         assert_eq!(
-            harness.attr(sel, "data-mounted").as_deref(),
-            Some("true"),
-            "{sel} must publish data-mounted='true' after mount"
+            harness.attr(sel, "data-starting-style").as_deref(),
+            None,
+            "{sel} must clear data-starting-style after mount frame"
         );
         let style = harness.attr(sel, "style").unwrap_or_default();
         assert!(
-            style.contains("--swipe-amount-x: 0px; --swipe-amount-y: 0px; --drag-offset: 0px;"),
-            "{sel} must unconditionally publish zeroed swipe CSS variables, got: {style}"
+            style.contains("--toast-swipe-movement-x: 0px;")
+                && style.contains("--toast-swipe-movement-y: 0px;"),
+            "{sel} must unconditionally publish zeroed Base UI swipe CSS variables, got: {style}"
         );
     }
 
@@ -1977,8 +1984,8 @@ fn test_native_toast_in_place_content_update_remeasures_clamped_and_front_height
         .attr("#monoxus-toast-viewport", "style")
         .unwrap_or_default();
     assert!(
-        vp_style.contains(&format!("--front-toast-height: {h_front_after}px;")),
-        "Viewport must publish updated --front-toast-height: {h_front_after}px, got: {vp_style}"
+        vp_style.contains(&format!("--toast-frontmost-height: {h_front_after}px;")),
+        "Viewport must publish updated --toast-frontmost-height: {h_front_after}px, got: {vp_style}"
     );
     let front_rect = harness.layout_rect(&sel_front);
     let back_rect = harness.layout_rect(&sel_back);
@@ -2020,7 +2027,8 @@ fn test_native_toast_pointer_snapback_loading_click_and_clear_all_focus_hover_re
         )
     };
     harness.pump();
-    advance_frame_and_pump(&mut harness, 0.05);
+    advance_frame_and_pump(&mut harness, 0.02);
+    advance_frame_and_pump(&mut harness, 0.40);
 
     let d_sel = format!("#monoxus-toast-{}", dismissible_id.0);
     let d_nid = harness.node(&d_sel);
@@ -2055,7 +2063,8 @@ fn test_native_toast_pointer_snapback_loading_click_and_clear_all_focus_hover_re
         toast::loading("Persistent loading upload...", None)
     };
     harness.pump();
-    advance_frame_and_pump(&mut harness, 0.05);
+    advance_frame_and_pump(&mut harness, 0.02);
+    advance_frame_and_pump(&mut harness, 0.40);
 
     let l_sel = format!("#monoxus-toast-{}", loading_id.0);
     let l_nid = harness.node(&l_sel);
@@ -2101,11 +2110,11 @@ fn test_native_toast_pointer_snapback_loading_click_and_clear_all_focus_hover_re
     }
     advance_frame_and_pump(&mut harness, 0.25);
 
-    // 4. Focus #dispatch-info, press F8, then press Escape on single active toast -> restores #dispatch-info
+    // 4. Focus #dispatch-info, press F6, then press Escape on single active toast -> restores #dispatch-info
     let single_id = {
         let _guard = dioxus::core::RuntimeGuard::new(harness.doc.vdom.runtime());
         toast::success(
-            "Single toast for F8 -> Escape focus restore",
+            "Single toast for F6 -> Escape focus restore",
             Some(ToastOptions {
                 duration: Some(Duration::from_secs(60)),
                 ..Default::default()
@@ -2118,7 +2127,7 @@ fn test_native_toast_pointer_snapback_loading_click_and_clear_all_focus_hover_re
     focus_node(&mut harness, "#dispatch-info");
     assert_native_focus_id(&harness, "#dispatch-info");
 
-    send_key_and_pump(&mut harness, Key::Named(NamedKey::F8), Code::F8);
+    send_key_and_pump(&mut harness, Key::Named(NamedKey::F6), Code::F6);
     assert_native_focus_id(&harness, "#monoxus-toast-viewport");
     {
         let _guard = dioxus::core::RuntimeGuard::new(harness.doc.vdom.runtime());
@@ -2131,9 +2140,9 @@ fn test_native_toast_pointer_snapback_loading_click_and_clear_all_focus_hover_re
     send_key_and_pump(&mut harness, Key::Named(NamedKey::Escape), Code::Escape);
     assert_eq!(
         harness
-            .attr(&format!("#monoxus-toast-{}", single_id.0), "data-state")
+            .attr(&format!("#monoxus-toast-{}", single_id.0), "data-ending-style")
             .as_deref(),
-        Some("closed")
+        Some("")
     );
     assert_native_focus_id(&harness, "#dispatch-info");
     {
@@ -2180,8 +2189,8 @@ fn test_native_toast_document_visibility_occlusion_pauses_and_resumes_timers() {
 
     let toast_sel = format!("#monoxus-toast-{}", tid.0);
     assert_eq!(
-        harness.attr(&toast_sel, "data-state").as_deref(),
-        Some("open")
+        harness.attr(&toast_sel, "data-ending-style").as_deref(),
+        None
     );
     let rem_before_hide = {
         let _guard = dioxus::core::RuntimeGuard::new(harness.doc.vdom.runtime());
@@ -2213,8 +2222,8 @@ fn test_native_toast_document_visibility_occlusion_pauses_and_resumes_timers() {
     advance_frame_and_pump(&mut harness, 0.5);
 
     assert_eq!(
-        harness.attr(&toast_sel, "data-state").as_deref(),
-        Some("open"),
+        harness.attr(&toast_sel, "data-ending-style").as_deref(),
+        None,
         "Toast must remain open while document is hidden/occluded"
     );
     {
@@ -2246,7 +2255,7 @@ fn test_native_toast_document_visibility_occlusion_pauses_and_resumes_timers() {
 
     let closed_or_unmounted = match harness.query(&toast_sel) {
         None => true,
-        Some(_) => harness.attr(&toast_sel, "data-state").as_deref() == Some("closed"),
+        Some(_) => harness.attr(&toast_sel, "data-ending-style").as_deref() == Some(""),
     };
     assert!(
         closed_or_unmounted,
@@ -2309,8 +2318,8 @@ fn test_native_toast_concurrent_three_toast_countdown_same_frame_batch() {
         .collect();
     for sel in &sels {
         assert_eq!(
-            harness.attr(sel, "data-state").as_deref(),
-            Some("open"),
+            harness.attr(sel, "data-ending-style").as_deref(),
+            None,
             "Dispatched stacked toast {sel} must mount open"
         );
     }
@@ -2319,7 +2328,7 @@ fn test_native_toast_concurrent_three_toast_countdown_same_frame_batch() {
     advance_frame_and_pump(&mut harness, 0.15);
     assert_eq!(auto_closed.load(Ordering::SeqCst), 0);
     for sel in &sels {
-        assert_eq!(harness.attr(sel, "data-state").as_deref(), Some("open"));
+        assert_eq!(harness.attr(sel, "data-ending-style").as_deref(), None);
     }
     {
         let _guard = dioxus::core::RuntimeGuard::new(harness.doc.vdom.runtime());
@@ -2352,7 +2361,7 @@ fn test_native_toast_concurrent_three_toast_countdown_same_frame_batch() {
     }
     for sel in &sels {
         if harness.query(sel).is_some() {
-            assert_eq!(harness.attr(sel, "data-state").as_deref(), Some("closed"));
+            assert_eq!(harness.attr(sel, "data-ending-style").as_deref(), Some(""));
         }
     }
 
@@ -2415,14 +2424,14 @@ fn test_native_toast_pointer_close_and_action_keep_viewport_unfocused_and_collap
         let b = toast::message(
             "Back stack card (auto-expires after mouseleave)",
             Some(ToastOptions {
-                duration: Some(Duration::from_millis(400)),
+                duration: Some(Duration::from_millis(750)),
                 ..Default::default()
             }),
         );
         let m = toast::info(
             "Middle stack card with Action button",
             Some(ToastOptions {
-                duration: Some(Duration::from_millis(400)),
+                duration: Some(Duration::from_millis(750)),
                 action: Some(
                     ToastActionData::new("Confirm", "Confirm change").with_handler(move || {
                         action_clicked_cb.store(true, Ordering::SeqCst);
@@ -2434,14 +2443,15 @@ fn test_native_toast_pointer_close_and_action_keep_viewport_unfocused_and_collap
         let f = toast::success(
             "Front stack card with Close button",
             Some(ToastOptions {
-                duration: Some(Duration::from_millis(400)),
+                duration: Some(Duration::from_millis(750)),
                 ..Default::default()
             }),
         );
         (b, m, f)
     };
     harness.pump();
-    advance_frame_and_pump(&mut harness, 0.05);
+    advance_frame_and_pump(&mut harness, 0.02);
+    advance_frame_and_pump(&mut harness, 0.40);
 
     let vp_nid = harness.node("#monoxus-toast-viewport");
     let front_sel = format!("#monoxus-toast-{}", id_front.0);
@@ -2458,7 +2468,7 @@ fn test_native_toast_pointer_close_and_action_keep_viewport_unfocused_and_collap
         harness
             .attr("#monoxus-toast-viewport", "data-expanded")
             .as_deref(),
-        Some("true")
+        Some("")
     );
     {
         let _guard = dioxus::core::RuntimeGuard::new(harness.doc.vdom.runtime());
@@ -2479,17 +2489,17 @@ fn test_native_toast_pointer_close_and_action_keep_viewport_unfocused_and_collap
     advance_frame_and_pump(&mut harness, 0.02);
 
     assert_eq!(
-        harness.attr(&front_sel, "data-state").as_deref(),
-        Some("closed"),
+        harness.attr(&front_sel, "data-ending-style").as_deref(),
+        Some(""),
         "Clicking [data-close-button] must dismiss front card"
     );
     assert_eq!(
-        harness.attr(&mid_sel, "data-state").as_deref(),
-        Some("open")
+        harness.attr(&mid_sel, "data-ending-style").as_deref(),
+        None
     );
     assert_eq!(
-        harness.attr(&back_sel, "data-state").as_deref(),
-        Some("open")
+        harness.attr(&back_sel, "data-ending-style").as_deref(),
+        None
     );
     assert_ne!(
         harness.base().active_focus_node_id(),
@@ -2509,23 +2519,23 @@ fn test_native_toast_pointer_close_and_action_keep_viewport_unfocused_and_collap
         );
     }
 
-    // 3. Move pointer out (mouseleave) -> remaining 2-card stack collapses and unpauses
+    // 3. Move pointer out (mouseleave) -> deferred while front exits, then flushes & collapses remaining 2-card stack
     harness.move_mouse_to(20.0, 20.0);
     harness.pump();
-    advance_frame_and_pump(&mut harness, 0.02);
+    advance_frame_and_pump(&mut harness, 0.24);
 
     assert_eq!(
         harness
             .attr("#monoxus-toast-viewport", "data-expanded")
             .as_deref(),
-        Some("false"),
-        "mouseleave after pointer [data-close-button] dismissal must collapse remaining 2-card stack"
+        None,
+        "mouseleave after pointer [data-close-button] dismissal must collapse remaining 2-card stack once exit completes"
     );
     {
         let _guard = dioxus::core::RuntimeGuard::new(harness.doc.vdom.runtime());
         let store = TOAST_STORE.peek();
-        assert!(!store.expanded, "expanded must be false after mouseleave");
-        assert!(!store.paused, "paused must be false after mouseleave");
+        assert!(!store.expanded, "expanded must be false after mouseleave flush");
+        assert!(!store.paused, "paused must be false after mouseleave flush");
         assert!(!store.interaction_state.focused);
     }
 
@@ -2544,13 +2554,13 @@ fn test_native_toast_pointer_close_and_action_keep_viewport_unfocused_and_collap
         "Clicking [data-button] must invoke ToastAction callback"
     );
     assert_eq!(
-        harness.attr(&mid_sel, "data-state").as_deref(),
-        Some("closed"),
+        harness.attr(&mid_sel, "data-ending-style").as_deref(),
+        Some(""),
         "Clicking [data-button] without prevent_default must dismiss toast"
     );
     assert_eq!(
-        harness.attr(&back_sel, "data-state").as_deref(),
-        Some("open")
+        harness.attr(&back_sel, "data-ending-style").as_deref(),
+        None
     );
     assert_ne!(
         harness.base().active_focus_node_id(),
@@ -2570,17 +2580,17 @@ fn test_native_toast_pointer_close_and_action_keep_viewport_unfocused_and_collap
         );
     }
 
-    // 5. Move pointer out (mouseleave) -> stack collapses, unpauses, and remaining toast expires & unmounts
+    // 5. Move pointer out (mouseleave) -> deferred flush collapses, unpauses, and remaining toast expires & unmounts
     harness.move_mouse_to(20.0, 20.0);
     harness.pump();
-    advance_frame_and_pump(&mut harness, 0.02);
+    advance_frame_and_pump(&mut harness, 0.24);
 
     assert_eq!(
         harness
             .attr("#monoxus-toast-viewport", "data-expanded")
             .as_deref(),
-        Some("false"),
-        "mouseleave after pointer [data-button] dismissal must collapse viewport"
+        None,
+        "mouseleave after pointer [data-button] dismissal must collapse viewport once exit completes"
     );
     {
         let _guard = dioxus::core::RuntimeGuard::new(harness.doc.vdom.runtime());
@@ -2595,7 +2605,7 @@ fn test_native_toast_pointer_close_and_action_keep_viewport_unfocused_and_collap
     advance_frame_and_pump(&mut harness, 0.25);
 
     assert!(
-        harness.query("#monoxus-toast-viewport li").is_none(),
+        harness.query("#monoxus-toast-viewport [role=\"dialog\"]").is_none(),
         "Remaining toast(s) must expire and unmount after mouseleave resumes auto-close countdown"
     );
     {

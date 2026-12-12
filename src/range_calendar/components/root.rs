@@ -323,12 +323,8 @@ pub(crate) fn render_range_calendar_root(props: RangeCalendarRootProps) -> Eleme
             if start.is_none() || end.is_some() {
                 return None;
             }
-            let Some(start) = start else {
-                return None;
-            };
-            let Some(focused) = *focused_value_sig.read() else {
-                return None;
-            };
+            let start = start?;
+            let focused = (*focused_value_sig.read())?;
             let (lo, hi) = if start <= focused {
                 (start, focused)
             } else {

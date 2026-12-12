@@ -61,28 +61,29 @@ pub fn ToolbarRoot(props: ToolbarRootProps) -> Element {
     let root_attrs = runtime.root_attributes();
     let resolved_id = props.id.unwrap_or_else(|| root_attrs.id().to_string());
 
-    let mut base = Vec::with_capacity(6);
-    base.push(Attribute::new("id", resolved_id, None, false));
-    base.push(Attribute::new("role", root_attrs.role(), None, false));
-    base.push(Attribute::new(
-        "aria-orientation",
-        root_attrs.aria_orientation(),
-        None,
-        false,
-    ));
-    base.push(Attribute::new("dir", root_attrs.dir(), None, false));
-    base.push(Attribute::new(
-        "data-orientation",
-        root_attrs.data_orientation(),
-        None,
-        false,
-    ));
-    base.push(Attribute::new(
-        "data-toolbar-root",
-        root_attrs.data_toolbar_root(),
-        None,
-        false,
-    ));
+    let base = vec![
+        Attribute::new("id", resolved_id, None, false),
+        Attribute::new("role", root_attrs.role(), None, false),
+        Attribute::new(
+            "aria-orientation",
+            root_attrs.aria_orientation(),
+            None,
+            false,
+        ),
+        Attribute::new("dir", root_attrs.dir(), None, false),
+        Attribute::new(
+            "data-orientation",
+            root_attrs.data_orientation(),
+            None,
+            false,
+        ),
+        Attribute::new(
+            "data-toolbar-root",
+            root_attrs.data_toolbar_root(),
+            None,
+            false,
+        ),
+    ];
 
     let user = collect_user_attrs(props.class, props.style, props.attributes);
     let merged = merge_props(base, user);

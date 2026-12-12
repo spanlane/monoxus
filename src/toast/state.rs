@@ -1,13 +1,30 @@
 use std::ops::{Deref, DerefMut};
+use std::time::Duration;
 
-use crate::compat::toast::state::{ToastQueue, ToastQueueItem};
+use dioxus::prelude::Callback;
+use ui_sdk::toast::state::{ToastAddOutcome, ToastQueue, ToastQueueItem};
 
-pub use crate::compat::toast::state::{ToastInteractionState, ToastUpdateOutcome};
+pub use ui_sdk::toast::state::{
+    ToastInteractionState, ToastItemMetrics, ToastUpdateOutcome,
+};
 
 use super::types::*;
 
+/// Invokes a removed toast's one-shot `on_remove` callback if `skip_on_remove` is `false`.
+///
+/// Callers MUST invoke this AFTER dropping any mutable borrow of `Signal<ToastStore>` so
+/// user callbacks can re-entrantly read or mutate toast stores safely.
+pub(crate) fn fire_on_remove_if_needed(removed: &Option<ToastItem>) {
+    if let Some(item) = removed
+        && !item.skip_on_remove
+        && let Some(cb) = item.options.on_remove
+    {
+        cb.call(());
+    }
+}
+
 /// Reactive toast queue store delegating pure queue, height damping, pause/resume countdown,
-/// expand precedence, and pointer-press sequencing to [`crate::compat::toast::state::ToastQueue`].
+/// expand precedence, and pointer-press sequencing to [`ui_sdk::toast::state::ToastQueue`].
 #[derive(Clone)]
 pub struct ToastStore {
     queue: ToastQueue<ToastOptions, ToastInstant>,
@@ -81,6 +98,21 @@ impl ToastStore {
         self.queue.has_active_toasts()
     }
 
+    /// Returns whether at least one queued toast is currently dismissing / ending.
+    pub fn has_dismissing_toasts(&self) -> bool {
+        self.queue.has_dismissing_toasts()
+    }
+
+    /// Synchronizes provider `timeout` and `limit` props reactively, recomputing `limited` flags.
+    pub fn sync_provider_props(&mut self, timeout: Duration, limit: usize) -> bool {
+        self.queue.sync_provider_props(timeout, limit)
+    }
+
+    /// Transitions a non-ending toast's `transition_status` (e.g., `Starting -> Active`).
+    pub fn set_transition_status(&mut self, id: ToastId, status: ToastTransitionStatus) -> bool {
+        self.queue.set_transition_status(id, status)
+    }
+
     /// Clears transient hover, focus, and swipe interaction state when no active toasts remain.
     pub fn clear_interaction_if_queue_empty(&mut self) {
         if self
@@ -101,19 +133,32 @@ impl ToastStore {
         self.queue.toast_height(id)
     }
 
-    /// Adds a new toast or updates/resurrects an existing toast with matching ID.
-    pub fn add_toast(&mut self, item: ToastItem) -> ToastId {
-        let explicit_id = item.options.id;
-        let (assigned_id, dirty) =
-            self.queue
-                .add_toast(ToastQueueItem::from(item), explicit_id, ToastInstant::now());
-        if dirty {
-            super::runtime::notify_toast_timers();
-        }
-        assigned_id
+    /// Returns the measured height of the frontmost toast card if positive and finite.
+    pub fn frontmost_height(&self) -> Option<f64> {
+        self.queue.frontmost_height()
     }
 
-    /// Updates fields on an existing toast in place.
+    /// Adds a new toast or updates/replaces an existing toast with matching ID, returning detailed outcome.
+    pub fn add_toast_detailed(
+        &mut self,
+        item: ToastItem,
+    ) -> ToastAddOutcome<ToastOptions, ToastInstant> {
+        let explicit_id = item.options.id;
+        let outcome =
+            self.queue
+                .add_toast_detailed(ToastQueueItem::from(item), explicit_id, ToastInstant::now());
+        if outcome.timers_dirty {
+            super::runtime::notify_toast_timers();
+        }
+        outcome
+    }
+
+    /// Adds a new toast or updates/replaces an existing toast with matching ID.
+    pub fn add_toast(&mut self, item: ToastItem) -> ToastId {
+        self.add_toast_detailed(item).id
+    }
+
+    /// Updates fields on an existing active toast in place.
     pub fn update_toast<F: FnOnce(&mut ToastQueueItem<ToastOptions, ToastInstant>)>(
         &mut self,
         id: ToastId,
@@ -127,13 +172,19 @@ impl ToastStore {
         }
     }
 
-    /// Applies a structured [`ToastUpdate`] patch to an existing toast in place, incrementing
-    /// `content_generation` and returning [`ToastUpdateOutcome`] so the runtime can re-arm
-    /// auto-dismiss timers when transitioning out of `ToastType::Loading` or changing duration.
+    /// Applies a structured [`ToastUpdate`] patch to an existing active toast in place, incrementing
+    /// `content_generation` and `update_key` and returning [`ToastUpdateOutcome`] so the runtime can
+    /// re-arm auto-dismiss timers when transitioning out of `ToastType::Loading` or supplying `duration`.
+    ///
+    /// Strict no-op when the target toast is missing or in `ToastPhase::Dismissing` / `Removed`.
     pub fn update(&mut self, id: ToastId, patch: ToastUpdate) -> ToastUpdateOutcome {
-        let outcome = self.queue.update_with(id, ToastInstant::now(), |item| {
+        let maybe_outcome = self.queue.update_with(id, ToastInstant::now(), |item| {
             if let Some(toast_type) = patch.toast_type {
                 item.toast_type = toast_type;
+            }
+            if let Some(priority) = patch.priority {
+                item.priority = priority;
+                item.meta.priority = priority;
             }
             if let Some(title) = patch.title {
                 item.title = title;
@@ -143,7 +194,7 @@ impl ToastStore {
                 item.meta.description = description;
             }
             if let Some(duration) = patch.duration {
-                item.duration = duration;
+                item.set_explicit_timeout(duration);
                 item.meta.duration = Some(duration);
             }
             if let Some(action) = patch.action {
@@ -157,6 +208,9 @@ impl ToastStore {
             }
             if let Some(on_auto_close) = patch.on_auto_close {
                 item.meta.on_auto_close = on_auto_close;
+            }
+            if let Some(on_remove) = patch.on_remove {
+                item.meta.on_remove = on_remove;
             }
             if let Some(dismissible) = patch.dismissible {
                 item.meta.dismissible = dismissible;
@@ -174,23 +228,75 @@ impl ToastStore {
                 item.meta.custom_renderer = custom_renderer;
             }
         });
-        if outcome.updated {
-            super::runtime::notify_toast_timers();
+        match maybe_outcome {
+            Some(outcome) => {
+                if outcome.updated {
+                    super::runtime::notify_toast_timers();
+                }
+                outcome
+            }
+            None => ToastUpdateOutcome {
+                updated: false,
+                generation: 0,
+                update_key: 0,
+                should_arm_timer: false,
+            },
         }
-        outcome
     }
 
-    /// Marks a toast as dismissing (`data-state="closed"`).
-    pub fn dismiss_toast(&mut self, id: ToastId) -> bool {
+    /// Computes a [`ToastUpdate`] patch from the current active toast and applies it in place.
+    ///
+    /// Never invokes `updater` when the target toast is missing or in `ToastPhase::Dismissing` /
+    /// `Removed` (`FM-T2`).
+    pub fn update_with<F: FnOnce(&ToastItem) -> ToastUpdate>(
+        &mut self,
+        id: ToastId,
+        updater: F,
+    ) -> ToastUpdateOutcome {
+        let Some(prev) = self
+            .queue
+            .toasts
+            .iter()
+            .find(|t| {
+                t.id == id
+                    && t.phase == ToastPhase::Active
+                    && t.transition_status != ToastTransitionStatus::Ending
+            })
+            .cloned()
+            .map(ToastItem::from)
+        else {
+            return ToastUpdateOutcome {
+                updated: false,
+                generation: 0,
+                update_key: 0,
+                should_arm_timer: false,
+            };
+        };
+        let patch = updater(&prev);
+        self.update(id, patch)
+    }
+
+    /// Marks an active toast as dismissing (`ToastPhase::Dismissing`, `ToastTransitionStatus::Ending`),
+    /// returning `(dismissed, on_dismiss_callback)` so callers can invoke callbacks after releasing
+    /// signal borrows.
+    pub(crate) fn dismiss_toast_collecting(&mut self, id: ToastId) -> (bool, Option<Callback<()>>) {
+        let mut on_dismiss_cb = None;
         let dismissed = self
             .queue
             .dismiss_toast_with(id, ToastInstant::now(), |opts| {
-                if let Some(cb) = &opts.on_dismiss {
-                    cb.call(());
-                }
+                on_dismiss_cb = opts.on_dismiss;
             });
         if dismissed {
             super::runtime::notify_toast_timers();
+        }
+        (dismissed, on_dismiss_cb)
+    }
+
+    /// Marks a toast as dismissing (`data-state="closed"` / `data-ending-style=""`).
+    pub fn dismiss_toast(&mut self, id: ToastId) -> bool {
+        let (dismissed, cb) = self.dismiss_toast_collecting(id);
+        if let Some(cb) = cb {
+            cb.call(());
         }
         dismissed
     }
@@ -230,14 +336,24 @@ impl ToastStore {
         removed.map(ToastItem::from)
     }
 
-    /// Transitions all active toasts to dismissing.
-    pub fn dismiss_all(&mut self) {
+    /// Transitions all active toasts to dismissing, collecting their `on_dismiss` callbacks.
+    pub(crate) fn dismiss_all_collecting(&mut self) -> Vec<Callback<()>> {
+        let mut callbacks = Vec::new();
         let _ = self.queue.dismiss_all_with(ToastInstant::now(), |opts| {
-            if let Some(cb) = &opts.on_dismiss {
-                cb.call(());
+            if let Some(cb) = opts.on_dismiss {
+                callbacks.push(cb);
             }
         });
         super::runtime::notify_toast_timers();
+        callbacks
+    }
+
+    /// Transitions all active toasts to dismissing.
+    pub fn dismiss_all(&mut self) {
+        let callbacks = self.dismiss_all_collecting();
+        for cb in callbacks {
+            cb.call(());
+        }
     }
 
     /// Pauses all auto-dismiss countdown timers, recording elapsed time.
@@ -268,6 +384,13 @@ impl ToastStore {
         }
     }
 
+    /// Sets whether the host browser/application window currently has focus.
+    pub fn set_window_focused(&mut self, focused: bool) {
+        if self.queue.set_window_focused(focused, ToastInstant::now()) {
+            super::runtime::notify_toast_timers();
+        }
+    }
+
     /// Sets whether the toaster viewport is currently hovered by pointer.
     pub fn set_hovered(&mut self, hovered: bool) {
         if self.queue.set_hovered(hovered, ToastInstant::now()) {
@@ -275,9 +398,31 @@ impl ToastStore {
         }
     }
 
-    /// Handles pointer leaving the viewport while preserving hover lock during an active swipe.
+    /// Sets whether an active touch gesture is underway inside the viewport.
+    pub fn set_touch_active(&mut self, active: bool) {
+        if self.queue.set_touch_active(active, ToastInstant::now()) {
+            super::runtime::notify_toast_timers();
+        }
+    }
+
+    /// Handles pointer leaving the viewport while deferring collapse during dismissing toasts,
+    /// active touch interaction, or active swipe.
     pub(crate) fn handle_viewport_mouse_leave(&mut self) {
         if self.queue.handle_viewport_mouse_leave(ToastInstant::now()) {
+            super::runtime::notify_toast_timers();
+        }
+    }
+
+    /// Flushes any deferred `mouseleave` once dismissing toasts, touch, and swipe have ended.
+    pub(crate) fn flush_deferred_hover_leave(&mut self) {
+        if self.queue.flush_deferred_hover_leave(ToastInstant::now()) {
+            super::runtime::notify_toast_timers();
+        }
+    }
+
+    /// Collapses hover/focus and resumes timers when a touch `pointerdown` occurs outside the viewport.
+    pub fn handle_touch_outside(&mut self) {
+        if self.queue.handle_touch_outside(ToastInstant::now()) {
             super::runtime::notify_toast_timers();
         }
     }
