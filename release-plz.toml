@@ -7,3 +7,7 @@ semver_check = false
 [[package]]
 name = "monoxus"
 publish = true
+
+[[package]]
+name = "monoxus-core"
+publish = true

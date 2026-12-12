@@ -115,7 +115,7 @@ pub(super) const SELECT_DOC: ComponentDoc = ComponentDoc {
                 PropDoc { name: "interact_outside_behavior", type_simple: "DismissBehavior", type_full: "Option<monoxus::foundation::overlay::DismissBehavior>", default: Some("DismissBehavior::Close"), required: false, description: "4-way policy for outside pointer dismissal." },
                 PropDoc { name: "on_pointer_down_outside", type_simple: "EventHandler<PointerDownOutsideEvent>", type_full: "Option<EventHandler<PointerDownOutsideEvent>>", default: None, required: false, description: "Preventable callback fired on outside pointer down." },
                 PropDoc { name: "on_escape_key_down", type_simple: "EventHandler<EscapeKeyDownEvent>", type_full: "Option<EventHandler<EscapeKeyDownEvent>>", default: None, required: false, description: "Preventable callback fired when Escape is pressed." },
-                PropDoc { name: "on_close_auto_focus", type_simple: "EventHandler<()>", type_full: "Option<EventHandler<()>>", default: None, required: false, description: "Callback fired before restoring focus on close." },
+                PropDoc { name: "on_close_auto_focus", type_simple: "EventHandler<CloseAutoFocusEvent>", type_full: "Option<EventHandler<CloseAutoFocusEvent>>", default: None, required: false, description: "Preventable callback fired before restoring focus on close." },
                 PROP_FLOATING_CHILD,
             ],
             data_attrs: &[

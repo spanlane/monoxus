@@ -15,7 +15,11 @@ use ui_sdk::agent::{
     ComponentId, ComponentSnapshot, DispatchCompletion, RegistrySnapshot, SnapshotValue,
     StepOutcome, TurnState,
 };
-use ui_sdk::kernel::ChangeContext;
+
+pub use monoxus_core::foundation::agent_dispatch::{
+    AgentDispatchScopeGuard, cancel_current_agent_action, current_change_context,
+    enter_agent_dispatch_scope, is_current_agent_action_canceled,
+};
 
 use super::boundary::{normalize_non_empty, use_agent_boundary_scope};
 
@@ -82,66 +86,6 @@ pub type SnapshotReader = Rc<dyn Fn() -> ComponentSnapshot>;
 /// Optional async human confirmation hook for WebMCP or custom UI hosts.
 pub type ApprovalHandler =
     Rc<dyn Fn(ApprovalRequest) -> Pin<Box<dyn Future<Output = ApprovalDecision>>>>;
-
-#[derive(Clone, Copy, Debug)]
-struct ActiveAgentDispatchScope {
-    ctx: ChangeContext,
-    canceled: bool,
-}
-
-thread_local! {
-    static ACTIVE_AGENT_DISPATCH: RefCell<Option<ActiveAgentDispatchScope>> =
-        const { RefCell::new(None) };
-}
-
-/// Returns the active [`ChangeContext`] while an agent action dispatcher is running.
-pub fn current_change_context() -> Option<ChangeContext> {
-    ACTIVE_AGENT_DISPATCH.with(|cell| cell.borrow().map(|scope| scope.ctx))
-}
-
-/// Marks the currently executing agent action as canceled by the host or transition gate.
-pub fn cancel_current_agent_action() {
-    ACTIVE_AGENT_DISPATCH.with(|cell| {
-        if let Some(scope) = cell.borrow_mut().as_mut() {
-            scope.canceled = true;
-            scope.ctx.cancel();
-        }
-    });
-}
-
-/// Returns `true` if the currently executing agent action has been marked canceled.
-pub fn is_current_agent_action_canceled() -> bool {
-    ACTIVE_AGENT_DISPATCH.with(|cell| {
-        cell.borrow()
-            .is_some_and(|scope| scope.canceled || scope.ctx.is_canceled())
-    })
-}
-
-struct AgentDispatchScopeGuard {
-    previous: Option<ActiveAgentDispatchScope>,
-}
-
-impl AgentDispatchScopeGuard {
-    fn enter(ctx: ChangeContext) -> Self {
-        let previous = ACTIVE_AGENT_DISPATCH.with(|cell| {
-            cell.borrow_mut().replace(ActiveAgentDispatchScope {
-                ctx,
-                canceled: false,
-            })
-        });
-        Self { previous }
-    }
-}
-
-impl Drop for AgentDispatchScopeGuard {
-    fn drop(&mut self) {
-        let _ = ACTIVE_AGENT_DISPATCH.try_with(|cell| {
-            if let Ok(mut slot) = cell.try_borrow_mut() {
-                *slot = self.previous;
-            }
-        });
-    }
-}
 
 struct LiveComponentHost {
     dispatcher: ActionDispatcher,
@@ -550,7 +494,7 @@ impl AgentBridgeHandle {
         dispatch: &ActionDispatch,
         dispatcher: &ActionDispatcher,
     ) -> (DispatchExecResult, bool) {
-        let _guard = AgentDispatchScopeGuard::enter(dispatch.ctx);
+        let _guard = enter_agent_dispatch_scope(dispatch.ctx);
         let result = (dispatcher)(dispatch);
         let scope_canceled = is_current_agent_action_canceled();
         (result, scope_canceled)

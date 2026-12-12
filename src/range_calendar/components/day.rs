@@ -236,12 +236,7 @@ pub fn RangeCalendarDay(props: RangeCalendarDayProps) -> Element {
         None,
         false,
     ));
-    base.push(Attribute::new(
-        "data-bits-day",
-        day_attrs.data_bits_day,
-        None,
-        false,
-    ));
+    base.push(Attribute::new("data-bits-day", "", None, false));
     push_event_handler(&mut base, "onclick", Some(base_on_click));
     push_event_handler(&mut base, "onkeydown", Some(base_on_key_down));
     push_event_handler(&mut base, "onmouseenter", Some(base_on_mouse_enter));

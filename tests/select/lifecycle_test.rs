@@ -426,3 +426,32 @@ fn select_native_blitz_document_order_query_contract() {
     // Proves exact pre-order depth-first traversal [opt-1-a, opt-1-b, opt-2-c, opt-2-d]
     assert_eq!(ordered, vec!["opt-1-a", "opt-1-b", "opt-2-c", "opt-2-d"]);
 }
+
+#[test]
+fn select_on_close_auto_focus_receives_preventable_event_contract() {
+    use monoxus::foundation::shared::CloseAutoFocusEvent;
+    use std::cell::Cell;
+    use std::rc::Rc;
+
+    let mut dom = VirtualDom::new(|| rsx! {});
+    dom.rebuild_in_place();
+    dom.in_scope(ScopeId::APP, || {
+        let scope = ScopeHandle::root("select-test").child("close-auto-focus-veto");
+        let select = Select::new(scope).with_open(true);
+        let runtime = SelectRuntime::new(select);
+
+        let fired = Rc::new(Cell::new(0usize));
+        let prevented = Rc::new(Cell::new(false));
+        let fired_cb = fired.clone();
+        let prevented_cb = prevented.clone();
+        runtime.set_on_close_auto_focus(Some(EventHandler::new(move |evt: CloseAutoFocusEvent| {
+            fired_cb.set(fired_cb.get() + 1);
+            evt.prevent_default();
+            prevented_cb.set(evt.is_default_prevented());
+        })));
+
+        runtime.trigger_close_auto_focus();
+        assert_eq!(fired.get(), 1);
+        assert!(prevented.get());
+    });
+}

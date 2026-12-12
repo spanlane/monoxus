@@ -13,8 +13,8 @@ use crate::foundation::{
         use_register_parent_overlay_branches, use_watcher_slot,
     },
     shared::{
-        Direction, EscapeKeyDownEvent, PointerDownOutsideEvent, PreventableEvent,
-        use_direction_context,
+        CloseAutoFocusEvent, Direction, EscapeKeyDownEvent, PointerDownOutsideEvent,
+        PreventableEvent, use_direction_context,
     },
     state::sync_signal,
 };
@@ -774,7 +774,7 @@ pub struct SelectContentProps {
     #[props(default)]
     pub on_escape_key_down: Option<EventHandler<EscapeKeyDownEvent>>,
     #[props(default)]
-    pub on_close_auto_focus: Option<EventHandler<()>>,
+    pub on_close_auto_focus: Option<EventHandler<CloseAutoFocusEvent>>,
     #[props(default)]
     pub child: Option<Callback<FloatingContentChildProps, Element>>,
     #[props(extends = GlobalAttributes)]

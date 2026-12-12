@@ -195,6 +195,9 @@ pub(crate) fn use_segment_field_runtime<P: SegmentFieldUiPolicy>(
         on_root_focus_out,
         parent_focus_in,
         parent_focus_out,
+        field_label_id: use_signal(|| None),
+        mounted_internal_labels: use_signal(Vec::new),
+        host: crate::foundation::host::dom_host(),
     };
 
     // Synchronous render-time reconciliation for external controlled props & invalid override.

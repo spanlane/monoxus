@@ -253,6 +253,9 @@ where
         on_invalid,
         parent_focus_in,
         parent_focus_out,
+        field_label_id: use_signal(|| None),
+        mounted_internal_labels: use_signal(Vec::new),
+        host: crate::foundation::host::dom_host(),
     };
 
     // Synchronous render-time reconciliation for external controlled props & invalid override.

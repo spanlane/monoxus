@@ -84,7 +84,7 @@ pub(crate) fn render_pagination_step_button(spec: PaginationStepButtonSpec) -> E
                     attrs.aria_disabled,
                     attrs.disabled,
                     attrs.data_disabled,
-                    Some(attrs.data_monoxus_pagination_prev),
+                    Some(attrs.data_pagination_prev),
                     None,
                 )
             }
@@ -103,7 +103,7 @@ pub(crate) fn render_pagination_step_button(spec: PaginationStepButtonSpec) -> E
                     attrs.disabled,
                     attrs.data_disabled,
                     None,
-                    Some(attrs.data_monoxus_pagination_next),
+                    Some(attrs.data_pagination_next),
                 )
             }
         };

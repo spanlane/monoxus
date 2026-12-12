@@ -312,7 +312,12 @@ pub fn use_navigation_menu_root_runtime(
         });
     }
 
-    let roving = RovingFocusRuntime::new(def.list_roving_config(), None, relationships.list_id());
+    let roving = RovingFocusRuntime::new_with_host(
+        def.list_roving_config(),
+        None,
+        relationships.list_id(),
+        crate::foundation::host::dom_host(),
+    );
     let alive = use_hook(|| Rc::new(Cell::new(true)));
     let focus_tracker = use_hook(|| Rc::new(RefCell::new(FocusTrackerState::default())));
     let root_menu_id = use_signal(|| dom_id.clone());
@@ -656,7 +661,12 @@ pub fn use_navigation_menu_sub_runtime(
         .with_value(value_signal())
         .into_def();
 
-    let roving = RovingFocusRuntime::new(def.list_roving_config(), None, relationships.list_id());
+    let roving = RovingFocusRuntime::new_with_host(
+        def.list_roving_config(),
+        None,
+        relationships.list_id(),
+        crate::foundation::host::dom_host(),
+    );
     let alive = use_hook(|| Rc::new(Cell::new(true)));
     let initial_val = value_signal();
 

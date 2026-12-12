@@ -27,6 +27,7 @@ pub mod foundation;
 pub use self::foundation::config::{
     MonoxusConfig, MonoxusConfigProps, MonoxusConfigValues, use_monoxus_config,
 };
+pub use monoxus_core::host;
 pub mod hover_card;
 pub use ui_sdk::kernel;
 pub mod label;

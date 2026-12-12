@@ -1,0 +1,20 @@
+[package]
+name = "monoxus-core"
+version = "0.2.0"
+edition = "2024"
+description = "Host-neutral Dioxus runtime foundations and capability traits for monoxus primitives."
+license = "MIT"
+repository = "https://github.com/spanlane/monoxus"
+homepage = "https://github.com/spanlane/monoxus"
+documentation = "https://docs.rs/monoxus-core"
+keywords = ["dioxus", "ui", "headless", "accessibility", "components"]
+categories = ["gui", "accessibility", "web-programming"]
+
+[features]
+default = []
+serde = ["dep:serde"]
+
+[dependencies]
+dioxus = { version = "0.8.0-alpha.4", default-features = false, features = ["hooks", "signals", "macro", "html"] }
+ui-sdk = { version = "0.2.5", default-features = false, features = ["std", "serde", "full"] }
+serde = { version = "1.0", features = ["derive"], optional = true }

@@ -1,82 +1,27 @@
-//! Shared accessible polite live-region announcer (`S2-LD-09`).
+//! Shared accessible polite live-region announcer (`S2-LD-09`, `FM-A4`).
 //!
 //! Lazily manages a single visually hidden `<div id="monoxus-live-announcer"
 //! role="status" aria-live="polite" aria-atomic="true" data-monoxus-announcer="">`
 //! attached to `document.body` on `wasm32`, excluded from modal DOM shielding
-//! (`shield_external_dom`), and paired with a thread-local test recorder for
-//! deterministic native `VirtualDom` verification.
+//! (`shield_external_dom`), and backed by `monoxus-core`'s thread-local test recorder.
 
-use std::cell::RefCell;
-use std::rc::Rc;
+pub use monoxus_core::foundation::announce::{
+    AnnouncerRecorderGuard, LIVE_ANNOUNCER_ID, capture_announcements, set_announcer_recorder,
+};
 
-/// DOM element ID for the shared polite live-region announcer.
-pub const LIVE_ANNOUNCER_ID: &str = "monoxus-live-announcer";
-
-type RecorderBuf = Rc<RefCell<Vec<String>>>;
-
-thread_local! {
-    static ANNOUNCER_RECORDER: RefCell<Option<RecorderBuf>> = const { RefCell::new(None) };
-}
-
-/// RAII guard that captures calls to [`announce_polite`] on the current thread
-/// and restores any previous recorder on drop.
-pub struct AnnouncerRecorderGuard {
-    buf: RecorderBuf,
-    previous: Option<RecorderBuf>,
-}
-
-impl AnnouncerRecorderGuard {
-    /// Returns a cloned snapshot of all recorded announcements.
-    #[inline]
-    pub fn messages(&self) -> Vec<String> {
-        self.buf.borrow().clone()
-    }
-
-    /// Drains and returns all recorded announcements.
-    #[inline]
-    pub fn take(&self) -> Vec<String> {
-        std::mem::take(&mut *self.buf.borrow_mut())
-    }
-}
-
-impl Drop for AnnouncerRecorderGuard {
-    fn drop(&mut self) {
-        let prev = self.previous.take();
-        let _ = ANNOUNCER_RECORDER.try_with(|slot| {
-            *slot.borrow_mut() = prev;
-        });
-    }
-}
-
-/// Replaces the thread-local announcer recorder buffer, returning the previous
-/// recorder (if any).
-pub fn set_announcer_recorder(recorder: Option<RecorderBuf>) -> Option<RecorderBuf> {
-    ANNOUNCER_RECORDER.with(|slot| std::mem::replace(&mut *slot.borrow_mut(), recorder))
-}
-
-/// Installs a thread-local announcer recorder and returns an RAII guard that
-/// restores the previous recorder on drop.
-pub fn capture_announcements() -> AnnouncerRecorderGuard {
-    let buf = Rc::new(RefCell::new(Vec::new()));
-    let previous = set_announcer_recorder(Some(Rc::clone(&buf)));
-    AnnouncerRecorderGuard { buf, previous }
-}
-
-/// Announces `text` via the shared polite live region (`aria-live="polite"`).
+/// Announces `text` via the shared polite live region (`aria-live="polite"`),
+/// routing through `monoxus-core`'s test recorder and the DOM lane [`crate::foundation::host::DomHostAdapter`].
 ///
 /// Empty or whitespace-only messages are ignored.
 pub fn announce_polite(text: &str) {
-    let trimmed = text.trim();
-    if trimmed.is_empty() {
-        return;
-    }
+    monoxus_core::foundation::announce::announce_polite_with_host(
+        crate::foundation::host::dom_host(),
+        text,
+    );
+}
 
-    ANNOUNCER_RECORDER.with(|slot| {
-        if let Some(buf) = slot.borrow().as_ref() {
-            buf.borrow_mut().push(trimmed.to_owned());
-        }
-    });
-
+/// DOM-only live-region dispatch invoked by `DomHostAdapter::announce_polite`.
+pub(crate) fn dispatch_dom_announce_polite(trimmed: &str) {
     #[cfg(target_arch = "wasm32")]
     {
         let js_msg = encode_js_string(trimmed);
@@ -115,6 +60,10 @@ pub fn announce_polite(text: &str) {
             js_msg = js_msg,
         );
         let _ = dioxus::document::eval(&script);
+    }
+    #[cfg(not(target_arch = "wasm32"))]
+    {
+        let _ = trimmed;
     }
 }
 

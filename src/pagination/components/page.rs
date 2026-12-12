@@ -90,7 +90,7 @@ pub fn PaginationPage(props: PaginationPageProps) -> Element {
     push_attr_opt(&mut base, "data-disabled", page_attrs.data_disabled);
     base.push(Attribute::new(
         "data-monoxus-pagination-page",
-        page_attrs.data_monoxus_pagination_page,
+        page_attrs.data_pagination_page,
         None,
         false,
     ));

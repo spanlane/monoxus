@@ -1,8 +1,6 @@
-use std::{borrow::Cow, cell::Cell, rc::Rc};
-
 use dioxus::prelude::*;
 
-pub use ui_sdk::foundation::shared::*;
+pub use monoxus_core::foundation::shared::*;
 
 use super::{
     browser::{
@@ -10,67 +8,9 @@ use super::{
         measure_disclosure_natural_size, spawn_root_task, start_presence_monitor,
         start_resize_monitor,
     },
-    config::MonoxusConfigContext,
     overlay::{PresenceCloseCycleId, PresenceHandle, WatcherSlot, use_watcher_slot},
     state::sync_signal,
 };
-
-pub const MOUNT_ANIMATION_GUARD_STYLE: &str =
-    "animation-name: none; animation-duration: 0s; transition-duration: 0s;";
-
-#[derive(Clone, Copy)]
-pub struct DirectionContext(pub Signal<Direction>);
-
-#[component]
-pub fn DirectionProvider(dir: Direction, children: Element) -> Element {
-    let parent_config = use_hook(|| try_consume_context::<MonoxusConfigContext>());
-    let inherited_portal = parent_config.and_then(|ctx| (ctx.default_portal_to)());
-    let inherited_locale = parent_config.and_then(|ctx| (ctx.default_locale)());
-
-    let mut signal = use_signal(|| dir);
-    sync_signal(&mut signal, dir);
-
-    let mut cfg_dir = use_signal(|| Some(dir));
-    sync_signal(&mut cfg_dir, Some(dir));
-
-    let mut cfg_portal = use_signal(|| inherited_portal.clone());
-    sync_signal(&mut cfg_portal, inherited_portal);
-
-    let mut cfg_locale = use_signal(|| inherited_locale.clone());
-    sync_signal(&mut cfg_locale, inherited_locale);
-
-    use_context_provider(|| DirectionContext(signal));
-    use_context_provider(|| MonoxusConfigContext {
-        dir: cfg_dir,
-        default_portal_to: cfg_portal,
-        default_locale: cfg_locale,
-    });
-    children
-}
-
-/// Returns the active [`Direction`] from `MonoxusConfigContext` or `DirectionContext` only when
-/// an explicit direction provider is mounted in the component tree.
-///
-/// Returns `None` when no provider sets a direction so portals and overlay surfaces preserve
-/// DOM-level `dir` inheritance instead of forcing `dir="ltr"`.
-pub fn use_active_direction_context() -> Option<Direction> {
-    let config_ctx = try_consume_context::<MonoxusConfigContext>();
-    let inherited = try_consume_context::<DirectionContext>();
-    if let Some(dir) = config_ctx.and_then(|ctx| (ctx.dir)()) {
-        return Some(dir);
-    }
-    if let Some(ctx) = inherited {
-        return Some((ctx.0)());
-    }
-    None
-}
-
-pub fn use_direction_context(override_direction: Option<Direction>) -> Direction {
-    if let Some(dir) = override_direction {
-        return dir;
-    }
-    use_active_direction_context().unwrap_or(Direction::Ltr)
-}
 
 fn extract_inline_style_prop<'a>(inline_style: &'a str, property: &str) -> Option<&'a str> {
     let mut found = None;
@@ -206,38 +146,27 @@ pub struct DisclosureSizeHandle {
 }
 
 impl DisclosureSizeHandle {
-    /// Returns the last measured pixel border-box size when actively measuring/animating
-    /// (`None` when idle-open in `auto` mode or closed/unmounted). Subscribes the calling scope.
     pub fn size(&self) -> Option<ElementSize> {
         self.size_value().and_then(DisclosureSizeValue::measured)
     }
 
-    /// Returns the published CSS dimension value (`Auto` while idle-open, `Measured(size)` during
-    /// open/close motion, or `None` when closed and unmounted). Subscribes the calling scope.
     pub fn size_value(&self) -> Option<DisclosureSizeValue> {
         *self.size_value.read()
     }
 
-    /// Returns `true` when the disclosure is settled in idle-open `auto` height mode.
     pub fn is_auto(&self) -> bool {
         matches!(self.size_value(), Some(DisclosureSizeValue::Auto))
     }
 
-    /// Returns whether the declarative mount-open animation guard is currently active (`bits#2209`).
     pub fn is_mount_guard_active(&self) -> bool {
         self.guard_active.try_read().ok().is_some_and(|g| *g)
     }
 
-    /// Returns the declarative mount-open animation block style while active (`bits#2209`).
     pub fn guard_style(&self) -> Option<&'static str> {
         self.is_mount_guard_active()
             .then_some(MOUNT_ANIMATION_GUARD_STYLE)
     }
 
-    /// Invoked from `onmounted` on the disclosure content element.
-    ///
-    /// Measures natural size via `measure_auto_height` + `measure_without_animation` during open
-    /// transitions while preserving idle-open `auto` height on initial `default_open` mount.
     pub fn on_mounted(&self) {
         if !self.alive.try_read().is_ok_and(|a| *a) {
             return;
@@ -285,7 +214,6 @@ impl DisclosureSizeHandle {
         }
     }
 
-    /// Single motion-completion handler shared by both `ontransitionend` and `onanimationend`.
     pub fn on_motion_end(&self) {
         if !self.alive.try_read().is_ok_and(|a| *a) {
             return;
@@ -311,14 +239,6 @@ impl DisclosureSizeHandle {
     }
 }
 
-/// Shared zero-overhead disclosure size hook unifying `AccordionContent` and `CollapsibleContent`:
-/// - declarative mount-open animation block cleared after 1 frame or immediate close (`bits#2209`),
-/// - teardown invalidation preventing mid-frame panics (`bits#2149`),
-/// - natural size measurement via `measure_auto_height` + `measure_without_animation` (immune to
-///   `[data-starting-style] { height: 0 }`),
-/// - idle-open `auto` height (`shadcn-ui/ui#10336`) with Frame 0 pixel snapshot before deferred
-///   `data-ending-style` applies and mid-open reversal preservation,
-/// - single `on_motion_end()` handler for both `ontransitionend` and `onanimationend`.
 pub fn use_disclosure_size(
     element_id: &str,
     is_open: bool,
@@ -349,11 +269,6 @@ pub fn use_disclosure_size(
     }
     is_open_slot.set(is_open);
 
-    // Synchronous render-time open/close transitions:
-    // - `closed -> open`: arm fresh open measurement and cancel any stale open-complete watcher.
-    // - `open -> closed`: cancel open-complete watcher; if idle-open (`Auto`/`None`), snapshot
-    //   current `<H>px` synchronously on Frame 0 before deferred `data-ending-style` applies
-    //   `height: 0` on Frame 1; if already `Measured(<H>px)` (mid-open interrupt), preserve `<H>px`.
     let prev_was_open = was_open.try_read().map(|g| *g).unwrap_or(is_open);
     if is_open && !prev_was_open {
         was_open.set(true);
@@ -457,8 +372,6 @@ pub fn use_disclosure_size(
                             {
                                 return;
                             }
-                            // Latest-open race guard: never reset to `auto` if the panel has
-                            // already started closing (`useCollapsiblePanel.ts:294`).
                             if !is_open_slot.try_read().is_ok_and(|o| *o)
                                 || !presence.desired_present()
                                 || !presence.transition_status().is_idle()
@@ -495,7 +408,6 @@ pub fn use_disclosure_size(
                         if new_size.width <= 0.0 && new_size.height <= 0.0 {
                             return;
                         }
-                        // Cache latest observed size without clobbering idle-open `auto` height.
                         let _ = last_known_size.try_write().map(|mut w| *w = Some(new_size));
                     },
                 )
@@ -525,54 +437,9 @@ pub fn use_disclosure_size(
     }
 }
 
-#[derive(Clone)]
-struct StableIdCounter(Rc<Cell<u64>>);
-
-impl StableIdCounter {
-    fn next_id(&self) -> String {
-        let next = self.0.get();
-        self.0.set(next + 1);
-        format!("monoxus-{next}")
-    }
-}
-
-pub fn use_stable_id(custom_id: Option<Cow<'static, str>>) -> Cow<'static, str> {
-    let counter = use_root_context(|| StableIdCounter(Rc::new(Cell::new(0))));
-    let generated = use_hook(|| counter.next_id());
-
-    custom_id.unwrap_or_else(|| Cow::Owned(generated.clone()))
-}
-
-#[cfg(test)]
-#[derive(Clone, Debug, Default)]
-struct StableIdGenerator {
-    next: u64,
-}
-
-#[cfg(test)]
-impl StableIdGenerator {
-    fn with_seed(next: u64) -> Self {
-        Self { next }
-    }
-
-    fn next_id(&mut self) -> String {
-        let next = self.next;
-        self.next += 1;
-        format!("monoxus-{next}")
-    }
-}
-
 #[cfg(test)]
 mod tests {
-    use super::{MOUNT_ANIMATION_GUARD_STYLE, StableIdGenerator, extract_inline_style_prop};
-
-    #[test]
-    fn stable_id_generation_is_deterministic() {
-        let mut generator = StableIdGenerator::with_seed(7);
-
-        assert_eq!(generator.next_id(), "monoxus-7");
-        assert_eq!(generator.next_id(), "monoxus-8");
-    }
+    use super::{MOUNT_ANIMATION_GUARD_STYLE, extract_inline_style_prop};
 
     #[test]
     fn extract_inline_style_prop_picks_last_declaration_and_preserves_user_override() {

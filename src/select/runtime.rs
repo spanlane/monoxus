@@ -5,7 +5,9 @@ use ui_sdk::foundation::typeahead::{TypeaheadBuffer, TypeaheadConfig};
 use ui_sdk::kernel::{ChangeContext, ChangeEvent, ChangeReason, ChangeSource};
 
 pub use crate::foundation::overlay::serialize_css_custom_properties;
-pub use crate::foundation::shared::{EscapeKeyDownEvent, PointerDownOutsideEvent};
+pub use crate::foundation::shared::{
+    CloseAutoFocusEvent, EscapeKeyDownEvent, PointerDownOutsideEvent,
+};
 
 use crate::foundation::{
     browser::{
@@ -115,7 +117,7 @@ pub struct SelectRuntimeState {
     pub on_composite_focus_out: CopyValue<Option<EventHandler<FocusEvent>>>,
     pub on_escape_key_down: CopyValue<Option<EventHandler<EscapeKeyDownEvent>>>,
     pub on_pointer_down_outside: CopyValue<Option<EventHandler<PointerDownOutsideEvent>>>,
-    pub on_close_auto_focus: CopyValue<Option<EventHandler<()>>>,
+    pub on_close_auto_focus: CopyValue<Option<EventHandler<CloseAutoFocusEvent>>>,
     pub presence: Option<PresenceHandle>,
     pub presence_fallback: Signal<PresenceController>,
     pub floating: Option<FloatingHandle>,
@@ -469,7 +471,8 @@ fn use_select_runtime_inner(
         use_hook(|| CopyValue::new(None::<EventHandler<EscapeKeyDownEvent>>));
     let on_pointer_down_outside_slot =
         use_hook(|| CopyValue::new(None::<EventHandler<PointerDownOutsideEvent>>));
-    let on_close_auto_focus_slot = use_hook(|| CopyValue::new(None::<EventHandler<()>>));
+    let on_close_auto_focus_slot =
+        use_hook(|| CopyValue::new(None::<EventHandler<CloseAutoFocusEvent>>));
     let suppress_next_click_slot = use_hook(|| CopyValue::new(false));
     let mut on_val_change_slot = use_hook(|| CopyValue::new(synced_val_change.clone()));
     on_val_change_slot.set(synced_val_change);
@@ -568,9 +571,9 @@ fn use_select_runtime_inner(
         is_open,
         focus_cfg,
         None,
-        Some(EventHandler::new(move |_evt| {
+        Some(EventHandler::new(move |evt: CloseAutoFocusEvent| {
             if let Some(cb) = on_close_auto_focus_slot.try_read().ok().and_then(|s| *s) {
-                cb.call(());
+                cb.call(evt);
             }
         })),
     );
@@ -1770,7 +1773,7 @@ impl SelectRuntime {
         slot.set(cb);
     }
 
-    pub fn set_on_close_auto_focus(&self, cb: Option<EventHandler<()>>) {
+    pub fn set_on_close_auto_focus(&self, cb: Option<EventHandler<CloseAutoFocusEvent>>) {
         let mut slot = self.state.on_close_auto_focus;
         slot.set(cb);
     }
@@ -1811,6 +1814,7 @@ impl SelectRuntime {
             fs.apply_close_focus(was_pointer);
             return;
         }
+        let evt: CloseAutoFocusEvent = PreventableEvent::empty();
         if let Some(cb) = self
             .state
             .on_close_auto_focus
@@ -1818,7 +1822,10 @@ impl SelectRuntime {
             .ok()
             .and_then(|s| *s)
         {
-            cb.call(());
+            cb.call(evt.clone());
+        }
+        if evt.is_default_prevented() {
+            return;
         }
         let trigger_id = self.current_trigger_id();
         if was_pointer {
@@ -1901,7 +1908,7 @@ impl SelectRuntime {
             .ok()
             .and_then(|s| *s)
         {
-            cb.call(());
+            cb.call(PreventableEvent::empty());
         }
     }
 

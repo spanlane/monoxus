@@ -218,7 +218,7 @@ pub fn PaginationRoot(props: PaginationRootProps) -> Element {
     ));
     base.push(Attribute::new(
         "data-monoxus-pagination-root",
-        root_attrs.data_monoxus_pagination_root,
+        root_attrs.data_pagination_root,
         None,
         false,
     ));

@@ -21,12 +21,11 @@ use super::{
         FieldControlAttrs, FieldDescriptionAttrs, FieldErrorAttrs, FieldLabelAttrs,
         FieldLegendAttrs, FieldRootAttrs, FieldSetAttrs,
     },
-    relationships::FieldRelationships,
     runtime::{
-        FieldContext, FieldControlContext, RegistrationToken, try_use_field_context,
-        try_use_field_control_context, use_field_control,
+        FieldControlContext, RegistrationToken, try_use_field_context,
+        try_use_field_control_context, use_field_control, use_field_provider,
     },
-    state::{FieldErrorRegistration, dedupe_error_messages},
+    state::dedupe_error_messages,
     types::{FieldErrorLiveMode, FieldLegendVariant, FieldOrientation},
 };
 
@@ -35,80 +34,6 @@ use super::{
 pub struct FieldErrorChildState {
     pub errors: Vec<String>,
     pub active: bool,
-}
-
-/// Plain-fn helper initializing and syncing a [`FieldContext`] (zero internal `#[component]`
-/// taking `Option<EventHandler>` per `Dioxus #5894`).
-#[allow(clippy::too_many_arguments)]
-fn use_field_provider(
-    explicit_id: Option<String>,
-    name: Option<String>,
-    invalid: bool,
-    disabled: bool,
-    required: bool,
-    read_only: bool,
-    orientation: FieldOrientation,
-    is_fieldset: bool,
-) -> FieldContext {
-    let stable_id = use_stable_id(None);
-    let build_rels = |id_override: Option<String>| {
-        let base = FieldRelationships::new(stable_id.clone());
-        match (is_fieldset, id_override) {
-            (false, Some(id)) => base.with_root_id(id),
-            (true, Some(id)) => base.with_fieldset_id(id),
-            (_, None) => base,
-        }
-    };
-
-    let rels_now = build_rels(explicit_id);
-    let mut relationships = use_hook(|| CopyValue::new(rels_now.clone()));
-    if relationships.try_read().is_ok_and(|cur| *cur != rels_now) {
-        relationships.set(rels_now);
-    }
-
-    let mut name_sig = use_signal(|| name.clone());
-    sync_signal(&mut name_sig, name);
-    let mut invalid_sig = use_signal(|| invalid);
-    sync_signal(&mut invalid_sig, invalid);
-    let mut disabled_sig = use_signal(|| disabled);
-    sync_signal(&mut disabled_sig, disabled);
-    let mut required_sig = use_signal(|| required);
-    sync_signal(&mut required_sig, required);
-    let mut read_only_sig = use_signal(|| read_only);
-    sync_signal(&mut read_only_sig, read_only);
-    let mut orientation_sig = use_signal(|| orientation);
-    sync_signal(&mut orientation_sig, orientation);
-    let mut is_fieldset_sig = use_signal(|| is_fieldset);
-    sync_signal(&mut is_fieldset_sig, is_fieldset);
-
-    let primary_control_id = use_signal(|| None::<String>);
-    let mounted_labels = use_signal(Vec::<(RegistrationToken, String)>::new);
-    let mounted_legend = use_signal(Vec::<(RegistrationToken, String)>::new);
-    let mounted_descriptions = use_signal(Vec::<(RegistrationToken, String)>::new);
-    let mounted_errors = use_signal(Vec::<(RegistrationToken, FieldErrorRegistration)>::new);
-    let mounted_error_messages = use_signal(Vec::<(RegistrationToken, Vec<String>)>::new);
-    let next_control_index = use_hook(|| CopyValue::new(0_usize));
-
-    let ctx = FieldContext {
-        relationships,
-        name: name_sig,
-        invalid: invalid_sig,
-        disabled: disabled_sig,
-        required: required_sig,
-        read_only: read_only_sig,
-        orientation: orientation_sig,
-        is_fieldset: is_fieldset_sig,
-        primary_control_id,
-        mounted_labels,
-        mounted_legend,
-        mounted_descriptions,
-        mounted_errors,
-        mounted_error_messages,
-        next_control_index,
-    };
-
-    use_context_provider(|| ctx);
-    ctx
 }
 
 /// Plain-fn helper handling double-click text-selection suppression on `<label>` while
@@ -245,7 +170,7 @@ pub fn FieldRoot(props: FieldRootProps) -> Element {
         || {
             let ctx_reader = ctx;
             Rc::new(move || {
-                let inv = ctx_reader.invalid.try_peek().map(|g| *g).unwrap_or(false);
+                let inv = ctx_reader.peek_invalid();
                 let errs = ctx_reader.peek_active_error_messages();
                 let mut snap = ComponentSnapshot::new()
                     .with_field("invalid", SnapshotValue::Bool(inv))
@@ -660,12 +585,12 @@ pub fn FieldControl(props: FieldControlProps) -> Element {
     let default_label_slot = use_hook(|| CopyValue::new(default_label_id));
     let mounted_labels = use_signal(Vec::<(RegistrationToken, String)>::new);
 
-    let control_ctx = FieldControlContext {
-        control_id: control_id_sig,
-        default_label_id: default_label_slot,
+    let control_ctx = FieldControlContext::from_parts(
+        control_id_sig,
+        default_label_slot,
         mounted_labels,
         explicit_id_locked,
-    };
+    );
     use_context_provider(|| control_ctx);
 
     if slot_index == 0
