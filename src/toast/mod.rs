@@ -1,7 +1,8 @@
 //! Headless stacked notification primitive (`monoxus::toast`) aligned with Base UI `Toast`.
 //!
 //! Provides composable notification parts (`ToastProvider`, `ToastPortal`, `ToastViewport`,
-//! `ToastRoot`, `ToastContent`, `ToastTitle`, `ToastDescription`, `ToastAction`, `ToastClose`),
+//! `ToastPositioner`, `ToastArrow`, `ToastRoot`, `ToastContent`, `ToastTitle`, `ToastDescription`,
+//! `ToastAction`, `ToastClose`),
 //! first-class [`ToastManager`] (`create_toast_manager()`, `use_toast_manager()`), imperative
 //! queue dispatch (`toast::*`), live border-box height measurement (`ResizeObserver`), hover/focus
 //! stack expansion, timer pause/resume (including symmetric `window` blur/focus and document
@@ -30,11 +31,12 @@ pub use self::state::*;
 pub use self::types::*;
 
 pub use self::{
-    ToastAction as Action, ToastActionProps as ActionProps, ToastClose as Close,
-    ToastCloseProps as CloseProps, ToastContent as Content, ToastContentProps as ContentProps,
-    ToastDescription as Description, ToastDescriptionProps as DescriptionProps, ToastPortal as Portal,
-    ToastPortalProps as PortalProps, ToastProvider as Provider,
-    ToastProviderProps as ProviderProps, ToastRoot as Root, ToastRootProps as RootProps,
-    ToastTitle as Title, ToastTitleProps as TitleProps, ToastViewport as Viewport,
-    ToastViewportProps as ViewportProps,
+    ToastAction as Action, ToastActionProps as ActionProps, ToastArrow as Arrow,
+    ToastArrowProps as ArrowProps, ToastClose as Close, ToastCloseProps as CloseProps,
+    ToastContent as Content, ToastContentProps as ContentProps, ToastDescription as Description,
+    ToastDescriptionProps as DescriptionProps, ToastPortal as Portal, ToastPortalProps as PortalProps,
+    ToastPositioner as Positioner, ToastPositionerProps as PositionerProps,
+    ToastProvider as Provider, ToastProviderProps as ProviderProps, ToastRoot as Root,
+    ToastRootProps as RootProps, ToastTitle as Title, ToastTitleProps as TitleProps,
+    ToastViewport as Viewport, ToastViewportProps as ViewportProps,
 };

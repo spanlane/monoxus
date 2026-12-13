@@ -457,3 +457,26 @@ pub(crate) fn start_non_passive_touch_move_observer(
     })
     .unwrap_or_else(|_| WatcherGuard::noop())
 }
+
+/// Starts a target-scoped non-passive `touchmove` observer on `element_id` via
+/// `oxidase::dom::observe_touch_move_non_passive(Some(element_id), ...)`, executing
+/// `callback` inside the active Dioxus runtime scope.
+pub(crate) fn start_element_non_passive_touch_move_observer(
+    element_id: &str,
+    mut callback: impl FnMut(TouchMoveEvent) -> bool + 'static,
+) -> WatcherGuard {
+    if element_id.is_empty() {
+        return WatcherGuard::noop();
+    }
+    let runtime = dioxus::core::Runtime::try_current();
+    let scope_id = runtime.as_ref().and_then(|rt| rt.try_current_scope_id());
+    observe_touch_move_non_passive(Some(element_id), move |evt: TouchMoveEvent| {
+        if let Some(rt) = &runtime {
+            let scope = scope_id.unwrap_or(dioxus::core::ScopeId::ROOT);
+            rt.in_scope(scope, || callback(evt))
+        } else {
+            callback(evt)
+        }
+    })
+    .unwrap_or_else(|_| WatcherGuard::noop())
+}

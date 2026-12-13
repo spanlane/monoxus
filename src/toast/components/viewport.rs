@@ -17,13 +17,13 @@ use crate::foundation::{
 };
 use crate::toast::attrs::ToastViewportAttrs;
 use crate::toast::components::{
-    ToastAction, ToastClose, ToastContent, ToastDescription, ToastTitle,
+    ToastAction, ToastClose, ToastContent, ToastDescription, ToastPositioner, ToastTitle,
     provider::use_toast_toaster_id, root::ManagedToastRoot,
 };
 use crate::toast::hotkey::{
     has_prev_focus_for_toaster, is_active_element_focus_visible, restore_prev_focus_for_toaster,
 };
-use crate::toast::layout::{ToastRawOffsetEntry, ToastStackLayout};
+use crate::toast::layout::{ToastComputedStyle, ToastRawOffsetEntry, ToastStackLayout};
 use crate::toast::runtime::{
     ensure_toast_watcher_for, has_mounted_viewport_for_toaster, is_viewport_id_mounted,
     release_toast_watcher, toast_store_signal, try_toast_store_signal,
@@ -148,6 +148,58 @@ fn point_inside_toast_stack_bounds(
             && y >= min_y - MARGIN
             && y <= max_y + MARGIN,
     )
+}
+
+#[derive(Props, Clone, PartialEq)]
+struct ManagedViewportToastProps {
+    anchored: bool,
+    id: ToastId,
+    toaster_id: Option<String>,
+    toast_type: ToastType,
+    phase: ToastPhase,
+    index: usize,
+    visible_limit: usize,
+    expanded: bool,
+    dismissible: bool,
+    position: Option<ToastPosition>,
+    test_id: Option<String>,
+    computed_style: Option<ToastComputedStyle>,
+    raw_offset: Option<ToastRawOffsetEntry>,
+    content_generation: u64,
+    children: Element,
+}
+
+#[component]
+fn ManagedViewportToast(props: ManagedViewportToastProps) -> Element {
+    let root = rsx! {
+        ManagedToastRoot {
+            id: props.id,
+            toaster_id: props.toaster_id.clone(),
+            toast_type: props.toast_type,
+            phase: props.phase,
+            index: props.index,
+            visible_limit: props.visible_limit,
+            expanded: props.expanded,
+            dismissible: props.dismissible,
+            position: props.position,
+            test_id: props.test_id,
+            computed_style: props.computed_style,
+            raw_offset: props.raw_offset,
+            content_generation: props.content_generation,
+            {props.children}
+        }
+    };
+    if props.anchored {
+        rsx! {
+            ToastPositioner {
+                toast_id: props.id,
+                toaster_id: props.toaster_id,
+                {root}
+            }
+        }
+    } else {
+        root
+    }
 }
 
 /// Landmark container (`<div role="region">` by default; `<ol>` inside opt-in
@@ -428,8 +480,14 @@ pub fn ToastViewport(props: ToastViewportProps) -> Element {
     } else {
         rsx! {
             for (idx, (item, _visible)) in visible_items.into_iter().enumerate() {
-                ManagedToastRoot {
+                ManagedViewportToast {
                     key: "{item.id.0}",
+                    anchored: item
+                        .meta
+                        .positioner_props
+                        .as_ref()
+                        .and_then(|p| p.anchor.as_deref())
+                        .is_some_and(|a| !a.is_empty()),
                     id: item.id,
                     toaster_id: resolved_toaster_id.clone(),
                     toast_type: item.toast_type,

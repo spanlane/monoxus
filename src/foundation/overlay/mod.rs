@@ -860,6 +860,9 @@ pub(crate) fn use_register_parent_overlay_branches(
 ) {
     use dioxus::prelude::*;
 
+    // Latch Render-1 enclosing parent context before any same-scope `use_context_provider`
+    // installs the child's own `OverlayBranchContext` (preventing self-registration on re-render).
+    let parent_branch = use_hook(|| parent_branch);
     let tracked: Rc<RefCell<Vec<String>>> = use_hook(|| Rc::new(RefCell::new(Vec::new())));
 
     if let Some(ref bctx) = parent_branch {

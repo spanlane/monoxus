@@ -110,6 +110,7 @@ pub struct ToastOptions {
     pub dismissible: Option<bool>,
     pub close_button: Option<bool>,
     pub position: Option<ToastPosition>,
+    pub positioner_props: Option<ToastPositionerConfig>,
     pub test_id: Option<String>,
     pub custom_renderer: Option<ToastCustomRenderer>,
 }
@@ -189,6 +190,11 @@ impl ToastOptions {
         self
     }
 
+    pub fn with_positioner_props(mut self, positioner_props: ToastPositionerConfig) -> Self {
+        self.positioner_props = Some(positioner_props);
+        self
+    }
+
     pub fn with_test_id(mut self, test_id: impl Into<String>) -> Self {
         self.test_id = Some(test_id.into());
         self
@@ -222,6 +228,7 @@ pub struct ToastUpdate {
     pub dismissible: Option<Option<bool>>,
     pub close_button: Option<Option<bool>>,
     pub position: Option<Option<ToastPosition>>,
+    pub positioner_props: Option<Option<ToastPositionerConfig>>,
     pub test_id: Option<Option<String>>,
     pub custom_renderer: Option<Option<ToastCustomRenderer>>,
 }
@@ -326,6 +333,16 @@ impl ToastUpdate {
         self
     }
 
+    pub fn with_positioner_props(mut self, positioner_props: ToastPositionerConfig) -> Self {
+        self.positioner_props = Some(Some(positioner_props));
+        self
+    }
+
+    pub fn clear_positioner_props(mut self) -> Self {
+        self.positioner_props = Some(None);
+        self
+    }
+
     pub fn with_test_id(mut self, test_id: impl Into<String>) -> Self {
         self.test_id = Some(Some(test_id.into()));
         self
@@ -374,6 +391,9 @@ impl ToastUpdate {
         if let Some(position) = options.position {
             self.position = Some(Some(position));
         }
+        if let Some(positioner_props) = options.positioner_props {
+            self.positioner_props = Some(Some(positioner_props));
+        }
         if let Some(test_id) = options.test_id {
             self.test_id = Some(Some(test_id));
         }
@@ -404,6 +424,7 @@ pub struct ToastPromiseState {
     pub dismissible: Option<bool>,
     pub close_button: Option<bool>,
     pub position: Option<ToastPosition>,
+    pub positioner_props: Option<ToastPositionerConfig>,
     pub test_id: Option<String>,
     pub custom_renderer: Option<ToastCustomRenderer>,
 }
@@ -475,6 +496,11 @@ impl ToastPromiseState {
 
     pub fn with_position(mut self, position: ToastPosition) -> Self {
         self.position = Some(position);
+        self
+    }
+
+    pub fn with_positioner_props(mut self, positioner_props: ToastPositionerConfig) -> Self {
+        self.positioner_props = Some(positioner_props);
         self
     }
 

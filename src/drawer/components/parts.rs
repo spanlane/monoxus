@@ -1,3 +1,5 @@
+use std::{borrow::Cow, rc::Rc};
+
 use dioxus::prelude::*;
 use ui_sdk::{
     drawer::DrawerOpenChangeReason,
@@ -12,17 +14,30 @@ use crate::{
         },
         config::use_portal_host_context,
         keyboard::{is_activation_key, is_ime_composing_key},
-        overlay::{OverlayPortalSpec, PortalHost, render_overlay_portal},
+        overlay::{
+            AnyDrawerHandle, DrawerHandleProp, OverlayPayload, OverlayPortalSpec, PortalHost,
+            render_overlay_portal, use_overlay_handle_version,
+        },
+        shared::use_stable_id,
         state::{DataState, sync_signal},
     },
 };
 
-use super::super::context::{DrawerContext, DrawerPortalContext, try_use_drawer_portal_context};
+use super::super::{
+    context::{DrawerContext, DrawerPortalContext, try_use_drawer_portal_context},
+    runtime::SwipeReleaseGuardState,
+};
 
 #[derive(Clone, PartialEq, Props)]
 pub struct DrawerTriggerProps {
     #[props(default, into)]
     pub id: Option<String>,
+    /// Optional detached drawer handle binding this trigger outside `DrawerRoot`.
+    #[props(default, into)]
+    pub handle: DrawerHandleProp,
+    /// Optional payload associated with this trigger when activated via a handle.
+    #[props(default)]
+    pub payload: Option<OverlayPayload>,
     #[props(default, into)]
     pub class: Option<String>,
     #[props(default, into)]
@@ -47,6 +62,8 @@ pub struct DrawerTriggerProps {
 pub fn DrawerTrigger(props: DrawerTriggerProps) -> Element {
     let DrawerTriggerProps {
         id,
+        handle,
+        payload,
         class,
         style,
         disabled,
@@ -58,31 +75,126 @@ pub fn DrawerTrigger(props: DrawerTriggerProps) -> Element {
         children,
     } = props;
 
-    let mut ctx = use_context::<DrawerContext>();
-    let runtime = ctx.runtime.read().clone();
-    let trigger = runtime.trigger().with_disabled(disabled);
-    let trig_id = id.unwrap_or_else(|| trigger.id().to_string());
+    let ctx = try_consume_context::<DrawerContext>();
+    let stable_fallback = use_stable_id(id.clone().map(Cow::Owned));
 
-    runtime.register_trigger_id(&trig_id);
-    if ctx.trigger_id.peek().as_deref() != Some(trig_id.as_str()) {
-        ctx.trigger_id.set(Some(trig_id.clone()));
+    let effective_handle = handle
+        .as_any()
+        .cloned()
+        .or_else(|| ctx.and_then(|c| c.handle.read().clone()));
+    let _handle_version = use_overlay_handle_version(effective_handle.as_ref());
+
+    if ctx.is_none() && effective_handle.is_none() {
+        panic!(
+            "DrawerTrigger must be rendered inside a DrawerRoot/DrawerNestedRoot or provided a `handle`"
+        );
     }
 
-    let aria_expanded = if trigger.aria_expanded() {
-        "true"
+    let runtime = ctx.map(|c| c.runtime.read().clone());
+    let trigger_attrs = runtime.as_ref().map(|rt| rt.trigger().with_disabled(disabled));
+    let trig_id = id.unwrap_or_else(|| {
+        if effective_handle.is_some() {
+            format!("{stable_fallback}-trigger")
+        } else {
+            trigger_attrs
+                .as_ref()
+                .map(|t| t.id().to_string())
+                .unwrap_or_else(|| format!("{stable_fallback}-trigger"))
+        }
+    });
+
+    if let Some(ref rt) = runtime
+        && effective_handle.is_none()
+    {
+        rt.register_trigger_id(&trig_id);
+    }
+    if let Some(mut c) = ctx
+        && effective_handle.is_none()
+        && c.trigger_id.peek().as_deref() != Some(trig_id.as_str())
+    {
+        c.trigger_id.set(Some(trig_id.clone()));
+    }
+
+    let mounted_slot: CopyValue<Option<Rc<MountedData>>> = use_hook(|| CopyValue::new(None));
+    let mut registered_handle: CopyValue<Option<(AnyDrawerHandle, String)>> =
+        use_hook(|| CopyValue::new(None));
+
+    {
+        let needs_rebind = {
+            let current = registered_handle.try_read().ok().and_then(|g| g.clone());
+            match (&current, &effective_handle) {
+                (Some((prev_h, prev_id)), Some(next_h)) => prev_h != next_h || prev_id != &trig_id,
+                (Some(_), None) | (None, Some(_)) => true,
+                (None, None) => false,
+            }
+        };
+        if needs_rebind {
+            if let Some((prev_h, prev_id)) = registered_handle
+                .try_write()
+                .ok()
+                .and_then(|mut g| g.take())
+            {
+                prev_h.unregister_trigger(&prev_id);
+            }
+            if let Some(ref next_h) = effective_handle {
+                let mounted = mounted_slot.try_read().ok().and_then(|g| g.clone());
+                next_h.register_trigger(&trig_id, mounted, payload.clone());
+                registered_handle.set(Some((next_h.clone(), trig_id.clone())));
+            }
+        } else if let Some(ref next_h) = effective_handle {
+            next_h.update_trigger_payload(&trig_id, payload.clone());
+        }
+    }
+
+    use_drop(move || {
+        if let Some((prev_h, prev_id)) = registered_handle
+            .try_write()
+            .ok()
+            .and_then(|mut g| g.take())
+        {
+            prev_h.unregister_trigger(&prev_id);
+        }
+    });
+
+    let (is_active, aria_expanded, data_state, controls) = if let Some(ref h) = effective_handle {
+        let expanded = h.is_opened_by_trigger(&trig_id);
+        let controls = if expanded {
+            h.attached_popup_id()
+                .or_else(|| runtime.as_ref().map(|rt| rt.popup_element_id()))
+        } else {
+            None
+        };
+        (
+            expanded,
+            if expanded { "true" } else { "false" },
+            if expanded { "open" } else { "closed" },
+            controls,
+        )
+    } else if let Some(ref trigger) = trigger_attrs {
+        let expanded = trigger.aria_expanded();
+        (
+            expanded,
+            if expanded { "true" } else { "false" },
+            trigger.data_state().as_str(),
+            trigger.aria_controls().map(str::to_owned),
+        )
     } else {
-        "false"
+        (false, "false", "closed", None)
     };
-    let data_state = trigger.data_state().as_str();
-    let controls = trigger.aria_controls().map(str::to_owned);
-    let direction_str = runtime.direction().as_str();
+    let direction_str = runtime.as_ref().map(|rt| rt.direction().as_str());
 
     let runtime_for_mount = runtime.clone();
-    let runtime_for_click = runtime;
-    let open_ctl = ctx.open_ctl;
-    let open_sig = ctx.open;
+    let handle_for_mount = effective_handle.clone();
+    let trig_id_for_mount = trig_id.clone();
+    let mut mounted_slot_for_mount = mounted_slot;
 
-    let mut base = Vec::with_capacity(14);
+    let runtime_for_click = runtime;
+    let handle_for_click = effective_handle;
+    let trig_id_for_click = trig_id.clone();
+    let open_ctl_opt = ctx.map(|c| c.open_ctl);
+    let open_sig_opt = ctx.map(|c| c.open);
+
+    let mut base = Vec::with_capacity(16);
     base.push(Attribute::new("id", trig_id, None, false));
     base.push(Attribute::new("type", "button", None, false));
     if disabled {
@@ -93,19 +205,24 @@ pub fn DrawerTrigger(props: DrawerTriggerProps) -> Element {
     base.push(Attribute::new("aria-expanded", aria_expanded, None, false));
     push_attr_opt(&mut base, "aria-controls", controls);
     base.push(Attribute::new("data-state", data_state, None, false));
-    push_attr_opt(&mut base, "data-open", trigger.data_open());
-    push_attr_opt(&mut base, "data-closed", trigger.data_closed());
-    base.push(Attribute::new(
-        "data-drawer-direction",
-        direction_str,
-        None,
-        false,
-    ));
+    push_bool_data_attr(&mut base, "data-open", is_active);
+    push_bool_data_attr(&mut base, "data-closed", !is_active);
+    push_bool_data_attr(&mut base, "data-popup-open", is_active);
+    push_attr_opt(&mut base, "data-drawer-direction", direction_str);
     push_event_handler(
         &mut base,
         "onmounted",
         Some(EventHandler::new(move |evt: MountedEvent| {
-            runtime_for_mount.capture_trigger(evt.data());
+            let data = evt.data();
+            if let Ok(mut slot) = mounted_slot_for_mount.try_write() {
+                *slot = Some(data.clone());
+            }
+            if let Some(ref h) = handle_for_mount {
+                h.update_trigger_mounted(&trig_id_for_mount, Some(data.clone()));
+            }
+            if let Some(ref rt) = runtime_for_mount {
+                rt.capture_trigger(data);
+            }
         })),
     );
     push_event_handler(
@@ -117,18 +234,28 @@ pub fn DrawerTrigger(props: DrawerTriggerProps) -> Element {
                 return;
             }
             if evt.default_action_enabled() {
-                runtime_for_click.clear_pointer_dismiss();
-                let currently_open = open_sig.try_peek().map(|v| *v).unwrap_or(false);
-                let next_open = !currently_open;
-                let reason = if next_open {
-                    ChangeReason::Open
-                } else {
-                    ChangeReason::Close
-                };
-                open_ctl.set_with_context(
-                    next_open,
-                    ChangeContext::new(reason, ChangeSource::Mouse),
-                );
+                if let Some(ref rt) = runtime_for_click {
+                    rt.clear_pointer_dismiss();
+                }
+                if let Some(ref h) = handle_for_click {
+                    if h.is_opened_by_trigger(&trig_id_for_click) {
+                        h.close();
+                    } else {
+                        h.activate_trigger(&trig_id_for_click, true);
+                    }
+                } else if let (Some(open_ctl), Some(open_sig)) = (open_ctl_opt, open_sig_opt) {
+                    let currently_open = open_sig.try_peek().map(|v| *v).unwrap_or(false);
+                    let next_open = !currently_open;
+                    let reason = if next_open {
+                        ChangeReason::Open
+                    } else {
+                        ChangeReason::Close
+                    };
+                    open_ctl.set_with_context(
+                        next_open,
+                        ChangeContext::new(reason, ChangeSource::Mouse),
+                    );
+                }
             }
         })),
     );
@@ -238,15 +365,23 @@ fn render_backdrop_surface(
     let metrics = runtime.visual_metrics();
     let is_open = (ctx.open)();
     let is_dragging = runtime.is_dragging_reactive();
-    let show_height = is_open && !is_nested && metrics.swipe_progress > 0.0 && frontmost_height > 0.0;
+    let swipe_open = runtime.swipe_open_frame_reactive();
+    let effective_swipe_progress = if let Some(frame) = swipe_open {
+        frame.backdrop_progress
+    } else if is_open && !is_nested {
+        metrics.swipe_progress
+    } else {
+        0.0
+    };
+    let show_height = !is_nested
+        && frontmost_height > 0.0
+        && ((is_open && metrics.swipe_progress > 0.0)
+            || swipe_open.is_some_and(|frame| frame.open_progress > 0.0));
 
     let backdrop = runtime
         .backdrop()
-        .with_swipe_progress(if is_open && !is_nested {
-            metrics.swipe_progress
-        } else {
-            0.0
-        })
+        .with_swiping(is_dragging || swipe_open.is_some())
+        .with_swipe_progress(effective_swipe_progress)
         .with_drawer_height(show_height.then_some(frontmost_height))
         .with_pointer_events_none(!is_open || !runtime.is_modal());
     let overlay_compat = runtime.overlay();
@@ -341,6 +476,11 @@ fn render_backdrop_surface(
         &mut base,
         "onpointerdown",
         Some(EventHandler::new(move |_evt: PointerEvent| {
+            if runtime_for_ptr.swipe_release_guard_state()
+                == SwipeReleaseGuardState::AwaitingFreshPress
+            {
+                runtime_for_ptr.disarm_swipe_release_guard();
+            }
             if runtime_for_ptr.is_topmost_drawer()
                 && runtime_for_ptr.can_dismiss_with(DrawerOpenChangeReason::OutsidePress)
             {

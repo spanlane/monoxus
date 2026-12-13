@@ -3684,3 +3684,1070 @@ fn base_ui_toast_root_context_subparts_and_toast_content_behind_attrs_test() {
         "ToastClose inheriting toast_id from ToastRootContext must dismiss toast on click"
     );
 }
+
+#[test]
+fn wave2_toast_positioner_arrow_exports_and_options_roundtrip_test() {
+    use monoxus::foundation::overlay::{
+        FloatingCollisionAvoidance, FloatingPositionMethod, PlacementAlign, PlacementSide,
+    };
+
+    // Export surface checks (monoxus::toast::*)
+    let _ = ToastPositioner;
+    let _ = ToastArrow;
+    let _ = Positioner;
+    let _ = Arrow;
+    let _ctx_ty: Option<ToastPositionerContext> = None;
+    assert_eq!(TOAST_PARTS.len(), 11);
+    assert!(TOAST_PARTS.contains(&ToastPart::Positioner));
+    assert!(TOAST_PARTS.contains(&ToastPart::Arrow));
+    assert_eq!(ToastPart::Positioner.as_str(), "positioner");
+    assert_eq!(ToastPart::Arrow.as_str(), "arrow");
+
+    let cfg1 = ToastPositionerConfig::new()
+        .with_anchor("anchor-1")
+        .with_position_method(FloatingPositionMethod::Fixed)
+        .with_side(PlacementSide::Bottom)
+        .with_align(PlacementAlign::Start)
+        .with_side_offset(12.0)
+        .with_align_offset(4.0)
+        .with_collision_boundary("bounds-1")
+        .with_collision_padding(10.0)
+        .with_arrow_padding(8.0)
+        .with_sticky(true)
+        .with_disable_anchor_tracking(true)
+        .with_collision_avoidance(FloatingCollisionAvoidance::popup());
+
+    let opts = ToastOptions::new().with_positioner_props(cfg1.clone());
+    assert_eq!(opts.positioner_props, Some(cfg1.clone()));
+
+    let mut store = ToastStore::new();
+    let id = store.add_toast(ToastItem::new(
+        ToastId(0),
+        ToastType::Default,
+        "Anchored",
+        Duration::from_secs(5),
+        opts,
+    ));
+    assert_eq!(store.toasts[0].meta.positioner_props, Some(cfg1.clone()));
+
+    let cfg2 = ToastPositionerConfig::new()
+        .with_anchor("anchor-2")
+        .with_side(PlacementSide::Right)
+        .with_side_offset(6.0);
+    let outcome = store.update(id, ToastUpdate::new().with_positioner_props(cfg2.clone()));
+    assert!(outcome.updated);
+    assert_eq!(store.toasts[0].meta.positioner_props, Some(cfg2.clone()));
+
+    let from_opts_patch =
+        ToastUpdate::new().with_options(ToastOptions::new().with_positioner_props(cfg1.clone()));
+    assert_eq!(from_opts_patch.positioner_props, Some(Some(cfg1.clone())));
+    let outcome = store.update(id, from_opts_patch);
+    assert!(outcome.updated);
+    assert_eq!(store.toasts[0].meta.positioner_props, Some(cfg1.clone()));
+
+    let cleared = store.update(id, ToastUpdate::new().clear_positioner_props());
+    assert!(cleared.updated);
+    assert_eq!(store.toasts[0].meta.positioner_props, None);
+
+    // ToastManager::{add, update, update_with, promise_options} propagation
+    let mut dom = VirtualDom::new(AutoMountViewportComponent);
+    dom.rebuild_in_place();
+    let manager = create_toast_manager();
+    dom.in_runtime(|| {
+        let added = manager.add(
+            "Managed Anchored",
+            Some(ToastOptions::new().with_positioner_props(cfg1.clone())),
+        );
+        assert_eq!(manager.toasts()[0].options.positioner_props, Some(cfg1.clone()));
+
+        assert!(manager.update_with(added, |prev| {
+            assert_eq!(prev.options.positioner_props, Some(cfg1.clone()));
+            ToastUpdate::new().with_positioner_props(cfg2.clone())
+        }));
+        assert_eq!(manager.toasts()[0].options.positioner_props, Some(cfg2.clone()));
+
+        block_on(async {
+            let mgr = manager.clone();
+            let cfg_loading = cfg1.clone();
+            let cfg_success = cfg2.clone();
+            let res = manager
+                .promise_options(
+                    async move {
+                        let loading_item = mgr
+                            .toasts()
+                            .into_iter()
+                            .find(|t| t.toast_type == ToastType::Loading)
+                            .expect("loading toast present");
+                        assert_eq!(
+                            loading_item.options.positioner_props,
+                            Some(cfg_loading.clone())
+                        );
+                        Ok::<&str, &str>("ok")
+                    },
+                    ToastPromiseState::new()
+                        .with_title("Loading")
+                        .with_positioner_props(cfg1.clone()),
+                    move |_| {
+                        ToastPromiseState::new()
+                            .with_title("Done")
+                            .with_positioner_props(cfg_success.clone())
+                    },
+                    |_| ToastPromiseState::new().with_title("Err"),
+                )
+                .await;
+            assert_eq!(res, Ok("ok"));
+        });
+
+        let resolved_item = manager
+            .toasts()
+            .into_iter()
+            .find(|t| t.title == "Done")
+            .expect("resolved promise toast present");
+        assert_eq!(resolved_item.options.positioner_props, Some(cfg2.clone()));
+    });
+}
+
+#[cfg(feature = "native")]
+fn parse_translate_xy(style: &str) -> Option<(f32, f32)> {
+    let start = style.find("translate(")? + "translate(".len();
+    let rest = &style[start..];
+    let end = rest.find(')')?;
+    let inner = &rest[..end];
+    let mut parts = inner.split(',');
+    let x = parts
+        .next()?
+        .trim()
+        .strip_suffix("px")?
+        .parse::<f32>()
+        .ok()?;
+    let y = parts
+        .next()?
+        .trim()
+        .strip_suffix("px")?
+        .parse::<f32>()
+        .ok()?;
+    Some((x, y))
+}
+
+#[cfg(feature = "native")]
+#[test]
+fn fm_w2_to_2_and_to_3_precedence_and_no_double_arrow_offset_test() {
+    use crate::common::native_fixture::{
+        NATIVE_TEST_LOCK, advance_frame_and_pump as advance_frame, mount_native_scenario,
+    };
+    use monoxus::foundation::overlay::{PlacementAlign, PlacementSide};
+
+    let _lock = NATIVE_TEST_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+    struct CleanupGuard;
+    impl Drop for CleanupGuard {
+        fn drop(&mut self) {
+            reset_toast_watcher();
+            oxidase::dom::Document::set_current(None);
+        }
+    }
+    let _cleanup = CleanupGuard;
+    reset_toast_watcher();
+
+    #[component]
+    fn PrecedenceAndArrowOffsetApp() -> Element {
+        let manager = use_hook(create_toast_manager);
+        let mgr_inherited = manager.clone();
+        let mgr_override = manager.clone();
+        let toasts = manager.toasts();
+        rsx! {
+            div {
+                style: "position: relative; width: 800px; height: 600px; margin: 0; padding: 0;",
+                button {
+                    id: "to-anchor-1",
+                    style: "position: fixed; left: 300px; top: 120px; width: 100px; height: 30px; display: block;",
+                    onclick: move |_| {
+                        mgr_inherited.add(
+                            "Inherited Config",
+                            Some(
+                                ToastOptions::new()
+                                    .with_duration(Duration::from_secs(30))
+                                    .with_test_id("inherited")
+                                    .with_positioner_props(
+                                        ToastPositionerConfig::new()
+                                            .with_anchor("to-anchor-1")
+                                            .with_side(PlacementSide::Bottom)
+                                            .with_align(PlacementAlign::Start)
+                                            .with_side_offset(8.0),
+                                    ),
+                            ),
+                        );
+                    },
+                    "Trigger Inherited"
+                }
+                button {
+                    id: "to-anchor-2",
+                    style: "position: fixed; left: 300px; top: 320px; width: 100px; height: 30px; display: block;",
+                    onclick: move |_| {
+                        mgr_override.add(
+                            "Overridden Config",
+                            Some(
+                                ToastOptions::new()
+                                    .with_duration(Duration::from_secs(30))
+                                    .with_test_id("override")
+                                    .with_positioner_props(
+                                        ToastPositionerConfig::new()
+                                            .with_anchor("to-anchor-2")
+                                            .with_side(PlacementSide::Bottom)
+                                            .with_align(PlacementAlign::Start)
+                                            .with_side_offset(20.0),
+                                    ),
+                            ),
+                        );
+                    },
+                    "Trigger Override"
+                }
+                ToastProvider {
+                    toast_manager: manager,
+                    ToastViewport {
+                        for item in toasts {
+                            ToastPositioner {
+                                key: "{item.id.0}",
+                                id: format!("pos-{}", item.options.test_id.as_deref().unwrap_or("x")),
+                                toast_id: item.id,
+                                side: (item.options.test_id.as_deref() == Some("override"))
+                                    .then_some(PlacementSide::Top),
+                                side_offset: (item.options.test_id.as_deref() == Some("override"))
+                                    .then_some(12.0),
+                                ToastRoot {
+                                    id: item.id,
+                                    style: "width: 160px; height: 40px; display: block;",
+                                    ToastArrow {
+                                        id: format!("arrow-{}", item.options.test_id.as_deref().unwrap_or("x")),
+                                        style: "width: 12px; height: 10px; display: block;",
+                                    }
+                                    ToastTitle {}
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    let mut harness = mount_native_scenario(PrecedenceAndArrowOffsetApp);
+    harness.set_viewport_size(800, 600);
+    advance_frame(&mut harness, 0.02);
+
+    // 1. Dispatch inherited toast: omitted ToastPositioner props must inherit toast.positioner_props
+    crate::common::native_fixture::click_and_pump(&mut harness, "#to-anchor-1");
+    advance_frame(&mut harness, 0.02);
+    advance_frame(&mut harness, 0.02);
+
+    let pos1_sel = "#pos-inherited";
+    assert_eq!(
+        harness.attr(pos1_sel, "role").as_deref(),
+        Some("presentation")
+    );
+    assert_eq!(
+        harness.attr(pos1_sel, "data-side").as_deref(),
+        Some("bottom"),
+        "FM-W2-TO-2: Omitted ToastPositioner.side must inherit toast.positioner_props.side"
+    );
+    assert_eq!(
+        harness.attr(pos1_sel, "data-align").as_deref(),
+        Some("start"),
+        "FM-W2-TO-2: Omitted ToastPositioner.align must inherit toast.positioner_props.align"
+    );
+
+    let pos1_style = harness.attr(pos1_sel, "style").unwrap_or_default();
+    assert!(
+        pos1_style.contains("transform: translate("),
+        "ToastPositioner must use TransformTranslate, got: {pos1_style}"
+    );
+    assert!(
+        !pos1_style.contains("inset-inline-start"),
+        "ToastPositioner must not use InsetAdaptiveOrigin, got: {pos1_style}"
+    );
+    assert!(
+        pos1_style.contains("--available-width:")
+            && pos1_style.contains("--available-height:")
+            && pos1_style.contains("--anchor-width:")
+            && pos1_style.contains("--anchor-height:")
+            && pos1_style.contains("--transform-origin:")
+            && pos1_style.contains("--toast-index:"),
+        "ToastPositioner must emit unprefixed floating vars and --toast-index, got: {pos1_style}"
+    );
+
+    // FM-W2-TO-3: Measure live anchor rect; with include_arrow_height_in_offset=false,
+    // translate y must equal anchor_bottom + side_offset(8) (excluding arrow height 10!).
+    let anchor1_rect = harness.layout_rect("#to-anchor-1");
+    let expected_y1 = anchor1_rect.y + anchor1_rect.height + 8.0;
+    let (x1, y1) = parse_translate_xy(&pos1_style).expect("translate(x, y) in style");
+    assert!(
+        (x1 - anchor1_rect.x).abs() <= 2.0,
+        "Expected BottomStart x ~ {}, got {x1} (style: {pos1_style})",
+        anchor1_rect.x
+    );
+    assert!(
+        (y1 - expected_y1).abs() <= 1.0,
+        "FM-W2-TO-3: Expected y ~ {expected_y1} (anchor_bottom + side_offset 8, excluding arrow height 10), got {y1} (style: {pos1_style})"
+    );
+
+    // 2. Dispatch override toast: explicit ToastPositioner props override toast.positioner_props
+    //    while omitted `align` still inherits `Start` from toast.positioner_props!
+    crate::common::native_fixture::click_and_pump(&mut harness, "#to-anchor-2");
+    advance_frame(&mut harness, 0.02);
+    advance_frame(&mut harness, 0.02);
+
+    let pos2_sel = "#pos-override";
+    assert_eq!(
+        harness.attr(pos2_sel, "data-side").as_deref(),
+        Some("top"),
+        "FM-W2-TO-2: Explicit ToastPositioner.side=Top must override toast.positioner_props.side=Bottom"
+    );
+    assert_eq!(
+        harness.attr(pos2_sel, "data-align").as_deref(),
+        Some("start"),
+        "FM-W2-TO-2: Omitted ToastPositioner.align must still inherit toast.positioner_props.align=Start"
+    );
+    let pos2_style = harness.attr(pos2_sel, "style").unwrap_or_default();
+    let (_x2, y2) = parse_translate_xy(&pos2_style).expect("translate(x, y) on override toast");
+    // Measure live anchor2 and positioner rects; explicit side_offset=12 (NOT 20, and NOT +10 arrow height).
+    let anchor2_rect = harness.layout_rect("#to-anchor-2");
+    let pos2_rect = harness.layout_rect(pos2_sel);
+    let expected_y2 = anchor2_rect.y - pos2_rect.height - 12.0;
+    assert!(
+        (y2 - expected_y2).abs() <= 1.0,
+        "FM-W2-TO-2/TO-3: Expected override Top y ~ {expected_y2} (anchor_top - pos_height - 12), got {y2} (style: {pos2_style})"
+    );
+}
+
+#[cfg(feature = "native")]
+#[test]
+fn fm_w2_to_4_arrow_uncentered_near_viewport_edge_test() {
+    use crate::common::native_fixture::{
+        NATIVE_TEST_LOCK, advance_frame_and_pump as advance_frame, click_and_pump,
+        mount_native_scenario,
+    };
+    use monoxus::foundation::overlay::PlacementSide;
+
+    let _lock = NATIVE_TEST_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+    struct CleanupGuard;
+    impl Drop for CleanupGuard {
+        fn drop(&mut self) {
+            reset_toast_watcher();
+            oxidase::dom::Document::set_current(None);
+        }
+    }
+    let _cleanup = CleanupGuard;
+    reset_toast_watcher();
+
+    #[component]
+    fn ArrowUncenteredApp() -> Element {
+        let manager = use_hook(create_toast_manager);
+        let mgr_edge = manager.clone();
+        let mgr_center = manager.clone();
+        let toasts = manager.toasts();
+        rsx! {
+            div {
+                style: "position: relative; width: 800px; height: 600px; margin: 0; padding: 0;",
+                button {
+                    id: "edge-anchor",
+                    style: "position: fixed; left: 0px; top: 200px; width: 12px; height: 24px; display: block;",
+                    onclick: move |_| {
+                        mgr_edge.add(
+                            "Edge Toast",
+                            Some(
+                                ToastOptions::new()
+                                    .with_duration(Duration::from_secs(30))
+                                    .with_test_id("edge")
+                                    .with_positioner_props(
+                                        ToastPositionerConfig::new()
+                                            .with_anchor("edge-anchor")
+                                            .with_side(PlacementSide::Bottom)
+                                            .with_collision_padding(8.0)
+                                            .with_arrow_padding(12.0),
+                                    ),
+                            ),
+                        );
+                    },
+                    "E"
+                }
+                button {
+                    id: "center-anchor",
+                    style: "position: fixed; left: 380px; top: 200px; width: 40px; height: 24px; display: block;",
+                    onclick: move |_| {
+                        mgr_center.add(
+                            "Center Toast",
+                            Some(
+                                ToastOptions::new()
+                                    .with_duration(Duration::from_secs(30))
+                                    .with_test_id("center")
+                                    .with_positioner_props(
+                                        ToastPositionerConfig::new()
+                                            .with_anchor("center-anchor")
+                                            .with_side(PlacementSide::Bottom)
+                                            .with_collision_padding(8.0)
+                                            .with_arrow_padding(12.0),
+                                    ),
+                            ),
+                        );
+                    },
+                    "Center"
+                }
+                ToastProvider {
+                    toast_manager: manager,
+                    ToastViewport {
+                        for item in toasts {
+                            ToastPositioner {
+                                key: "{item.id.0}",
+                                id: format!("arrow-pos-{}", item.options.test_id.as_deref().unwrap_or("x")),
+                                toast_id: item.id,
+                                ToastRoot {
+                                    id: item.id,
+                                    style: "width: 220px; height: 48px; display: block;",
+                                    ToastArrow {
+                                        id: format!("toast-arrow-{}", item.options.test_id.as_deref().unwrap_or("x")),
+                                        style: "width: 16px; height: 8px; display: block;",
+                                    }
+                                    ToastTitle {}
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    let mut harness = mount_native_scenario(ArrowUncenteredApp);
+    harness.set_viewport_size(800, 600);
+    advance_frame(&mut harness, 0.02);
+
+    click_and_pump(&mut harness, "#edge-anchor");
+    click_and_pump(&mut harness, "#center-anchor");
+    advance_frame(&mut harness, 0.02);
+    advance_frame(&mut harness, 0.02);
+
+    // Edge-clamped arrow must emit aria-hidden="true", data-side, data-align, position: absolute, and data-uncentered=""
+    assert_eq!(
+        harness.attr("#toast-arrow-edge", "aria-hidden").as_deref(),
+        Some("true")
+    );
+    assert_eq!(
+        harness.attr("#toast-arrow-edge", "data-side").as_deref(),
+        Some("bottom")
+    );
+    assert_eq!(
+        harness.attr("#toast-arrow-edge", "data-align").as_deref(),
+        Some("center")
+    );
+    assert_eq!(
+        harness.attr("#toast-arrow-edge", "data-uncentered").as_deref(),
+        Some(""),
+        "FM-W2-TO-4: Edge-clamped ToastArrow must emit presence-only data-uncentered=\"\""
+    );
+    let edge_arrow_style = harness.attr("#toast-arrow-edge", "style").unwrap_or_default();
+    assert!(
+        edge_arrow_style.contains("position: absolute;") && edge_arrow_style.contains("left:"),
+        "ToastArrow must emit inline position: absolute and left offset, got: {edge_arrow_style}"
+    );
+
+    // Centered arrow must omit data-uncentered
+    assert_eq!(
+        harness.attr("#toast-arrow-center", "data-uncentered"),
+        None,
+        "FM-W2-TO-4: Centered ToastArrow must omit data-uncentered"
+    );
+}
+
+#[cfg(feature = "native")]
+#[test]
+fn fm_w2_to_5_anchored_toast_disables_swipe_while_stacked_swipes_test() {
+    use crate::common::native_fixture::{
+        NATIVE_TEST_LOCK, advance_frame_and_pump as advance_frame, click_and_pump,
+        mount_native_scenario,
+    };
+    use monoxus::foundation::overlay::{PlacementAlign, PlacementSide};
+
+    let _lock = NATIVE_TEST_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+    struct CleanupGuard;
+    impl Drop for CleanupGuard {
+        fn drop(&mut self) {
+            reset_toast_watcher();
+            oxidase::dom::Document::set_current(None);
+        }
+    }
+    let _cleanup = CleanupGuard;
+    reset_toast_watcher();
+
+    #[component]
+    fn AnchoredSwipeApp() -> Element {
+        let anchored_mgr = use_hook(create_toast_manager);
+        let anchored_mgr_btn = anchored_mgr.clone();
+        let stacked_mgr = use_hook(create_toast_manager);
+        let stacked_mgr_btn = stacked_mgr.clone();
+        let anchored_toasts = anchored_mgr.toasts();
+        let stacked_toasts = stacked_mgr.toasts();
+        rsx! {
+            div {
+                style: "position: relative; width: 800px; height: 600px; margin: 0; padding: 0;",
+                button {
+                    id: "swipe-anchor",
+                    style: "position: fixed; left: 0px; top: 0px; width: 200px; height: 20px; display: block;",
+                    onclick: move |_| {
+                        anchored_mgr_btn.add(
+                            "Anchored No-Swipe",
+                            Some(
+                                ToastOptions::new()
+                                    .with_duration(Duration::from_secs(30))
+                                    .with_positioner_props(
+                                        ToastPositionerConfig::new()
+                                            .with_anchor("swipe-anchor")
+                                            .with_side(PlacementSide::Bottom)
+                                            .with_align(PlacementAlign::Start)
+                                            .with_side_offset(0.0),
+                                    ),
+                            ),
+                        );
+                    },
+                    "Anchored"
+                }
+                button {
+                    id: "dispatch-stacked",
+                    style: "position: fixed; left: 500px; top: 0px; width: 140px; height: 24px; display: block;",
+                    onclick: move |_| {
+                        stacked_mgr_btn.add(
+                            "Stacked Swipeable",
+                            Some(ToastOptions::new().with_duration(Duration::from_secs(30))),
+                        );
+                    },
+                    "Stacked"
+                }
+                ToastProvider {
+                    toast_manager: anchored_mgr,
+                    ToastViewport {
+                        id: "vp-anchored",
+                        for item in anchored_toasts {
+                            ToastPositioner {
+                                key: "{item.id.0}",
+                                toast_id: item.id,
+                                ToastRoot {
+                                    id: item.id,
+                                    dom_id: "anchored-root".to_string(),
+                                    style: "width: 200px; height: 60px; display: block;",
+                                    ToastTitle {}
+                                }
+                            }
+                        }
+                    }
+                }
+                ToastProvider {
+                    toast_manager: stacked_mgr.clone(),
+                    ToastViewport {
+                        id: "vp-stacked",
+                        style: "position: fixed; left: 300px; top: 200px; width: 220px;",
+                        for item in stacked_toasts {
+                            ToastRoot {
+                                key: "{item.id.0}",
+                                id: item.id,
+                                dom_id: "stacked-root".to_string(),
+                                style: "width: 200px; height: 60px; display: block;",
+                                ToastTitle {}
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    let mut harness = mount_native_scenario(AnchoredSwipeApp);
+    harness.set_viewport_size(800, 600);
+    advance_frame(&mut harness, 0.02);
+
+    click_and_pump(&mut harness, "#swipe-anchor");
+    click_and_pump(&mut harness, "#dispatch-stacked");
+    advance_frame(&mut harness, 0.02);
+    advance_frame(&mut harness, 0.02);
+
+    // 1. Drag anchored ToastRoot +100px right -> must NOT swipe or dismiss
+    let anchored_rect = harness.layout_rect("#anchored-root");
+    harness.mouse_down_at(anchored_rect.x + 20.0, anchored_rect.y + 30.0);
+    harness.move_mouse_to(anchored_rect.x + 120.0, anchored_rect.y + 30.0);
+    harness.pump();
+
+    assert_eq!(
+        harness.attr("#anchored-root", "data-swiping"),
+        None,
+        "FM-W2-TO-5: Anchored ToastRoot must never enter data-swiping"
+    );
+    let anchored_style = harness.attr("#anchored-root", "style").unwrap_or_default();
+    assert!(
+        anchored_style.contains("--toast-swipe-movement-x: 0px;"),
+        "FM-W2-TO-5: Anchored ToastRoot must keep zero swipe offset, got: {anchored_style}"
+    );
+    harness.mouse_up_at(anchored_rect.x + 120.0, anchored_rect.y + 30.0);
+    harness.pump();
+    assert_eq!(
+        harness.attr("#anchored-root", "data-ending-style"),
+        None,
+        "FM-W2-TO-5: Anchored ToastRoot must not dismiss on pointer swipe"
+    );
+
+    // 2. Drag stacked unanchored ToastRoot +100px right -> MUST swipe and dismiss
+    let stacked_rect = harness.layout_rect("#stacked-root");
+    harness.mouse_down_at(stacked_rect.x + 20.0, stacked_rect.y + 20.0);
+    harness.move_mouse_to(stacked_rect.x + 120.0, stacked_rect.y + 20.0);
+    harness.pump();
+    assert_eq!(
+        harness.attr("#stacked-root", "data-swiping").as_deref(),
+        Some(""),
+        "Stacked unanchored ToastRoot must remain swipe-dismissible"
+    );
+    harness.mouse_up_at(stacked_rect.x + 120.0, stacked_rect.y + 20.0);
+    harness.pump();
+    assert_eq!(
+        harness.attr("#stacked-root", "data-ending-style").as_deref(),
+        Some(""),
+        "Stacked unanchored ToastRoot must dismiss after swipe past threshold"
+    );
+}
+
+#[cfg(feature = "native")]
+#[test]
+fn fm_w2_to_6_ending_preserves_toast_index_and_starting_suppresses_transition_test() {
+    use crate::common::native_fixture::{
+        NATIVE_TEST_LOCK, advance_frame_and_pump as advance_frame, mount_native_scenario,
+    };
+
+    let _lock = NATIVE_TEST_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+    struct CleanupGuard;
+    impl Drop for CleanupGuard {
+        fn drop(&mut self) {
+            reset_toast_watcher();
+            oxidase::dom::Document::set_current(None);
+        }
+    }
+    let _cleanup = CleanupGuard;
+    reset_toast_watcher();
+
+    #[component]
+    fn IndexLifecycleApp() -> Element {
+        let manager = ToastManager::global();
+        let toasts = manager.toasts();
+        rsx! {
+            div {
+                style: "position: relative; width: 800px; height: 600px;",
+                div {
+                    id: "idx-anchor",
+                    style: "position: fixed; left: 200px; top: 200px; width: 80px; height: 30px; display: block;",
+                }
+                ToastProvider {
+                    toast_manager: manager,
+                    ToastViewport {
+                        for item in toasts {
+                            ToastPositioner {
+                                key: "{item.id.0}",
+                                id: format!("idx-pos-{}", item.id.0),
+                                toast_id: item.id,
+                                ToastRoot {
+                                    id: item.id,
+                                    style: "width: 140px; height: 40px; display: block;",
+                                    ToastTitle {}
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    let mut harness = mount_native_scenario(IndexLifecycleApp);
+    harness.set_viewport_size(800, 600);
+    advance_frame(&mut harness, 0.02);
+
+    let (id1, id2) = {
+        let _guard = dioxus::core::RuntimeGuard::new(harness.doc.vdom.runtime());
+        TOAST_STORE.write().toasts.clear();
+        TOAST_STORE.write().toast_heights.clear();
+        let t1 = toast::show(
+            "Older",
+            Some(
+                ToastOptions::new()
+                    .with_duration(Duration::from_secs(30))
+                    .with_positioner_props(ToastPositionerConfig::new().with_anchor("idx-anchor")),
+            ),
+        );
+        let t2 = toast::show(
+            "Newer",
+            Some(
+                ToastOptions::new()
+                    .with_duration(Duration::from_secs(30))
+                    .with_positioner_props(ToastPositionerConfig::new().with_anchor("idx-anchor")),
+            ),
+        );
+        (t1, t2)
+    };
+    // Pump synchronously (Frame 0, before next_frame transitions Starting -> Active)
+    harness.pump();
+
+    let pos2_sel = format!("#idx-pos-{}", id2.0);
+    let pos1_sel = format!("#idx-pos-{}", id1.0);
+    let frame0_style = harness.attr(&pos2_sel, "style").unwrap_or_default();
+    assert!(
+        frame0_style.contains("transition: none;"),
+        "FM-W2-TO-6: ToastPositioner must emit transition: none; during Starting, got: {frame0_style}"
+    );
+    assert!(
+        frame0_style.contains("--toast-index: 0;"),
+        "FM-W2-TO-6: Frontmost ToastPositioner must emit --toast-index: 0;, got: {frame0_style}"
+    );
+    for forbidden in [
+        "data-starting-style",
+        "data-ending-style",
+        "data-open",
+        "data-closed",
+    ] {
+        assert_eq!(
+            harness.attr(&pos2_sel, forbidden),
+            None,
+            "ToastPositioner must never emit {forbidden}"
+        );
+    }
+
+    // Advance past Starting -> Active
+    advance_frame(&mut harness, 0.02);
+    advance_frame(&mut harness, 0.02);
+    let active_style = harness.attr(&pos2_sel, "style").unwrap_or_default();
+    assert!(
+        !active_style.contains("transition: none;"),
+        "ToastPositioner must clear transition: none; once Active, got: {active_style}"
+    );
+    assert!(
+        harness
+            .attr(&pos1_sel, "style")
+            .unwrap_or_default()
+            .contains("--toast-index: 1;")
+    );
+
+    // Dismiss id2 -> enters Ending phase (dom_index = 0, visible_index = None)
+    {
+        let _guard = dioxus::core::RuntimeGuard::new(harness.doc.vdom.runtime());
+        toast::dismiss(Some(id2));
+    }
+    harness.pump();
+
+    let ending_style2 = harness.attr(&pos2_sel, "style").unwrap_or_default();
+    assert!(
+        ending_style2.contains("--toast-index: 0;"),
+        "FM-W2-TO-6: Ending ToastPositioner must preserve dom_index (0) in --toast-index, got: {ending_style2}"
+    );
+    assert!(
+        !ending_style2.contains("--toast-index: -1"),
+        "FM-W2-TO-6: Ending ToastPositioner must never emit --toast-index: -1, got: {ending_style2}"
+    );
+    assert_eq!(harness.attr(&pos2_sel, "data-ending-style"), None);
+
+    // Remaining active toast id1 moves to visible_index = 0
+    let active_style1 = harness.attr(&pos1_sel, "style").unwrap_or_default();
+    assert!(
+        active_style1.contains("--toast-index: 0;"),
+        "Remaining active toast must shift to --toast-index: 0;, got: {active_style1}"
+    );
+}
+
+#[cfg(feature = "native")]
+#[test]
+fn fm_w2_to_8_unanchored_fallback_dynamic_unmount_tracking_rearm_and_viewport_autowrap_test() {
+    use crate::common::native_fixture::{
+        NATIVE_TEST_LOCK, advance_frame_and_pump as advance_frame, click_and_pump,
+        mount_native_scenario,
+    };
+    use monoxus::foundation::overlay::PlacementSide;
+
+    let _lock = NATIVE_TEST_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+    struct CleanupGuard;
+    impl Drop for CleanupGuard {
+        fn drop(&mut self) {
+            reset_toast_watcher();
+            oxidase::dom::Document::set_current(None);
+        }
+    }
+    let _cleanup = CleanupGuard;
+    reset_toast_watcher();
+
+    #[component]
+    fn Gap2Gap4UnanchoredAndAutowrapApp() -> Element {
+        let mut show_dyn_anchor = use_signal(|| true);
+        let custom_mgr = use_hook(create_toast_manager);
+        let custom_mgr_spawn = custom_mgr.clone();
+        let custom_mgr_update = custom_mgr.clone();
+        let auto_mgr = use_hook(create_toast_manager);
+        let auto_mgr_spawn = auto_mgr.clone();
+        let mut tracked_id = use_signal(|| None::<ToastId>);
+        let custom_toasts = custom_mgr.toasts();
+
+        rsx! {
+            div {
+                style: "position: relative; width: 800px; height: 600px; margin: 0; padding: 0;",
+                if show_dyn_anchor() {
+                    div {
+                        id: "dyn-anchor",
+                        style: "position: fixed; left: 100px; top: 100px; width: 80px; height: 30px; display: block;",
+                    }
+                }
+                div {
+                    id: "track-anchor-a",
+                    style: "position: fixed; left: 300px; top: 100px; width: 80px; height: 30px; display: block;",
+                }
+                div {
+                    id: "track-anchor-b",
+                    style: "position: fixed; left: 300px; top: 320px; width: 80px; height: 30px; display: block;",
+                }
+                div {
+                    id: "autowrap-anchor",
+                    style: "position: fixed; left: 500px; top: 140px; width: 80px; height: 30px; display: block;",
+                }
+                button {
+                    id: "btn-spawn-cases",
+                    style: "position: fixed; left: 10px; top: 10px; width: 80px; height: 24px;",
+                    onclick: move |_| {
+                        // 1. Unanchored fallback toast
+                        custom_mgr_spawn.add(
+                            "Unanchored",
+                            Some(
+                                ToastOptions::new()
+                                    .with_duration(Duration::from_secs(30))
+                                    .with_test_id("unanchored"),
+                            ),
+                        );
+                        // 2. Dynamic anchor unmount (!sticky)
+                        custom_mgr_spawn.add(
+                            "Dynamic Unmount",
+                            Some(
+                                ToastOptions::new()
+                                    .with_duration(Duration::from_secs(30))
+                                    .with_test_id("dyn"),
+                            ),
+                        );
+                        // 3. Dynamic anchor unmount (sticky: true)
+                        custom_mgr_spawn.add(
+                            "Dynamic Sticky",
+                            Some(
+                                ToastOptions::new()
+                                    .with_duration(Duration::from_secs(30))
+                                    .with_test_id("dyn-sticky")
+                                    .with_positioner_props(
+                                        ToastPositionerConfig::new()
+                                            .with_anchor("dyn-anchor")
+                                            .with_side(PlacementSide::Bottom)
+                                            .with_sticky(true),
+                                    ),
+                            ),
+                        );
+                        // 4. disable_anchor_tracking: true toast initially at track-anchor-a
+                        let tid = custom_mgr_spawn.add(
+                            "Tracked Re-Arm",
+                            Some(
+                                ToastOptions::new()
+                                    .with_duration(Duration::from_secs(30))
+                                    .with_test_id("rearm")
+                                    .with_positioner_props(
+                                        ToastPositionerConfig::new()
+                                            .with_anchor("track-anchor-a")
+                                            .with_side(PlacementSide::Bottom)
+                                            .with_side_offset(6.0)
+                                            .with_disable_anchor_tracking(true),
+                                    ),
+                            ),
+                        );
+                        tracked_id.set(Some(tid));
+                        // 5. Default ToastViewport auto-wrap: one stacked + one anchored
+                        auto_mgr_spawn.add(
+                            "Auto Stacked",
+                            Some(
+                                ToastOptions::new()
+                                    .with_duration(Duration::from_secs(30))
+                                    .with_test_id("auto-stacked"),
+                            ),
+                        );
+                        auto_mgr_spawn.add(
+                            "Auto Anchored",
+                            Some(
+                                ToastOptions::new()
+                                    .with_duration(Duration::from_secs(30))
+                                    .with_test_id("auto-anchored")
+                                    .with_positioner_props(
+                                        ToastPositionerConfig::new()
+                                            .with_anchor("autowrap-anchor")
+                                            .with_side(PlacementSide::Bottom),
+                                    ),
+                            ),
+                        );
+                    },
+                    "Spawn"
+                }
+                button {
+                    id: "btn-unmount-dyn-anchor",
+                    style: "position: fixed; left: 100px; top: 10px; width: 80px; height: 24px;",
+                    onclick: move |_| show_dyn_anchor.set(false),
+                    "Unmount"
+                }
+                button {
+                    id: "btn-update-rearm",
+                    style: "position: fixed; left: 190px; top: 10px; width: 80px; height: 24px;",
+                    onclick: move |_| {
+                        if let Some(tid) = tracked_id() {
+                            custom_mgr_update.update(
+                                tid,
+                                ToastUpdate::new().with_positioner_props(
+                                    ToastPositionerConfig::new()
+                                        .with_anchor("track-anchor-b")
+                                        .with_side(PlacementSide::Bottom)
+                                        .with_side_offset(6.0)
+                                        .with_disable_anchor_tracking(true),
+                                ),
+                            );
+                        }
+                    },
+                    "Update"
+                }
+                ToastProvider {
+                    toast_manager: custom_mgr,
+                    ToastViewport {
+                        id: "vp-custom-w2",
+                        for item in custom_toasts {
+                            ToastPositioner {
+                                key: "{item.id.0}",
+                                id: match item.options.test_id.as_deref() {
+                                    Some("dyn") => "pos-dyn",
+                                    Some("dyn-sticky") => "pos-dyn-sticky",
+                                    Some("rearm") => "pos-rearm",
+                                    _ => "pos-unanchored",
+                                },
+                                toast_id: item.id,
+                                anchor: (item.options.test_id.as_deref() == Some("dyn"))
+                                    .then_some("dyn-anchor".to_string()),
+                                side: (item.options.test_id.as_deref() == Some("dyn"))
+                                    .then_some(PlacementSide::Bottom),
+                                ToastRoot {
+                                    id: item.id,
+                                    style: "width: 140px; height: 36px; display: block;",
+                                    ToastTitle {}
+                                }
+                            }
+                        }
+                    }
+                }
+                ToastProvider {
+                    toast_manager: auto_mgr,
+                    ToastViewport {
+                        id: "vp-autowrap",
+                    }
+                }
+            }
+        }
+    }
+
+    let mut harness = mount_native_scenario(Gap2Gap4UnanchoredAndAutowrapApp);
+    harness.set_viewport_size(800, 600);
+    advance_frame(&mut harness, 0.02);
+
+    click_and_pump(&mut harness, "#btn-spawn-cases");
+    advance_frame(&mut harness, 0.02);
+    advance_frame(&mut harness, 0.02);
+
+    // 1. FM-W2-TO-8: Unanchored fallback renders visible with data-side="top", data-align="center", --toast-index
+    assert_eq!(
+        harness.attr("#pos-unanchored", "role").as_deref(),
+        Some("presentation")
+    );
+    assert_eq!(
+        harness.attr("#pos-unanchored", "data-side").as_deref(),
+        Some("top")
+    );
+    assert_eq!(
+        harness.attr("#pos-unanchored", "data-align").as_deref(),
+        Some("center")
+    );
+    assert_eq!(harness.attr("#pos-unanchored", "data-anchor-hidden"), None);
+    let unanchored_style = harness.attr("#pos-unanchored", "style").unwrap_or_default();
+    assert!(
+        !unanchored_style.contains("visibility: hidden"),
+        "FM-W2-TO-8: Unanchored ToastPositioner must never stall in visibility: hidden, got: {unanchored_style}"
+    );
+    assert!(
+        unanchored_style.contains("--toast-index:"),
+        "FM-W2-TO-8: Unanchored ToastPositioner must emit --toast-index, got: {unanchored_style}"
+    );
+
+    // 2. W2-GAP-2: Dynamic anchor unmount sets data-anchor-hidden="" while preserving last coords
+    assert_eq!(harness.attr("#pos-dyn", "data-anchor-hidden"), None);
+    let before_unmount_style = harness.attr("#pos-dyn", "style").unwrap_or_default();
+    let before_xy = parse_translate_xy(&before_unmount_style)
+        .expect("dynamic anchor positioner must resolve coordinates before unmount");
+
+    click_and_pump(&mut harness, "#btn-unmount-dyn-anchor");
+    advance_frame(&mut harness, 0.02);
+    advance_frame(&mut harness, 0.02);
+
+    assert_eq!(
+        harness.attr("#pos-dyn", "data-anchor-hidden").as_deref(),
+        Some(""),
+        "W2-GAP-2: Dynamically unmounting anchor (!sticky) must set data-anchor-hidden=\"\""
+    );
+    let after_unmount_style = harness.attr("#pos-dyn", "style").unwrap_or_default();
+    let after_xy = parse_translate_xy(&after_unmount_style)
+        .expect("W2-GAP-2: Positioner must preserve last resolved coordinates on anchor unmount");
+    assert!(
+        (before_xy.0 - after_xy.0).abs() <= 0.5 && (before_xy.1 - after_xy.1).abs() <= 0.5,
+        "W2-GAP-2: Coordinates must stay preserved after anchor unmount: before={before_xy:?}, after={after_xy:?}"
+    );
+    assert_eq!(
+        harness.attr("#pos-dyn-sticky", "data-anchor-hidden"),
+        None,
+        "W2-GAP-2: sticky=true ToastPositioner must NOT emit data-anchor-hidden on anchor unmount"
+    );
+
+    // 3. W2-GAP-4: disable_anchor_tracking=true re-arms and repositions on ToastManager::update
+    let rearm_before_style = harness.attr("#pos-rearm", "style").unwrap_or_default();
+    let (_, rearm_y_before) = parse_translate_xy(&rearm_before_style)
+        .expect("rearm positioner initial coords");
+    // track-anchor-a top=100, height=30, side_offset=6 => y ~ 136
+    assert!(
+        (rearm_y_before - 136.0).abs() <= 2.0,
+        "Expected initial tracked y ~ 136.0, got {rearm_y_before}"
+    );
+
+    click_and_pump(&mut harness, "#btn-update-rearm");
+    advance_frame(&mut harness, 0.02);
+    advance_frame(&mut harness, 0.02);
+
+    let rearm_after_style = harness.attr("#pos-rearm", "style").unwrap_or_default();
+    let (_, rearm_y_after) = parse_translate_xy(&rearm_after_style)
+        .expect("rearm positioner updated coords");
+    // track-anchor-b top=320, height=30, side_offset=6 => y ~ 356
+    assert!(
+        (rearm_y_after - 356.0).abs() <= 2.0,
+        "W2-GAP-4: ToastManager::update must re-arm disable_anchor_tracking and reposition to y ~ 356.0, got {rearm_y_after} (style: {rearm_after_style})"
+    );
+
+    // 4. W2-D4: Default ToastViewport (children: None) auto-wraps anchored items in ToastPositioner
+    //    while keeping stacked unanchored items directly inside ToastViewport.
+    assert!(
+        harness
+            .query("#vp-autowrap [role=\"presentation\"] [data-testid=\"auto-anchored\"]")
+            .is_some(),
+        "W2-D4: Default ToastViewport must auto-wrap anchored toast items in ToastPositioner"
+    );
+    assert!(
+        harness
+            .query("#vp-autowrap [data-testid=\"auto-stacked\"]")
+            .is_some(),
+        "W2-D4: Default ToastViewport must render unanchored stacked toast"
+    );
+    assert!(
+        harness
+            .query("#vp-autowrap [role=\"presentation\"] [data-testid=\"auto-stacked\"]")
+            .is_none(),
+        "W2-D4: Default ToastViewport must NOT wrap unanchored stacked toast in ToastPositioner"
+    );
+}

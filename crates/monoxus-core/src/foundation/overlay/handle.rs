@@ -65,6 +65,15 @@ impl OverlayHandleKind for HoverCardKind {
     const ALLOWS_TRIGGERLESS_OPEN: bool = false;
 }
 
+/// Marker kind for `Drawer` handles.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
+pub struct DrawerKind;
+
+impl OverlayHandleKind for DrawerKind {
+    const KIND_NAME: &'static str = "Drawer";
+    const ALLOWS_TRIGGERLESS_OPEN: bool = true;
+}
+
 type PayloadEqFn = fn(&dyn Any, &dyn Any) -> bool;
 
 /// Type-erased payload carried by detached overlay triggers and [`OverlayHandle`].
@@ -171,6 +180,7 @@ struct AttachedRootEntry {
     root_id: String,
     is_open: Rc<dyn Fn() -> bool>,
     set_open: Rc<dyn Fn(bool)>,
+    popup_id: Option<String>,
 }
 
 struct OverlayHandleCore {
@@ -399,6 +409,7 @@ impl<K> AnyOverlayHandle<K> {
                     root_id,
                     is_open,
                     set_open,
+                    popup_id: None,
                 });
             }
             let overlap = core.attached_roots.len() > 1;
@@ -426,6 +437,38 @@ impl<K> AnyOverlayHandle<K> {
             core.bump_version_and_collect_signals()
         };
         write_signals(next_version, signals);
+    }
+
+    pub fn set_root_popup_id(&self, root_id: &str, popup_id: Option<String>) {
+        let (changed, next_version, signals) = {
+            let mut core = self.core.borrow_mut();
+            let Some(entry) = core
+                .attached_roots
+                .iter_mut()
+                .find(|entry| entry.root_id == root_id)
+            else {
+                return;
+            };
+            if entry.popup_id == popup_id {
+                (false, 0, Vec::new())
+            } else {
+                entry.popup_id = popup_id;
+                let (v, s) = core.bump_version_and_collect_signals();
+                (true, v, s)
+            }
+        };
+        if changed {
+            write_signals(next_version, signals);
+        }
+    }
+
+    pub fn attached_popup_id(&self) -> Option<String> {
+        self.track_reactive_read();
+        self.core
+            .borrow()
+            .attached_roots
+            .last()
+            .and_then(|entry| entry.popup_id.clone())
     }
 
     pub fn register_trigger(
@@ -815,6 +858,16 @@ impl<K, P> OverlayHandle<K, P> {
     pub fn opened_without_trigger(&self) -> bool {
         self.any.opened_without_trigger()
     }
+
+    #[inline]
+    pub fn attached_popup_id(&self) -> Option<String> {
+        self.any.attached_popup_id()
+    }
+
+    #[inline]
+    pub fn set_root_popup_id(&self, root_id: &str, popup_id: Option<String>) {
+        self.any.set_root_popup_id(root_id, popup_id);
+    }
 }
 
 impl<K, P: PartialEq + 'static> OverlayHandle<K, P> {
@@ -910,18 +963,21 @@ impl<K> From<Option<AnyOverlayHandle<K>>> for OverlayHandleProp<K> {
 
 pub type DialogHandle<P = ()> = OverlayHandle<DialogKind, P>;
 pub type AlertDialogHandle<P = ()> = DialogHandle<P>;
+pub type DrawerHandle<P = ()> = OverlayHandle<DrawerKind, P>;
 pub type PopoverHandle<P = ()> = OverlayHandle<PopoverKind, P>;
 pub type TooltipHandle<P = ()> = OverlayHandle<TooltipKind, P>;
 pub type HoverCardHandle<P = ()> = OverlayHandle<HoverCardKind, P>;
 
 pub type DialogHandleProp = OverlayHandleProp<DialogKind>;
 pub type AlertDialogHandleProp = DialogHandleProp;
+pub type DrawerHandleProp = OverlayHandleProp<DrawerKind>;
 pub type PopoverHandleProp = OverlayHandleProp<PopoverKind>;
 pub type TooltipHandleProp = OverlayHandleProp<TooltipKind>;
 pub type HoverCardHandleProp = OverlayHandleProp<HoverCardKind>;
 
 pub type AnyDialogHandle = AnyOverlayHandle<DialogKind>;
 pub type AnyAlertDialogHandle = AnyDialogHandle;
+pub type AnyDrawerHandle = AnyOverlayHandle<DrawerKind>;
 pub type AnyPopoverHandle = AnyOverlayHandle<PopoverKind>;
 pub type AnyTooltipHandle = AnyOverlayHandle<TooltipKind>;
 pub type AnyHoverCardHandle = AnyOverlayHandle<HoverCardKind>;
@@ -936,6 +992,10 @@ pub fn use_dialog_handle<P: 'static>() -> DialogHandle<P> {
 
 pub fn use_alert_dialog_handle<P: 'static>() -> AlertDialogHandle<P> {
     use_dialog_handle::<P>()
+}
+
+pub fn use_drawer_handle<P: 'static>() -> DrawerHandle<P> {
+    use_overlay_handle::<DrawerKind, P>()
 }
 
 pub fn use_popover_handle<P: 'static>() -> PopoverHandle<P> {
@@ -1042,5 +1102,96 @@ mod tests {
             Rc::new(move |v| s2.set(v)),
         );
         assert_eq!(guard.take().len(), 1);
+    }
+
+    #[test]
+    fn drawer_handle_allows_triggerless_open_and_tracks_payload() {
+        assert_eq!(DrawerKind::KIND_NAME, "Drawer");
+        const { assert!(DrawerKind::ALLOWS_TRIGGERLESS_OPEN); }
+
+        let handle = DrawerHandle::<ItemPayload>::new();
+        let prop: DrawerHandleProp = handle.clone().into();
+        assert!(prop.is_some());
+
+        let open_flag = Rc::new(Cell::new(false));
+        let r = Rc::clone(&open_flag);
+        let s = Rc::clone(&open_flag);
+        handle.as_any().attach_root(
+            "drawer-root",
+            Rc::new(move || r.get()),
+            Rc::new(move |v| s.set(v)),
+        );
+
+        let payload = ItemPayload {
+            id: 7,
+            name: "alpha".to_owned(),
+        };
+        assert!(handle.open_with_payload(payload.clone()));
+        assert!(open_flag.get());
+        assert!(handle.is_open());
+        assert!(handle.opened_without_trigger());
+        assert_eq!(handle.active_trigger_id(), None);
+        assert_eq!(handle.payload(), Some(payload));
+
+        assert!(handle.close());
+        assert!(!open_flag.get());
+
+        assert!(handle.open(None));
+        assert!(open_flag.get());
+        assert!(handle.opened_without_trigger());
+    }
+
+    #[test]
+    fn root_popup_id_tracks_lifo_stack_and_deduplicates_updates() {
+        let handle = DrawerHandle::<()>::new();
+        assert_eq!(handle.attached_popup_id(), None);
+
+        let flag1 = Rc::new(Cell::new(false));
+        let r1 = Rc::clone(&flag1);
+        let s1 = Rc::clone(&flag1);
+        handle.as_any().attach_root(
+            "r1",
+            Rc::new(move || r1.get()),
+            Rc::new(move |v| s1.set(v)),
+        );
+        assert_eq!(handle.attached_popup_id(), None);
+
+        let v_before = handle.as_any().subscribe();
+        handle.set_root_popup_id("r1", Some("popup-1".to_owned()));
+        let v_after_set = handle.as_any().subscribe();
+        assert!(v_after_set > v_before);
+        assert_eq!(handle.attached_popup_id().as_deref(), Some("popup-1"));
+
+        // Setting the identical popup_id must be a no-op (no version bump).
+        handle.set_root_popup_id("r1", Some("popup-1".to_owned()));
+        assert_eq!(handle.as_any().subscribe(), v_after_set);
+
+        // Setting popup_id on an unknown root must be a no-op.
+        handle.set_root_popup_id("unknown-root", Some("popup-x".to_owned()));
+        assert_eq!(handle.as_any().subscribe(), v_after_set);
+
+        // Attaching a second root pushes onto the LIFO stack with popup_id = None.
+        let flag2 = Rc::new(Cell::new(false));
+        let r2 = Rc::clone(&flag2);
+        let s2 = Rc::clone(&flag2);
+        handle.as_any().attach_root(
+            "r2",
+            Rc::new(move || r2.get()),
+            Rc::new(move |v| s2.set(v)),
+        );
+        assert_eq!(handle.attached_popup_id(), None);
+
+        handle.set_root_popup_id("r2", Some("popup-2".to_owned()));
+        assert_eq!(handle.attached_popup_id().as_deref(), Some("popup-2"));
+
+        // Detaching top root restores previous root's popup_id.
+        handle.as_any().detach_root("r2");
+        assert_eq!(handle.attached_popup_id().as_deref(), Some("popup-1"));
+
+        // Clearing popup_id updates and notifies once.
+        let v_before_clear = handle.as_any().subscribe();
+        handle.set_root_popup_id("r1", None);
+        assert!(handle.as_any().subscribe() > v_before_clear);
+        assert_eq!(handle.attached_popup_id(), None);
     }
 }

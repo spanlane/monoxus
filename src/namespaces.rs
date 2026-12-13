@@ -162,8 +162,9 @@ pub mod Drawer {
         Backdrop, BackdropProps, Close, CloseProps, Content, ContentProps, Description,
         DescriptionProps, Indent, IndentBackground, IndentBackgroundProps, IndentProps, NestedRoot,
         NestedRootProps, Outlet, OutletProps, Overlay, OverlayProps, Popup, PopupProps, Portal,
-        PortalProps, Provider, ProviderProps, Root, RootProps, SwipeHandle, SwipeHandleProps,
-        Title, TitleProps, Trigger, TriggerProps, Viewport, ViewportProps,
+        PortalProps, Provider, ProviderProps, Root, RootProps, SwipeArea, SwipeAreaProps,
+        SwipeHandle, SwipeHandleProps, Title, TitleProps, Trigger, TriggerProps, Viewport,
+        ViewportProps,
     };
 }
 
@@ -330,9 +331,9 @@ pub mod TimeRangeField {
 #[allow(non_snake_case)]
 pub mod Toast {
     pub use crate::toast::{
-        Action, ActionProps, Close, CloseProps, Content, ContentProps, Description,
-        DescriptionProps, Portal, PortalProps, Provider, ProviderProps, Root, RootProps, Title,
-        TitleProps, Viewport, ViewportProps,
+        Action, ActionProps, Arrow, ArrowProps, Close, CloseProps, Content, ContentProps,
+        Description, DescriptionProps, Portal, PortalProps, Positioner, PositionerProps, Provider,
+        ProviderProps, Root, RootProps, Title, TitleProps, Viewport, ViewportProps,
     };
 }
 

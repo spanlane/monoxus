@@ -62,6 +62,7 @@ pub struct OverlayPositionConfig<'a> {
     pub limit_shift: bool,
     pub adaptive_origin: bool,
     pub emit_unprefixed_vars: bool,
+    pub include_arrow_height_in_offset: bool,
 }
 
 impl<'a> OverlayPositionConfig<'a> {
@@ -87,6 +88,7 @@ impl<'a> OverlayPositionConfig<'a> {
             limit_shift: true,
             adaptive_origin: false,
             emit_unprefixed_vars: false,
+            include_arrow_height_in_offset: true,
         }
     }
 }
@@ -113,6 +115,7 @@ pub struct VirtualOverlayPositionConfig<'a> {
     pub limit_shift: bool,
     pub adaptive_origin: bool,
     pub emit_unprefixed_vars: bool,
+    pub include_arrow_height_in_offset: bool,
 }
 
 impl<'a> VirtualOverlayPositionConfig<'a> {
@@ -138,6 +141,7 @@ impl<'a> VirtualOverlayPositionConfig<'a> {
             limit_shift: true,
             adaptive_origin: false,
             emit_unprefixed_vars: false,
+            include_arrow_height_in_offset: true,
         }
     }
 }
@@ -165,6 +169,7 @@ impl<'a> From<&OverlayPositionConfig<'a>> for VirtualOverlayPositionConfig<'a> {
             limit_shift: config.limit_shift,
             adaptive_origin: config.adaptive_origin,
             emit_unprefixed_vars: config.emit_unprefixed_vars,
+            include_arrow_height_in_offset: config.include_arrow_height_in_offset,
         }
     }
 }
@@ -299,10 +304,16 @@ pub fn compute_virtual_overlay_position(
         .filter(|h| h.is_finite() && *h > 0.0)
         .unwrap_or(0.0);
 
+    let main_axis_offset = config.side_offset as f64
+        + if config.include_arrow_height_in_offset {
+            arrow_height
+        } else {
+            0.0
+        };
     middlewares.push(Box::new(oxidase_floating_ui::middleware::Offset::new(
         oxidase_floating_ui::middleware::OffsetOptions::Values(
             oxidase_floating_ui::middleware::OffsetOptionsValues::default()
-                .main_axis(config.side_offset as f64 + arrow_height)
+                .main_axis(main_axis_offset)
                 .alignment_axis(config.align_offset as f64),
         ),
     )));
@@ -728,6 +739,7 @@ pub fn compute_virtual_overlay_position(
         let arrow_y = data.y.map(|v| v as f32);
         let hidden = arrow_x.is_none() && arrow_y.is_none();
         FloatingArrowPosition::new(arrow_x, arrow_y, hidden)
+            .with_uncentered(data.center_offset.abs() > 1e-3)
     } else {
         arrow_position(side, anchor_rect, content_size, x, y, config.arrow_padding)
     };
@@ -818,6 +830,7 @@ pub struct FloatingMonitorSpec {
     pub limit_shift: bool,
     pub adaptive_origin: bool,
     pub emit_unprefixed_vars: bool,
+    pub include_arrow_height_in_offset: bool,
 }
 
 impl FloatingMonitorSpec {
@@ -847,6 +860,7 @@ impl FloatingMonitorSpec {
             limit_shift: true,
             adaptive_origin: false,
             emit_unprefixed_vars: false,
+            include_arrow_height_in_offset: true,
         }
     }
 
@@ -1069,6 +1083,7 @@ impl FloatingHandle {
             limit_shift: spec.limit_shift,
             adaptive_origin: spec.adaptive_origin,
             emit_unprefixed_vars: spec.emit_unprefixed_vars,
+            include_arrow_height_in_offset: spec.include_arrow_height_in_offset,
         };
 
         self.sync_z_index();
@@ -1892,5 +1907,144 @@ mod tests {
             assert!(right_style.contains("top:"));
             assert!(!right_style.contains("transform: translate"));
         });
+    }
+
+    #[cfg(feature = "native")]
+    #[test]
+    fn native_overlay_position_excludes_arrow_height_when_disabled_and_tracks_arrow_uncentered() {
+        use blitz_dom::{Attribute, BaseDocument, DocumentConfig, LocalName, QualName, ns};
+        use oxidase::dom::Document;
+        use std::cell::RefCell;
+        use std::rc::Rc;
+
+        let qname = |tag: &'static str| QualName::new(None, ns!(html), LocalName::from(tag));
+        let attr = |name: &'static str, val: &str| Attribute {
+            name: QualName::new(None, ns!(), LocalName::from(name)),
+            value: val.to_string(),
+        };
+
+        let mut base_doc_raw = BaseDocument::new(DocumentConfig::default());
+        {
+            let mut vp = base_doc_raw.viewport_mut();
+            vp.window_size = (800, 600);
+            vp.hidpi_scale = 1.0;
+        }
+        let base_doc = Rc::new(RefCell::new(base_doc_raw));
+        let doc = Document::from_base(base_doc.clone());
+
+        {
+            let mut base = base_doc.borrow_mut();
+            let root_id = base.root_node().id;
+            let mut mutator = base.mutate();
+            let html = mutator.create_element(qname("html"), vec![]);
+            let body = mutator
+                .create_element(qname("body"), vec![attr("style", "margin: 0; padding: 0;")]);
+            let anchor_centered = mutator.create_element(
+                qname("div"),
+                vec![
+                    attr("id", "arrow-opt-anchor-centered"),
+                    attr(
+                        "style",
+                        "position: fixed; left: 300px; top: 200px; width: 80px; height: 30px; display: block;",
+                    ),
+                ],
+            );
+            let anchor_edge = mutator.create_element(
+                qname("div"),
+                vec![
+                    attr("id", "arrow-opt-anchor-edge"),
+                    attr(
+                        "style",
+                        "position: fixed; left: 4px; top: 200px; width: 20px; height: 30px; display: block;",
+                    ),
+                ],
+            );
+            let content = mutator.create_element(
+                qname("div"),
+                vec![
+                    attr("id", "arrow-opt-content"),
+                    attr(
+                        "style",
+                        "position: fixed; width: 160px; height: 40px; display: block;",
+                    ),
+                ],
+            );
+            let arrow = mutator.create_element(
+                qname("span"),
+                vec![
+                    attr("id", "arrow-opt-arrow"),
+                    attr(
+                        "style",
+                        "position: absolute; width: 10px; height: 8px; display: block;",
+                    ),
+                ],
+            );
+            mutator.append_children(content, &[arrow]);
+            mutator.append_children(body, &[anchor_centered, anchor_edge, content]);
+            mutator.append_children(html, &[body]);
+            mutator.append_children(root_id, &[html]);
+        }
+        doc.resolve(0.0);
+
+        Document::with_current(doc, || {
+            let mut cfg_no_arrow_offset =
+                OverlayPositionConfig::new("arrow-opt-anchor-centered", "arrow-opt-content");
+            assert!(cfg_no_arrow_offset.include_arrow_height_in_offset);
+            cfg_no_arrow_offset.arrow_id = Some("arrow-opt-arrow");
+            cfg_no_arrow_offset.side = PlacementSide::Top;
+            cfg_no_arrow_offset.align = PlacementAlign::Center;
+            cfg_no_arrow_offset.side_offset = 4.0;
+            cfg_no_arrow_offset.avoid_collisions = false;
+            cfg_no_arrow_offset.include_arrow_height_in_offset = false;
+
+            let without_arrow_height = compute_overlay_position(&cfg_no_arrow_offset)
+                .expect("placement with include_arrow_height_in_offset=false must succeed");
+
+            // Top side: anchor.top=200, content.height=40, side_offset=4 -> y=156 (no +8 arrow_height)
+            assert!(
+                (without_arrow_height.geometry().y() - 156.0).abs() < 1.0,
+                "Expected y ~ 156.0 when include_arrow_height_in_offset=false, got {}",
+                without_arrow_height.geometry().y()
+            );
+            assert!(
+                !without_arrow_height.arrow().uncentered(),
+                "Centered arrow must report uncentered() == false"
+            );
+
+            // Anchor near left edge with collision shift + arrow_padding forces center_offset != 0
+            let mut cfg_clamped =
+                OverlayPositionConfig::new("arrow-opt-anchor-edge", "arrow-opt-content");
+            cfg_clamped.arrow_id = Some("arrow-opt-arrow");
+            cfg_clamped.side = PlacementSide::Top;
+            cfg_clamped.align = PlacementAlign::Center;
+            cfg_clamped.side_offset = 4.0;
+            cfg_clamped.avoid_collisions = true;
+            cfg_clamped.collision_padding = 8.0;
+            cfg_clamped.arrow_padding = 20.0;
+            cfg_clamped.include_arrow_height_in_offset = false;
+
+            let clamped = compute_overlay_position(&cfg_clamped)
+                .expect("clamped placement must succeed");
+            assert!(
+                clamped.arrow().uncentered(),
+                "Shifted/clamped arrow with non-zero center_offset must report uncentered() == true"
+            );
+        });
+    }
+
+    #[test]
+    fn floating_arrow_position_serde_defaults_missing_uncentered_to_false() {
+        let parsed: FloatingArrowPosition =
+            serde_json::from_str(r#"{"x":12.0,"y":null,"hidden":false}"#)
+                .expect("legacy FloatingArrowPosition payload without uncentered must deserialize");
+        assert_eq!(parsed.x(), Some(12.0));
+        assert_eq!(parsed.y(), None);
+        assert!(!parsed.hidden());
+        assert!(!parsed.uncentered());
+
+        let parsed_true: FloatingArrowPosition =
+            serde_json::from_str(r#"{"x":12.0,"y":null,"hidden":false,"uncentered":true}"#)
+                .expect("FloatingArrowPosition payload with uncentered=true must deserialize");
+        assert!(parsed_true.uncentered());
     }
 }

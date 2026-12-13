@@ -20,6 +20,7 @@ use crate::foundation::{
     overlay::Point2D,
 };
 use crate::toast::attrs::{ToastRootAttrs, ToastRootAttrsInput};
+use crate::toast::components::positioner::ToastPositionerContext;
 use crate::toast::components::provider::use_toast_toaster_id;
 use crate::toast::gesture::{SwipeAction, SwipeAxis, SwipeGestureReducer, SwipeReducerConfig};
 use crate::toast::layout::{ToastComputedStyle, ToastRawOffsetEntry};
@@ -282,6 +283,7 @@ pub(crate) fn render_toast_root(spec: ToastRootSpec) -> Element {
         effective_generation,
         effective_content_gen,
         effective_visible_limit,
+        item_has_anchor,
     ) = {
         let store = store_sig.read();
         let store_item = store.toasts.iter().find(|t| t.id == spec.id);
@@ -310,6 +312,12 @@ pub(crate) fn render_toast_root(spec: ToastRootSpec) -> Element {
                 let dismissible = spec.dismissible
                     && item.meta.dismissible != Some(false)
                     && item.toast_type != ToastType::Loading;
+                let has_anchor = item
+                    .meta
+                    .positioner_props
+                    .as_ref()
+                    .and_then(|p| p.anchor.as_deref())
+                    .is_some_and(|a| !a.is_empty());
                 (
                     item.toast_type,
                     item.phase,
@@ -330,6 +338,7 @@ pub(crate) fn render_toast_root(spec: ToastRootSpec) -> Element {
                     item.generation,
                     item.content_generation.max(spec.content_generation),
                     store.config.visible_toasts,
+                    has_anchor,
                 )
             }
             None => {
@@ -363,10 +372,13 @@ pub(crate) fn render_toast_root(spec: ToastRootSpec) -> Element {
                     0,
                     spec.content_generation,
                     spec.visible_limit,
+                    false,
                 )
             }
         }
     };
+    let is_anchored = item_has_anchor
+        || try_consume_context::<ToastPositionerContext>().is_some_and(|ctx| ctx.is_anchored());
 
     // Provide ToastRootContext for ToastContent, ToastTitle, ToastDescription, ToastAction, ToastClose.
     let mut toast_id_sig = use_signal(|| spec.id);
@@ -565,8 +577,10 @@ pub(crate) fn render_toast_root(spec: ToastRootSpec) -> Element {
         }
     }
 
-    // W0-3: Web non-passive touchmove listener preventing native scroll while swiping this toast.
-    let swipe_enabled = effective_dismissible
+    // W0-3 & FM-W2-TO-5: Web non-passive touchmove listener preventing native scroll while
+    // swiping this toast; automatically disabled when anchored.
+    let swipe_enabled = !is_anchored
+        && effective_dismissible
         && spec
             .swipe_direction
             .as_ref()

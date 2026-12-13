@@ -380,7 +380,7 @@ pub fn DrawerViewport(props: DrawerViewportProps) -> Element {
 
     let mut base = Vec::with_capacity(14);
     base.push(Attribute::new("id", viewport_id.clone(), None, false));
-    if !is_open || is_closed_state {
+    if !is_open || is_closed_state || !runtime.is_modal() {
         base.push(Attribute::new("style", "pointer-events: none;", None, false));
     } else if !has_pointer_events {
         base.push(Attribute::new("style", "pointer-events: auto;", None, false));

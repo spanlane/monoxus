@@ -2,27 +2,27 @@ use std::rc::Rc;
 
 use dioxus::prelude::*;
 use ui_sdk::drawer::{
-    DrawerBackdropAttributes, DrawerCloseAttributes, DrawerCloseFocusPolicy,
-    DrawerContentAttributes, DrawerDescriptionAttributes, DrawerDirection, DrawerHandleAction,
-    DrawerHandleAttributes, DrawerHandleKeyIntent, DrawerMode, DrawerOpenChangeReason,
-    DrawerOpenFocusPolicy, DrawerOutletAttributes, DrawerOverlayAttributes, DrawerPopupAttributes,
-    DrawerPortalAttributes, DrawerRelationships, DrawerReleaseDecision, DrawerRootAttributes,
-    DrawerSnapContext, DrawerSnapPoint, DrawerSnapPointChangeReason, DrawerState,
-    DrawerSwipeDirection, DrawerSwipeHandleAttributes, DrawerTitleAttributes,
+    AXIS_LOCK_BIAS, AXIS_LOCK_SLOP, DrawerBackdropAttributes, DrawerCloseAttributes,
+    DrawerCloseFocusPolicy, DrawerContentAttributes, DrawerDescriptionAttributes, DrawerDirection,
+    DrawerHandleAction, DrawerHandleAttributes, DrawerHandleKeyIntent, DrawerMode,
+    DrawerOpenChangeReason, DrawerOpenFocusPolicy, DrawerOutletAttributes, DrawerOverlayAttributes,
+    DrawerPopupAttributes, DrawerPortalAttributes, DrawerRelationships, DrawerReleaseDecision,
+    DrawerRootAttributes, DrawerSnapContext, DrawerSnapPoint, DrawerSnapPointChangeReason,
+    DrawerState, DrawerSwipeDirection, DrawerSwipeHandleAttributes, DrawerTitleAttributes,
     DrawerTriggerAttributes, DrawerVelocityTracker, DrawerViewportAttributes, FAST_SWIPE_VELOCITY,
     MAX_SNAP_VELOCITY, MIN_SWIPE_THRESHOLD, REVERSE_CANCEL_THRESHOLD, ResolvedSnapPoint,
-    SNAP_VELOCITY_MULTIPLIER, SNAP_VELOCITY_THRESHOLD, compute_snap_swipe_progress,
+    SNAP_VELOCITY_MULTIPLIER, SNAP_VELOCITY_THRESHOLD, SwipeOpenFrame, compute_snap_swipe_progress,
     compute_swipe_progress, compute_swipe_release_strength, get_snap_point_swipe_movement,
-    should_yield_cross_axis_for_direction, AXIS_LOCK_BIAS, AXIS_LOCK_SLOP,
+    should_yield_cross_axis_for_direction,
 };
 use ui_sdk::kernel::ChangeEvent;
 
 use crate::foundation::{
     browser::{get_element_client_rect, get_viewport_size, is_body_pointer_events_locked},
     overlay::{
-        DismissBehavior, DismissCallbacks, DismissConfig, DismissEvent, DismissLayerHandle,
-        FocusScopeConfig, FocusScopeHandle, ModalLayerConfig, ModalLayerHandle, ModalShieldPolicy,
-        OverlayLayerSpec, PresenceHandle, sync_overlay_layer_spec,
+        AnyDrawerHandle, DismissBehavior, DismissCallbacks, DismissConfig, DismissEvent,
+        DismissLayerHandle, FocusScopeConfig, FocusScopeHandle, ModalLayerConfig, ModalLayerHandle,
+        ModalShieldPolicy, OverlayLayerSpec, PresenceHandle, sync_overlay_layer_spec,
         use_dismissable_layer_with_details, use_focus_scope, use_modal_layer,
         use_presence_with_keep_mounted,
     },
@@ -87,6 +87,21 @@ pub struct DrawerSwipeReleaseResult {
     pub is_touch: bool,
 }
 
+/// State machine guarding against trailing physical release clicks immediately
+/// following a `DrawerSwipeArea` gesture (`W2-GAP-1`, `FM-W2-DR-4`).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
+pub enum SwipeReleaseGuardState {
+    /// Normal operation: outside presses may dismiss the drawer as configured.
+    #[default]
+    Idle,
+    /// A `DrawerSwipeArea` gesture is actively in progress; outside-press dismissal is suppressed.
+    Swiping,
+    /// The swipe gesture ended (release or mid-gesture disable); waiting for a fresh
+    /// `PointerDown` or virtual/keyboard click (`detail == 0 || !is_trusted`) to disarm,
+    /// while ignoring the trailing physical release click (`detail != 0 && is_trusted`).
+    AwaitingFreshPress,
+}
+
 /// Computed CSS projection metrics for a drawer surface, backdrop, and outlet.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct DrawerVisualMetrics {
@@ -130,6 +145,12 @@ struct DrawerRuntimeState {
     measured_viewport_extent_px: Signal<Option<f64>>,
     resolved_snap_points: Signal<Vec<ResolvedSnapPoint>>,
     drag_session: CopyValue<Option<DragSession>>,
+    attached_handle: CopyValue<Option<(AnyDrawerHandle, String)>>,
+    suppress_trigger_restore: Signal<bool>,
+    swipe_area_active: Signal<bool>,
+    swipe_open_frame: Signal<Option<SwipeOpenFrame>>,
+    swipe_release_guard: CopyValue<SwipeReleaseGuardState>,
+    swipe_open_reapply: CopyValue<Option<Rc<dyn Fn()>>>,
     #[allow(clippy::type_complexity)]
     on_dismiss_details_request: CopyValue<Option<EventHandler<(DismissEvent, ChangeEvent<bool>)>>>,
     on_open_change_complete: CopyValue<Option<EventHandler<bool>>>,
@@ -169,6 +190,12 @@ pub fn use_drawer_runtime(mut drawer: DrawerState) -> DrawerRuntime {
     let measured_viewport_extent_px = use_signal(|| None::<f64>);
     let mut resolved_snap_points = use_signal(Vec::<ResolvedSnapPoint>::new);
     let drag_session = use_hook(|| CopyValue::new(Option::<DragSession>::None));
+    let attached_handle = use_hook(|| CopyValue::new(Option::<(AnyDrawerHandle, String)>::None));
+    let suppress_trigger_restore = use_signal(|| false);
+    let swipe_area_active = use_signal(|| false);
+    let swipe_open_frame = use_signal(|| Option::<SwipeOpenFrame>::None);
+    let swipe_release_guard = use_hook(|| CopyValue::new(SwipeReleaseGuardState::Idle));
+    let swipe_open_reapply = use_hook(|| CopyValue::new(Option::<Rc<dyn Fn()>>::None));
     let on_dismiss_details_request = use_hook(|| {
         CopyValue::new(Option::<EventHandler<(DismissEvent, ChangeEvent<bool>)>>::None)
     });
@@ -262,12 +289,17 @@ pub fn use_drawer_runtime(mut drawer: DrawerState) -> DrawerRuntime {
     let listen_focus_outside =
         effective_mode == DrawerMode::NonModal && pointer_dismiss_allowed;
 
-    let dismiss_boundaries = vec![
+    let mut dismiss_boundaries = vec![
         effective_popup_id.clone(),
         effective_trigger_id.clone(),
         drawer.relationships().focus_guard_before_id().to_string(),
         drawer.relationships().focus_guard_after_id().to_string(),
     ];
+    for branch in drawer.dismiss_layer().branches() {
+        if !dismiss_boundaries.contains(branch) {
+            dismiss_boundaries.push(branch.clone());
+        }
+    }
 
     let dismiss_config = DismissConfig {
         layer_id: effective_popup_id.clone(),
@@ -314,6 +346,11 @@ pub fn use_drawer_runtime(mut drawer: DrawerState) -> DrawerRuntime {
         effective_backdrop_id,
         portal_id,
     ];
+    for branch in drawer.dismiss_layer().branches() {
+        if !keep_ids.contains(branch) {
+            keep_ids.push(branch.clone());
+        }
+    }
     for branch in dismiss_layer.branches_signal().read().iter() {
         if !keep_ids.contains(branch) {
             keep_ids.push(branch.clone());
@@ -351,7 +388,13 @@ pub fn use_drawer_runtime(mut drawer: DrawerState) -> DrawerRuntime {
         .unwrap_or_else(|| drawer.close_focus().clone());
     let (restore_focus_on_close, restore_target_id, explicit_restore_target) =
         match effective_close_focus {
-            DrawerCloseFocusPolicy::Trigger => (true, Some(effective_trigger_id), false),
+            DrawerCloseFocusPolicy::Trigger => {
+                if *suppress_trigger_restore.read() {
+                    (true, None, false)
+                } else {
+                    (true, Some(effective_trigger_id), false)
+                }
+            }
             DrawerCloseFocusPolicy::Target(target) => (true, Some(target), true),
             DrawerCloseFocusPolicy::None => (false, None, false),
         };
@@ -399,6 +442,8 @@ pub fn use_drawer_runtime(mut drawer: DrawerState) -> DrawerRuntime {
     let mut swipe_strength_for_effect = swipe_strength;
     let mut prevent_unmount_for_effect = prevent_unmount_on_close;
     let mut session_for_effect = drag_session;
+    let mut swipe_area_for_effect = swipe_area_active;
+    let mut swipe_open_frame_for_effect = swipe_open_frame;
     use_effect(use_reactive((&is_open,), move |(open_now,)| {
         let prev = was_open.try_read().map(|g| *g).unwrap_or(false);
         if open_now && !prev {
@@ -420,6 +465,8 @@ pub fn use_drawer_runtime(mut drawer: DrawerState) -> DrawerRuntime {
             sync_signal(&mut dragging_for_effect, false);
             sync_signal(&mut offset_for_effect, 0.0);
             sync_signal(&mut progress_for_effect, 0.0);
+            sync_signal(&mut swipe_area_for_effect, false);
+            sync_signal(&mut swipe_open_frame_for_effect, None);
             if let Ok(mut slot) = session_for_effect.try_write() {
                 *slot = None;
             }
@@ -462,6 +509,12 @@ pub fn use_drawer_runtime(mut drawer: DrawerState) -> DrawerRuntime {
         measured_viewport_extent_px,
         resolved_snap_points,
         drag_session,
+        attached_handle,
+        suppress_trigger_restore,
+        swipe_area_active,
+        swipe_open_frame,
+        swipe_release_guard,
+        swipe_open_reapply,
         on_dismiss_details_request,
         on_open_change_complete,
     };
@@ -828,15 +881,45 @@ impl DrawerRuntime {
             }
             DrawerCloseFocusPolicy::Trigger => {
                 self.state.focus_scope.set_explicit_restore_target(None);
-                self.state
-                    .focus_scope
-                    .set_restore_target(Some(self.trigger_element_id()));
+                if self
+                    .state
+                    .suppress_trigger_restore
+                    .try_peek()
+                    .map(|v| *v)
+                    .unwrap_or(false)
+                {
+                    self.state.focus_scope.set_restore_target(None);
+                } else {
+                    self.state
+                        .focus_scope
+                        .set_restore_target(Some(self.trigger_element_id()));
+                }
             }
             DrawerCloseFocusPolicy::None => {
                 self.state.focus_scope.set_explicit_restore_target(None);
                 self.state.focus_scope.set_restore_target(None);
             }
         }
+    }
+
+    /// Updates the focus-restoration target ID on the underlying [`FocusScopeHandle`].
+    /// Passing `None` suppresses restoring focus to an unrelated trigger when opened imperatively.
+    pub fn set_restore_focus_target(&self, target_id: Option<String>) {
+        let has_target = target_id.as_deref().is_some_and(|id| !id.is_empty());
+        let mut suppress = self.state.suppress_trigger_restore;
+        sync_signal(&mut suppress, !has_target);
+        self.state.focus_scope.set_restore_target(target_id);
+    }
+
+    pub(crate) fn set_attached_handle(&self, entry: Option<(AnyDrawerHandle, String)>) {
+        let mut slot = self.state.attached_handle;
+        if let Ok(mut w) = slot.try_write() {
+            *w = entry;
+        }
+    }
+
+    pub(crate) fn registered_popup_id_peek(&self) -> Option<String> {
+        self.state.popup_id.try_peek().ok().and_then(|v| v.clone())
     }
 
     pub fn set_on_open_change_complete(&self, handler: Option<EventHandler<bool>>) {
@@ -947,6 +1030,11 @@ impl DrawerRuntime {
         if popup_id.peek().as_deref() != Some(id.as_str()) {
             popup_id.set(Some(id.clone()));
         }
+        if let Ok(guard) = self.state.attached_handle.try_read()
+            && let Some((ref handle, ref root_id)) = *guard
+        {
+            handle.set_root_popup_id(root_id, Some(id.clone()));
+        }
         self.state.dismiss_layer.rename_layer_id(&id);
         self.state.focus_scope.rename_container_id(&id);
         let effective_open_focus = self
@@ -963,10 +1051,18 @@ impl DrawerRuntime {
 
     pub fn unregister_popup_id(&self, id: &str) {
         let mut popup_id = self.state.popup_id;
+        let mut cleared = false;
         if let Ok(mut current) = popup_id.try_write()
             && current.as_deref() == Some(id)
         {
             *current = None;
+            cleared = true;
+        }
+        if cleared
+            && let Ok(guard) = self.state.attached_handle.try_read()
+            && let Some((ref handle, ref root_id)) = *guard
+        {
+            handle.set_root_popup_id(root_id, None);
         }
     }
 
@@ -1807,7 +1903,93 @@ impl DrawerRuntime {
         }
     }
 
+    pub fn is_swipe_area_active(&self) -> bool {
+        self.state
+            .swipe_area_active
+            .try_peek()
+            .map(|v| *v)
+            .unwrap_or(false)
+    }
+
+    pub fn is_swipe_area_active_reactive(&self) -> bool {
+        *self.state.swipe_area_active.read()
+    }
+
+    pub fn set_swipe_area_active(&self, active: bool) {
+        let mut sig = self.state.swipe_area_active;
+        sync_signal(&mut sig, active);
+    }
+
+    pub fn swipe_open_frame_reactive(&self) -> Option<SwipeOpenFrame> {
+        *self.state.swipe_open_frame.read()
+    }
+
+    pub fn set_swipe_open_frame(&self, frame: Option<SwipeOpenFrame>) {
+        let mut sig = self.state.swipe_open_frame;
+        sync_signal(&mut sig, frame);
+    }
+
+    pub fn swipe_release_guard_state(&self) -> SwipeReleaseGuardState {
+        self.state
+            .swipe_release_guard
+            .try_read()
+            .map(|g| *g)
+            .unwrap_or(SwipeReleaseGuardState::Idle)
+    }
+
+    pub fn begin_swipe_release_guard(&self) {
+        let mut slot = self.state.swipe_release_guard;
+        if let Ok(mut w) = slot.try_write() {
+            *w = SwipeReleaseGuardState::Swiping;
+        }
+    }
+
+    pub fn arm_swipe_release_guard(&self) {
+        let mut slot = self.state.swipe_release_guard;
+        if let Ok(mut w) = slot.try_write() {
+            *w = SwipeReleaseGuardState::AwaitingFreshPress;
+        }
+    }
+
+    pub fn disarm_swipe_release_guard(&self) {
+        let mut slot = self.state.swipe_release_guard;
+        if let Ok(mut w) = slot.try_write() {
+            *w = SwipeReleaseGuardState::Idle;
+        }
+    }
+
+    pub fn is_outside_press_suppressed(&self) -> bool {
+        self.swipe_release_guard_state() != SwipeReleaseGuardState::Idle
+    }
+
+    pub(crate) fn set_swipe_open_reapply(&self, callback: Option<Rc<dyn Fn()>>) {
+        let mut slot = self.state.swipe_open_reapply;
+        if let Ok(mut w) = slot.try_write() {
+            *w = callback;
+        }
+    }
+
+    pub(crate) fn trigger_swipe_open_reapply(&self) {
+        if !self.is_swipe_area_active() {
+            return;
+        }
+        let cb = self
+            .state
+            .swipe_open_reapply
+            .try_read()
+            .ok()
+            .and_then(|g| g.clone());
+        if let Some(cb) = cb {
+            cb();
+        }
+    }
+
     pub fn can_dismiss_with(&self, reason: DrawerOpenChangeReason) -> bool {
+        if matches!(reason, DrawerOpenChangeReason::OutsidePress)
+            && self.is_outside_press_suppressed()
+        {
+            return false;
+        }
         let mut state = self.drawer.clone();
         state.set_open(false, reason)
     }

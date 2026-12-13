@@ -147,7 +147,7 @@ pub fn use_overlay_branch_provider(
     register: impl FnMut(String) + 'static,
     unregister: impl FnMut(String) + 'static,
 ) -> OverlayBranchContext {
-    let parent_branch = try_consume_context::<OverlayBranchContext>();
+    let parent_branch = use_hook(try_consume_context::<OverlayBranchContext>);
     let parent_for_reg = parent_branch.clone();
     let parent_for_unreg = parent_branch;
     let mut reg_fn = register;

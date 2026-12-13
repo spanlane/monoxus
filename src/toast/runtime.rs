@@ -2180,6 +2180,7 @@ pub mod toast {
             dismissible: loading_cfg.dismissible,
             close_button: loading_cfg.close_button,
             position: loading_cfg.position,
+            positioner_props: loading_cfg.positioner_props,
             test_id: loading_cfg.test_id,
             custom_renderer: loading_cfg.custom_renderer,
             ..Default::default()
@@ -2249,6 +2250,9 @@ pub mod toast {
         }
         if let Some(pos) = resolved.position {
             patch.position = Some(Some(pos));
+        }
+        if let Some(pp) = resolved.positioner_props {
+            patch.positioner_props = Some(Some(pp));
         }
         if let Some(tid) = resolved.test_id {
             patch.test_id = Some(Some(tid));

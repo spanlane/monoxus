@@ -57,3 +57,6 @@ opt-level = "z"
 lto = true
 codegen-units = 1
 panic = "abort"
+
+[patch.crates-io]
+ui-sdk = { path = "../../ui-sdk" }

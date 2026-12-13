@@ -3,6 +3,9 @@ pub mod context;
 pub(crate) mod gesture;
 pub mod runtime;
 
+pub use crate::foundation::overlay::{
+    AnyDrawerHandle, DrawerHandle, DrawerHandleProp, DrawerKind, use_drawer_handle,
+};
 pub use ui_sdk::drawer::{attrs, relationships, state, types};
 pub use ui_sdk::drawer::{attrs::*, relationships::*, state::*, types::*};
 
@@ -19,6 +22,7 @@ pub use self::{
     DrawerOverlayProps as OverlayProps, DrawerPopup as Popup, DrawerPopupProps as PopupProps,
     DrawerPortal as Portal, DrawerPortalProps as PortalProps, DrawerProvider as Provider,
     DrawerProviderProps as ProviderProps, DrawerRoot as Root, DrawerRootProps as RootProps,
+    DrawerSwipeArea as SwipeArea, DrawerSwipeAreaProps as SwipeAreaProps,
     DrawerSwipeHandle as SwipeHandle, DrawerSwipeHandleProps as SwipeHandleProps,
     DrawerTitle as Title, DrawerTitleProps as TitleProps, DrawerTrigger as Trigger,
     DrawerTriggerProps as TriggerProps, DrawerViewport as Viewport,

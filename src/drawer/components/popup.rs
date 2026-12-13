@@ -31,6 +31,7 @@ use super::super::{
         DrawerContext, try_use_drawer_portal_context, try_use_drawer_viewport_context,
     },
     gesture::is_composite_key,
+    runtime::SwipeReleaseGuardState,
 };
 
 fn record_popup_height(
@@ -146,7 +147,7 @@ pub fn DrawerPopup(props: DrawerPopupProps) -> Element {
     }
 
     let is_open = (ctx.open)();
-    let parent_branch = try_consume_context::<OverlayBranchContext>();
+    let parent_branch = use_hook(try_consume_context::<OverlayBranchContext>);
     use_register_parent_overlay_branches(
         parent_branch.clone(),
         is_open,
@@ -177,6 +178,7 @@ pub fn DrawerPopup(props: DrawerPopupProps) -> Element {
                 {
                     record_popup_height(ctx, rect.height, rect.width);
                 }
+                ctx.runtime.peek().trigger_swipe_open_reapply();
                 let pid_cb = pid.clone();
                 let next_guard =
                     start_resize_monitor(&pid, ResizeObserverBox::BorderBox, move |size| {
@@ -203,6 +205,17 @@ pub fn DrawerPopup(props: DrawerPopupProps) -> Element {
                     return;
                 }
                 let rt_close = runtime_sig.peek().clone();
+                // W2-GAP-1: Inline-disarm `AwaitingFreshPress -> Idle` on `PointerDownOutside`
+                // BEFORE checking `can_dismiss_with(reason)`. Any `PointerDownOutside` arriving
+                // here is already a fresh outside press (oxidase's dismiss watcher swallows
+                // opening-press trailing physical clicks), so disarming inline eliminates
+                // Blitz Native `HashMap` capture-observer order non-determinism.
+                if matches!(evt, DismissEvent::PointerDownOutside)
+                    && rt_close.swipe_release_guard_state()
+                        == SwipeReleaseGuardState::AwaitingFreshPress
+                {
+                    rt_close.disarm_swipe_release_guard();
+                }
                 let reason = match evt {
                     DismissEvent::Escape => DrawerOpenChangeReason::EscapeKey,
                     DismissEvent::FocusOutside => DrawerOpenChangeReason::FocusOut,
@@ -279,13 +292,20 @@ pub fn DrawerPopup(props: DrawerPopupProps) -> Element {
         .max_child_frontmost_height_reactive()
         .unwrap_or(own_popup_height);
 
-    let (swipe_x, swipe_y) = runtime.swipe_movement_px();
+    let swipe_open = runtime.swipe_open_frame_reactive();
+    let (swipe_x, swipe_y) = if let Some(frame) = swipe_open {
+        (frame.movement_x, frame.movement_y)
+    } else {
+        runtime.swipe_movement_px()
+    };
     let signed_snap_offset = runtime.signed_snap_point_offset_px();
     let frozen_drawer_height =
         (own_popup_height > 0.0 && (has_nested_drawer || is_ending)).then_some(own_popup_height);
     let frontmost_opt = (frontmost_height > 0.0).then_some(frontmost_height);
+    let is_dragging = runtime.is_dragging_reactive();
 
     let popup = popup_base
+        .with_swiping(is_dragging || swipe_open.is_some())
         .with_nested_drawer_swiping(nested_swiping)
         .with_swipe_movement(swipe_x, swipe_y)
         .with_snap_point_offset(Some(signed_snap_offset))
@@ -296,17 +316,19 @@ pub fn DrawerPopup(props: DrawerPopupProps) -> Element {
     let aria_modal = if popup.aria_modal() { "true" } else { "false" };
     let data_state = popup.data_state().as_str();
     let is_closed_state = *popup.data_state() == DataState::Closed;
-    let is_dragging = runtime.is_dragging_reactive();
     let metrics = runtime.visual_metrics();
 
     let has_pointer_events = style
         .as_deref()
         .is_some_and(|s| s.contains("pointer-events:"));
-    let mut style_parts: Vec<String> = Vec::with_capacity(12);
+    let mut style_parts: Vec<String> = Vec::with_capacity(13);
     if !is_open || is_closed_state {
         style_parts.push(String::from("pointer-events: none;"));
     } else if !has_pointer_events {
         style_parts.push(String::from("pointer-events: auto;"));
+    }
+    if swipe_open.is_some() {
+        style_parts.push(String::from("transition: none;"));
     }
     for (var_name, var_val) in popup.inline_style_vars() {
         style_parts.push(format!("{var_name}: {var_val};"));
@@ -407,6 +429,7 @@ pub fn DrawerPopup(props: DrawerPopupProps) -> Element {
             {
                 record_popup_height(ctx, rect.height, rect.width);
             }
+            runtime_for_mount.trigger_swipe_open_reapply();
             let rt = runtime_for_mount.clone();
             spawn(async move {
                 if let Ok([width, height]) = get_viewport_size().await {
@@ -421,6 +444,7 @@ pub fn DrawerPopup(props: DrawerPopupProps) -> Element {
                 }
                 if let Ok(rect) = mounted.get_client_rect().await {
                     record_popup_height(ctx, rect.size.height, rect.size.width);
+                    rt.trigger_swipe_open_reapply();
                 }
             });
         })),

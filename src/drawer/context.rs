@@ -8,6 +8,7 @@ use dioxus::prelude::*;
 use ui_sdk::drawer::{DrawerDirection, DrawerMode, DrawerSnapPoint, DrawerSwipeDirection};
 
 use crate::foundation::{
+    overlay::AnyDrawerHandle,
     shared::Direction,
     state::{ControllableSignal, sync_signal},
 };
@@ -410,6 +411,7 @@ pub struct DrawerContext {
     pub own_nesting: DrawerNestingContext,
     pub parent_nesting: Option<DrawerNestingContext>,
     pub provider: Option<DrawerProviderContext>,
+    pub handle: Signal<Option<AnyDrawerHandle>>,
 }
 
 impl DrawerContext {
@@ -481,4 +483,14 @@ pub fn use_drawer_context() -> DrawerContext {
 /// Returns the enclosing [`DrawerContext`] if rendered inside a [`crate::drawer::DrawerRoot`].
 pub fn try_use_drawer_context() -> Option<DrawerContext> {
     try_consume_context::<DrawerContext>()
+}
+
+/// Reads the typed payload from the enclosing [`crate::drawer::DrawerRoot`]'s attached
+/// handle, subscribing reactively to payload and handle updates.
+pub fn use_drawer_payload<P: Clone + 'static>() -> Option<P> {
+    let ctx = try_consume_context::<DrawerContext>()?;
+    let handle = ctx.handle.read().clone()?;
+    handle
+        .raw_payload()
+        .and_then(|payload| payload.downcast_cloned::<P>())
 }

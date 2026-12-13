@@ -221,6 +221,9 @@ impl ToastStore {
             if let Some(position) = patch.position {
                 item.meta.position = position;
             }
+            if let Some(positioner_props) = patch.positioner_props {
+                item.meta.positioner_props = positioner_props;
+            }
             if let Some(test_id) = patch.test_id {
                 item.meta.test_id = test_id;
             }

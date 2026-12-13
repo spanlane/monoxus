@@ -24,6 +24,7 @@ use crate::{
     compat::drawer::push_drawer_progress_var,
     foundation::{
         compose::{collect_user_attrs, merge_props, push_attr_opt},
+        overlay::{AnyDrawerHandle, DrawerHandleProp, use_overlay_handle_version},
         shared::{Direction, ScopeHandle, use_direction_context, use_stable_id},
         state::{
             ControllableConfig, ControllableSignal, sync_signal, use_controllable_signal_config,
@@ -32,13 +33,115 @@ use crate::{
 };
 
 use super::super::{
-    context::{
-        DrawerContext, DrawerNestingContext, try_use_drawer_provider_context,
-    },
-    runtime::use_drawer_runtime,
+    context::{DrawerContext, DrawerNestingContext, try_use_drawer_provider_context},
+    runtime::{DrawerRuntime, use_drawer_runtime},
 };
 
 static NEXT_DRAWER_NESTING_ID: AtomicU64 = AtomicU64::new(1);
+
+#[allow(clippy::too_many_arguments)]
+fn use_drawer_handle_attachment(
+    handle: Option<AnyDrawerHandle>,
+    root_id: String,
+    is_open: bool,
+    trigger_id: Option<String>,
+    default_trigger_id: Option<String>,
+    open_signal: Signal<bool>,
+    open_ctl: ControllableSignal<bool>,
+    runtime: &DrawerRuntime,
+    runtime_sig: Signal<DrawerRuntime>,
+) {
+    let mut attached: CopyValue<Option<(AnyDrawerHandle, String)>> =
+        use_hook(|| CopyValue::new(None));
+    let mut applied_default_trigger: CopyValue<bool> = use_hook(|| CopyValue::new(false));
+
+    let needs_rebind = {
+        let current = attached.try_read().ok().and_then(|g| g.clone());
+        match (&current, &handle) {
+            (Some((prev_h, prev_id)), Some(next_h)) => prev_h != next_h || prev_id != &root_id,
+            (Some(_), None) | (None, Some(_)) => true,
+            (None, None) => false,
+        }
+    };
+
+    if needs_rebind {
+        if let Some((prev_h, prev_id)) = attached.try_write().ok().and_then(|mut g| g.take()) {
+            prev_h.set_root_popup_id(&prev_id, None);
+            prev_h.detach_root(&prev_id);
+        }
+        if let Some(ref next_h) = handle {
+            let open_sig_cb = open_signal;
+            let open_ctl_cb = open_ctl;
+            let runtime_sig_cb = runtime_sig;
+            next_h.attach_root(
+                root_id.clone(),
+                Rc::new(move || open_sig_cb.try_peek().map(|v| *v).unwrap_or(false)),
+                Rc::new(move |next: bool| {
+                    if let Ok(rt) = runtime_sig_cb.try_peek() {
+                        rt.clear_pointer_dismiss();
+                    }
+                    let ctx =
+                        ChangeContext::new(ChangeReason::Programmatic, ChangeSource::Programmatic);
+                    open_ctl_cb.set_with_context(next, ctx);
+                }),
+            );
+            next_h.set_root_popup_id(&root_id, runtime.registered_popup_id_peek());
+            runtime.set_attached_handle(Some((next_h.clone(), root_id.clone())));
+            attached.set(Some((next_h.clone(), root_id.clone())));
+        } else {
+            runtime.set_attached_handle(None);
+        }
+    }
+
+    if let Some(ref tid) = trigger_id
+        && !tid.is_empty()
+    {
+        if let Some(ref h) = handle
+            && h.active_trigger_id().as_deref() != Some(tid.as_str())
+        {
+            h.activate_trigger(tid, false);
+        }
+        runtime.register_trigger_id(tid);
+        runtime.set_restore_focus_target(Some(tid.clone()));
+    } else if !applied_default_trigger.try_read().map(|g| *g).unwrap_or(false) {
+        if let Ok(mut w) = applied_default_trigger.try_write() {
+            *w = true;
+        }
+        if let Some(ref tid) = default_trigger_id
+            && !tid.is_empty()
+        {
+            if let Some(ref h) = handle
+                && h.active_trigger_id().is_none()
+                && !h.opened_without_trigger()
+            {
+                h.activate_trigger(tid, false);
+            }
+            runtime.register_trigger_id(tid);
+            runtime.set_restore_focus_target(Some(tid.clone()));
+        }
+    }
+
+    if let Some(ref h) = handle {
+        h.sync_open_state_for_root(&root_id, is_open);
+        if let Some(active_tid) = h.active_trigger_id() {
+            runtime.register_trigger_id(&active_tid);
+            runtime.set_restore_focus_target(Some(active_tid));
+        } else if h.opened_without_trigger() {
+            runtime.set_restore_focus_target(None);
+        }
+    }
+
+    let rt_for_drop = runtime_sig;
+    use_drop(move || {
+        if let Some((prev_h, prev_id)) = attached.try_write().ok().and_then(|mut g| g.take()) {
+            prev_h.set_root_popup_id(&prev_id, None);
+            prev_h.detach_root(&prev_id);
+        }
+        if let Ok(rt) = rt_for_drop.try_peek() {
+            rt.set_attached_handle(None);
+        }
+    });
+}
 
 fn use_drawer_agent_surface(
     default_label: String,
@@ -171,6 +274,12 @@ pub struct DrawerRootProps {
     pub nested: bool,
     #[props(default)]
     pub physics: Option<DrawerDragPhysics>,
+    #[props(default, into)]
+    pub handle: DrawerHandleProp,
+    #[props(default, into)]
+    pub trigger_id: Option<String>,
+    #[props(default, into)]
+    pub default_trigger_id: Option<String>,
     #[props(default)]
     pub agent: Option<AgentHints>,
     pub children: Element,
@@ -205,9 +314,15 @@ pub fn DrawerRoot(props: DrawerRootProps) -> Element {
         should_scale_background,
         nested,
         physics,
+        handle,
+        trigger_id: trigger_id_prop,
+        default_trigger_id,
         agent,
         children,
     } = props;
+
+    let any_handle = handle.as_any().cloned();
+    let _handle_version = use_overlay_handle_version(any_handle.as_ref());
 
     let resolved_swipe_direction = swipe_direction
         .or_else(|| direction.map(DrawerDirection::to_swipe_direction))
@@ -359,7 +474,13 @@ pub fn DrawerRoot(props: DrawerRootProps) -> Element {
     {
         let _ = state.set_snap_point(point, DrawerSnapPointChangeReason::Imperative);
     }
+    if let Some(ref h) = any_handle {
+        for tid in h.registered_trigger_ids() {
+            state.dismiss_layer_mut().register_branch(tid);
+        }
+    }
 
+    let root_id = state.relationships().root_id().to_owned();
     let runtime = use_drawer_runtime(state);
     runtime.set_on_open_change_complete(on_open_change_complete);
 
@@ -367,6 +488,18 @@ pub fn DrawerRoot(props: DrawerRootProps) -> Element {
     if runtime_sig.peek().drawer() != runtime.drawer() {
         runtime_sig.set(runtime.clone());
     }
+
+    use_drawer_handle_attachment(
+        any_handle.clone(),
+        root_id,
+        is_open,
+        trigger_id_prop,
+        default_trigger_id,
+        open_signal,
+        open_ctl,
+        &runtime,
+        runtime_sig,
+    );
 
     let is_ending = runtime.is_popup_ending();
     let is_self_dragging = runtime.is_dragging_reactive();
@@ -400,9 +533,10 @@ pub fn DrawerRoot(props: DrawerRootProps) -> Element {
     }
 
     // Report open presence and top-level visual state to enclosing DrawerProvider.
+    // W2-GAP-7: Yield to `DrawerSwipeArea` while an edge swipe-open drag owns progress (`0 -> 1`).
     if let Some(prov) = provider {
         prov.set_drawer_open(own_drawer_id, is_open);
-        if !is_nested {
+        if !is_nested && !runtime.is_swipe_area_active() {
             if is_open {
                 let metrics = runtime.visual_metrics();
                 let visual_progress = if is_self_dragging {
@@ -456,6 +590,8 @@ pub fn DrawerRoot(props: DrawerRootProps) -> Element {
     let trigger_id = use_signal(|| None);
     let title_id = use_signal(|| None);
     let description_id = use_signal(|| None);
+    let mut handle_sig = use_signal(|| any_handle.clone());
+    sync_signal(&mut handle_sig, any_handle);
 
     use_drawer_agent_surface(
         default_label,
@@ -492,6 +628,7 @@ pub fn DrawerRoot(props: DrawerRootProps) -> Element {
         own_nesting,
         parent_nesting,
         provider,
+        handle: handle_sig,
     });
 
     rsx! {
@@ -551,6 +688,12 @@ pub struct DrawerNestedRootProps {
     pub should_scale_background: bool,
     #[props(default)]
     pub physics: Option<DrawerDragPhysics>,
+    #[props(default, into)]
+    pub handle: DrawerHandleProp,
+    #[props(default, into)]
+    pub trigger_id: Option<String>,
+    #[props(default, into)]
+    pub default_trigger_id: Option<String>,
     #[props(default)]
     pub agent: Option<AgentHints>,
     pub children: Element,
@@ -586,6 +729,9 @@ pub fn DrawerNestedRoot(props: DrawerNestedRootProps) -> Element {
             should_scale_background: props.should_scale_background,
             nested: true,
             physics: props.physics,
+            handle: props.handle,
+            trigger_id: props.trigger_id,
+            default_trigger_id: props.default_trigger_id,
             agent: props.agent,
             {props.children}
         }

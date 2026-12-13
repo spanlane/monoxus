@@ -236,6 +236,7 @@ fn tooltip_props_and_all_compound_namespaces_resolve() {
     let _ = Drawer::Popup as fn(Drawer::PopupProps) -> Element;
     let _ = Drawer::Backdrop as fn(Drawer::BackdropProps) -> Element;
     let _ = Drawer::SwipeHandle as fn(Drawer::SwipeHandleProps) -> Element;
+    let _ = Drawer::SwipeArea as fn(Drawer::SwipeAreaProps) -> Element;
     let _ = Drawer::Indent as fn(Drawer::IndentProps) -> Element;
     let _ = Drawer::IndentBackground as fn(Drawer::IndentBackgroundProps) -> Element;
     let _ = Drawer::Outlet as fn(Drawer::OutletProps) -> Element;
@@ -249,6 +250,8 @@ fn tooltip_props_and_all_compound_namespaces_resolve() {
     let _ = NavigationMenu::Backdrop as fn(NavigationMenu::BackdropProps) -> Element;
     let _ = NavigationMenu::Icon as fn(NavigationMenu::IconProps) -> Element;
     let _ = Toast::Content as fn(Toast::ContentProps) -> Element;
+    let _ = Toast::Positioner as fn(Toast::PositionerProps) -> Element;
+    let _ = Toast::Arrow as fn(Toast::ArrowProps) -> Element;
     let _ = Pagination::Root as fn(Pagination::RootProps) -> Element;
     let _ = PinInput::Root as fn(PinInput::RootProps) -> Element;
     let _ = Popover::Root as fn(Popover::RootProps) -> Element;
