@@ -5,11 +5,8 @@ changelog_update = true
 semver_check = false
 
 # Topological order across all 10 workspace packages.
-# DEC-10 §4.3 / §8 staging guard: keep `publish = false` on the 8 brand-new
-# `monoxus-dom-*` crates until the 2-burst initial crates.io publish completes
-# (respecting crates.io's 5-new-crate / 10-minute burst limit), then flip to
-# `publish = true` in a follow-up commit so `.github/workflows/release-plz.yml`
-# never hits HTTP 429 on crate #6.
+# Initial crates.io publish of all 8 `monoxus-dom-*` crates (0.1.0) completed
+# under DEC-13; all 10 workspace packages are now managed with `publish = true`.
 
 [[package]]
 name = "monoxus-core"
@@ -17,35 +14,35 @@ publish = true
 
 [[package]]
 name = "monoxus-dom-foundation"
-publish = false
+publish = true
 
 [[package]]
 name = "monoxus-dom-overlays-core"
-publish = false
+publish = true
 
 [[package]]
 name = "monoxus-dom-overlays"
-publish = false
+publish = true
 
 [[package]]
 name = "monoxus-dom-menus"
-publish = false
+publish = true
 
 [[package]]
 name = "monoxus-dom-select"
-publish = false
+publish = true
 
 [[package]]
 name = "monoxus-dom-forms"
-publish = false
+publish = true
 
 [[package]]
 name = "monoxus-dom-navigation"
-publish = false
+publish = true
 
 [[package]]
 name = "monoxus-dom-datetime"
-publish = false
+publish = true
 
 [[package]]
 name = "monoxus"
