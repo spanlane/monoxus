@@ -44,8 +44,28 @@ native = ["oxidase/native"]
 manganis-embedded = []
 
 [[test]]
-name = "all"
-path = "tests/all.rs"
+name = "foundation_core"
+path = "tests/foundation_core.rs"
+
+[[test]]
+name = "overlays"
+path = "tests/overlays.rs"
+
+[[test]]
+name = "menus_select"
+path = "tests/menus_select.rs"
+
+[[test]]
+name = "forms_inputs"
+path = "tests/forms_inputs.rs"
+
+[[test]]
+name = "navigation_disclosure"
+path = "tests/navigation_disclosure.rs"
+
+[[test]]
+name = "datetime"
+path = "tests/datetime.rs"
 
 [[test]]
 name = "standalone_asset_test"
