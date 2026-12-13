@@ -96,7 +96,6 @@ debug = false
 opt-level = 0
 
 [patch.crates-io]
-ui-sdk = { path = "../ui-sdk" }
 blitz-shell = { git = "https://github.com/spanlane/blitz.git", tag = "spanlane-main-v0.3.14" }
 blitz-dom = { git = "https://github.com/spanlane/blitz.git", tag = "spanlane-main-v0.3.14" }
 blitz-traits = { git = "https://github.com/spanlane/blitz.git", tag = "spanlane-main-v0.3.14" }
