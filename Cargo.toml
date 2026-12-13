@@ -1,12 +1,59 @@
 [workspace]
 resolver = "2"
-members = [".", "crates/monoxus-core"]
-default-members = [".", "crates/monoxus-core"]
+members = [
+    ".",
+    "crates/monoxus-core",
+    "crates/monoxus-dom-foundation",
+    "crates/monoxus-dom-overlays-core",
+    "crates/monoxus-dom-overlays",
+    "crates/monoxus-dom-menus",
+    "crates/monoxus-dom-select",
+    "crates/monoxus-dom-forms",
+    "crates/monoxus-dom-navigation",
+    "crates/monoxus-dom-datetime",
+]
+default-members = [
+    ".",
+    "crates/monoxus-core",
+    "crates/monoxus-dom-foundation",
+    "crates/monoxus-dom-overlays-core",
+    "crates/monoxus-dom-overlays",
+    "crates/monoxus-dom-menus",
+    "crates/monoxus-dom-select",
+    "crates/monoxus-dom-forms",
+    "crates/monoxus-dom-navigation",
+    "crates/monoxus-dom-datetime",
+]
 exclude = ["site"]
+
+[workspace.package]
+edition = "2024"
+license = "MIT"
+repository = "https://github.com/spanlane/monoxus"
+homepage = "https://github.com/spanlane/monoxus"
+
+[workspace.dependencies]
+monoxus-core = { path = "crates/monoxus-core", version = "0.2.1" }
+monoxus-dom-foundation = { path = "crates/monoxus-dom-foundation", version = "0.1.0" }
+monoxus-dom-overlays-core = { path = "crates/monoxus-dom-overlays-core", version = "0.1.0" }
+monoxus-dom-overlays = { path = "crates/monoxus-dom-overlays", version = "0.1.0" }
+monoxus-dom-menus = { path = "crates/monoxus-dom-menus", version = "0.1.0" }
+monoxus-dom-select = { path = "crates/monoxus-dom-select", version = "0.1.0" }
+monoxus-dom-forms = { path = "crates/monoxus-dom-forms", version = "0.1.0" }
+monoxus-dom-navigation = { path = "crates/monoxus-dom-navigation", version = "0.1.0" }
+monoxus-dom-datetime = { path = "crates/monoxus-dom-datetime", version = "0.1.0" }
+ui-sdk = { version = "0.4.0", default-features = false, features = ["std", "serde", "full"] }
+dioxus = { version = "0.8.0-alpha.4", default-features = false, features = ["devtools", "document", "hooks", "html", "mounted", "signals", "macro", "asset"] }
+# Upstream FFI / host abstraction engine.
+oxidase = "0.4.14"
+oxidase-floating-ui = "0.4.14"
+serde = { version = "1.0", features = ["derive"] }
+futures-timer = { version = "3.0", features = ["wasm-bindgen"] }
+futures-util = { version = "0.3", default-features = false, features = ["alloc"] }
 
 [package]
 name = "monoxus"
-version = "0.4.0"
+version = "0.4.1"
 edition = "2024"
 description = "Headless Dioxus primitives and shared foundations for accessible, composable component systems."
 readme = "README.md"
@@ -28,19 +75,31 @@ exclude = [
 autotests = false
 
 [dependencies]
-monoxus-core = { path = "crates/monoxus-core", version = "0.2.1" }
-ui-sdk = { version = "0.4.0", default-features = false, features = ["std", "serde", "full"] }
-dioxus = { version = "0.8.0-alpha.4", default-features = false, features = ["devtools", "document", "hooks", "html", "mounted", "signals", "macro", "asset"] }
-# Upstream FFI / host abstraction engine.
-oxidase = "0.4.14"
-oxidase-floating-ui = "0.4.14"
-serde = { version = "1.0", features = ["derive"] }
-futures-timer = { version = "3.0", features = ["wasm-bindgen"] }
-futures-util = { version = "0.3", default-features = false, features = ["alloc"] }
+monoxus-core = { workspace = true }
+monoxus-dom-foundation = { workspace = true }
+monoxus-dom-overlays-core = { workspace = true }
+monoxus-dom-overlays = { workspace = true }
+monoxus-dom-menus = { workspace = true }
+monoxus-dom-select = { workspace = true }
+monoxus-dom-forms = { workspace = true }
+monoxus-dom-navigation = { workspace = true }
+monoxus-dom-datetime = { workspace = true }
+ui-sdk = { workspace = true }
+oxidase = { workspace = true }
 
 [features]
 default = []
-native = ["oxidase/native"]
+native = [
+    "oxidase/native",
+    "monoxus-dom-foundation/native",
+    "monoxus-dom-overlays-core/native",
+    "monoxus-dom-overlays/native",
+    "monoxus-dom-menus/native",
+    "monoxus-dom-select/native",
+    "monoxus-dom-forms/native",
+    "monoxus-dom-navigation/native",
+    "monoxus-dom-datetime/native",
+]
 manganis-embedded = []
 
 [[test]]
@@ -73,6 +132,9 @@ path = "tests/standalone_asset_test.rs"
 required-features = ["manganis-embedded"]
 
 [dev-dependencies]
+dioxus = { workspace = true }
+oxidase-floating-ui = { workspace = true }
+futures-timer = { workspace = true }
 serde_json = "1.0"
 manganis = "0.8.0-alpha.4"
 
@@ -93,6 +155,30 @@ opt-level = 3
 debug = false
 
 [profile.dev.package.monoxus-core]
+opt-level = 0
+
+[profile.dev.package.monoxus-dom-foundation]
+opt-level = 0
+
+[profile.dev.package.monoxus-dom-overlays-core]
+opt-level = 0
+
+[profile.dev.package.monoxus-dom-overlays]
+opt-level = 0
+
+[profile.dev.package.monoxus-dom-menus]
+opt-level = 0
+
+[profile.dev.package.monoxus-dom-select]
+opt-level = 0
+
+[profile.dev.package.monoxus-dom-forms]
+opt-level = 0
+
+[profile.dev.package.monoxus-dom-navigation]
+opt-level = 0
+
+[profile.dev.package.monoxus-dom-datetime]
 opt-level = 0
 
 [patch.crates-io]

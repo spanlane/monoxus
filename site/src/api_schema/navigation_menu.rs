@@ -6,7 +6,7 @@ pub(super) const NAVIGATION_MENU_DOC: ComponentDoc = ComponentDoc {
     description: "Accessible site navigation landmark aligned with Base UI featuring Floating UI Portal/Positioner/Popup/Arrow/Backdrop/Icon parts, safe-polygon hover corridors, patient-click guards, animated viewport sizing, nested roots, and roving keyboard navigation.",
     keywords: "navigation menu navbar mega menu dropdown portal positioner popup viewport arrow backdrop icon indicator roving focus",
     anatomy: "use monoxus::NavigationMenu;\n\nrsx! {\n    NavigationMenu::Root {\n        NavigationMenu::List {\n            NavigationMenu::Item { value: \"guides\",\n                NavigationMenu::Trigger {\n                    \"Guides\"\n                    NavigationMenu::Icon {}\n                }\n                NavigationMenu::Content {\n                    NavigationMenu::Link { href: \"/docs/overview/getting-started\", \"Getting Started\" }\n                }\n            }\n        }\n        NavigationMenu::Portal {\n            NavigationMenu::Backdrop {}\n            NavigationMenu::Positioner { side_offset: 8.0,\n                NavigationMenu::Popup {\n                    NavigationMenu::Arrow {}\n                    NavigationMenu::Viewport {}\n                }\n            }\n        }\n    }\n}",
-    source_path: "src/navigation_menu/mod.rs",
+    source_path: "crates/monoxus-dom-navigation/src/navigation_menu/mod.rs",
     aria_url: "https://www.w3.org/WAI/ARIA/apg/patterns/disclosure/examples/disclosure-navigation/",
     aria_label: "WAI-ARIA Disclosure Navigation Pattern",
     parts: &[

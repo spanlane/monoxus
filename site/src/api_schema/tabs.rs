@@ -6,7 +6,7 @@ pub(super) const TABS_DOC: ComponentDoc = ComponentDoc {
     description: "Accessible tabbed interface with roving focus, horizontal/vertical orientation, RTL support, and automatic or manual activation.",
     keywords: "tabs tablist tabpanel roving focus orientation activation",
     anatomy: "use monoxus::Tabs;\n\nrsx! {\n    Tabs::Root { default_value: \"account\",\n        Tabs::List {\n            Tabs::Trigger { value: \"account\", \"Account\" }\n            Tabs::Trigger { value: \"password\", \"Password\" }\n        }\n        Tabs::Content { value: \"account\", \"Account settings\" }\n        Tabs::Content { value: \"password\", \"Password settings\" }\n    }\n}",
-    source_path: "src/tabs/mod.rs",
+    source_path: "crates/monoxus-dom-navigation/src/tabs/mod.rs",
     aria_url: "https://www.w3.org/WAI/ARIA/apg/patterns/tabs/",
     aria_label: "WAI-ARIA Tabs Pattern",
     parts: &[

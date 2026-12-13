@@ -8,7 +8,7 @@ pub(super) const POPOVER_DOC: ComponentDoc = ComponentDoc {
     description: "Floating dialog panel anchored to a trigger or custom anchor element, with modal/non-modal policies, focus restoration, collision avoidance, and accessible title/description wiring.",
     keywords: "popover floating dialog anchor arrow close title description modal focus",
     anatomy: "use monoxus::foundation::overlay::PlacementSide;\nuse monoxus::Popover;\n\nrsx! {\n    Popover::Root {\n        Popover::Anchor {\n            Popover::Trigger { \"Dimensions\" }\n        }\n        Popover::Portal {\n            Popover::Content { side: PlacementSide::Bottom, side_offset: 8.0,\n                Popover::Title { \"Dimensions\" }\n                Popover::Description { \"Set the layer width and height.\" }\n                Popover::Close { \"Done\" }\n                Popover::Arrow {}\n            }\n        }\n    }\n}",
-    source_path: "src/popover/mod.rs",
+    source_path: "crates/monoxus-dom-overlays-core/src/popover/mod.rs",
     aria_url: "https://www.w3.org/WAI/ARIA/apg/patterns/dialog-modal/",
     aria_label: "WAI-ARIA Dialog Pattern",
     parts: &[

@@ -6,7 +6,7 @@ pub(super) const AVATAR_DOC: ComponentDoc = ComponentDoc {
     description: "Image element with an automatic fallback for representing a user or entity.",
     keywords: "avatar image fallback user profile initials loading status",
     anatomy: "use monoxus::Avatar;\n\nrsx! {\n    Avatar::Root {\n        Avatar::Image { src: \"/avatar.png\", alt: \"User avatar\" }\n        Avatar::Fallback { delay_ms: 200, \"MX\" }\n    }\n}",
-    source_path: "src/avatar/mod.rs",
+    source_path: "crates/monoxus-dom-navigation/src/avatar/mod.rs",
     aria_url: "https://developer.mozilla.org/en-US/docs/Web/HTML/Element/img",
     aria_label: "MDN <img> Element",
     parts: &[

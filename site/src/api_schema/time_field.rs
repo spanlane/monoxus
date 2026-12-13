@@ -6,7 +6,7 @@ pub(super) const TIME_FIELD_DOC: ComponentDoc = ComponentDoc {
     description: "Segmented wall-clock time spinbutton input supporting 12/24-hour cycles, configurable hour/minute/second granularity, keyboard stepping, paste parsing, validation, and hidden form input sync.",
     keywords: "time field input segment spinbutton clock hour minute second form",
     anatomy: "use monoxus::TimeField;\n\nrsx! {\n    TimeField::Root {\n        TimeField::Label { \"Meeting time\" }\n        TimeField::Input {\n            render_children: move |segments| rsx! {\n                for seg in segments {\n                    TimeField::Segment {\n                        key: \"{seg.index}\",\n                        part: seg.kind(),\n                        index: Some(seg.index),\n                    }\n                }\n            }\n        }\n    }\n}",
-    source_path: "src/time_field/mod.rs",
+    source_path: "crates/monoxus-dom-datetime/src/time_field/mod.rs",
     aria_url: "https://www.w3.org/WAI/ARIA/apg/patterns/spinbutton/",
     aria_label: "WAI-ARIA Spinbutton Pattern",
     parts: &[

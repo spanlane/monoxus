@@ -6,7 +6,7 @@ pub(super) const CAROUSEL_DOC: ComponentDoc = ComponentDoc {
     description: "Accessible slide region with previous/next controls, indicator tablist, pointer dragging, autoplay with hover/focus/visibility pause, and imperative CarouselApi.",
     keywords: "carousel slider slides autoplay gallery indicators previous next play-toggle embla",
     anatomy: "use monoxus::Carousel;\n\nrsx! {\n    Carousel::Root {\n        Carousel::Viewport {\n            Carousel::Content {\n                Carousel::Item { index: 0, \"Slide 1\" }\n                Carousel::Item { index: 1, \"Slide 2\" }\n            }\n        }\n        Carousel::Previous { \"Prev\" }\n        Carousel::Next { \"Next\" }\n        Carousel::PlayToggle { \"Autoplay\" }\n        Carousel::IndicatorGroup {\n            Carousel::Indicator { index: 0 }\n            Carousel::Indicator { index: 1 }\n        }\n    }\n}",
-    source_path: "src/carousel/mod.rs",
+    source_path: "crates/monoxus-dom-navigation/src/carousel/mod.rs",
     aria_url: "https://www.w3.org/WAI/ARIA/apg/patterns/carousel/",
     aria_label: "WAI-ARIA Carousel Pattern",
     parts: &[

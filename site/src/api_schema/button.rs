@@ -6,7 +6,7 @@ pub(super) const BUTTON_DOC: ComponentDoc = ComponentDoc {
     description: "Polymorphic headless button rendering a native <button> or <a> element with disabled link semantics and child prop composition.",
     keywords: "button link anchor polymorphic disabled submit reset child merge_props",
     anatomy: "use monoxus::Button;\nuse monoxus::button::ButtonType;\n\nrsx! {\n    Button { r#type: ButtonType::Button, \"Click me\" }\n    Button { href: \"/docs\", \"Anchor link\" }\n}",
-    source_path: "src/button.rs",
+    source_path: "crates/monoxus-dom-forms/src/button.rs",
     aria_url: "https://www.w3.org/WAI/ARIA/apg/patterns/button/",
     aria_label: "WAI-ARIA Button Pattern",
     parts: &[PartDoc {

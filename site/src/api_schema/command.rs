@@ -6,7 +6,7 @@ pub(super) const COMMAND_DOC: ComponentDoc = ComponentDoc {
     description: "Composable command palette with fuzzy scoring and ranked visual ordering, modal CommandDialog wrapper, optional grid navigation, and Vim key bindings.",
     keywords: "command palette cmdk search menu fuzzy filter dialog keyboard vim",
     anatomy: "use monoxus::Command;\n\nrsx! {\n    Command::Root { label: \"Command Menu\",\n        Command::Input { placeholder: \"Type a command or search...\" }\n        Command::List {\n            Command::Viewport {\n                Command::Empty { \"No results found.\" }\n                Command::Group { value: \"suggestions\",\n                    Command::GroupHeading { \"Suggestions\" }\n                    Command::GroupItems {\n                        Command::Item { value: \"calendar\", \"Calendar\" }\n                    }\n                }\n                Command::Separator {}\n            }\n        }\n    }\n}",
-    source_path: "src/command/mod.rs",
+    source_path: "crates/monoxus-dom-menus/src/command/mod.rs",
     aria_url: "https://www.w3.org/WAI/ARIA/apg/patterns/combobox/",
     aria_label: "WAI-ARIA Combobox Pattern",
     parts: &[

@@ -6,7 +6,7 @@ pub(super) const CHECKBOX_DOC: ComponentDoc = ComponentDoc {
     description: "Tri-state checkbox control and multi-value checkbox group with WAI-ARIA semantics and native form submission.",
     keywords: "checkbox group indeterminate checked form input role checkbox",
     anatomy: "use monoxus::Checkbox;\nuse monoxus::checkbox::CheckedState;\n\nrsx! {\n    Checkbox::Group { default_values: vec![\"a\".to_string()],\n        Checkbox::GroupLabel { \"Preferences\" }\n        Checkbox::Root { value: \"a\",\n            Checkbox::Indicator { \"✓\" }\n        }\n    }\n    Checkbox::Root { default_checked: CheckedState::Indeterminate,\n        Checkbox::Indicator { \"−\" }\n    }\n}",
-    source_path: "src/checkbox/mod.rs",
+    source_path: "crates/monoxus-dom-forms/src/checkbox/mod.rs",
     aria_url: "https://www.w3.org/WAI/ARIA/apg/patterns/checkbox/",
     aria_label: "WAI-ARIA Checkbox Pattern",
     parts: &[

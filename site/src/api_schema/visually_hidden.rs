@@ -6,7 +6,7 @@ pub(super) const VISUALLY_HIDDEN_DOC: ComponentDoc = ComponentDoc {
     description: "Screen-reader-only wrapper that hides content visually via accessible clipping styles while keeping it exposed to assistive technology.",
     keywords: "visually hidden sr-only screen reader accessibility a11y clip",
     anatomy: "use monoxus::VisuallyHidden;\n\nrsx! {\n    button {\n        \"★\"\n        VisuallyHidden { \"Add to favorites\" }\n    }\n}",
-    source_path: "src/visually_hidden.rs",
+    source_path: "crates/monoxus-dom-foundation/src/visually_hidden.rs",
     aria_url: "https://www.w3.org/WAI/tutorials/forms/labels/#hiding-the-label-element",
     aria_label: "WAI Hiding Label Elements Technique",
     parts: &[

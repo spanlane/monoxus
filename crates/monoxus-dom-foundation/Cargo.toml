@@ -1,0 +1,33 @@
+[package]
+name = "monoxus-dom-foundation"
+version = "0.1.0"
+edition.workspace = true
+description = "DOM foundation, browser runtime, overlay coordination, agent surface, and visually-hidden primitives for monoxus."
+license.workspace = true
+repository.workspace = true
+homepage.workspace = true
+documentation = "https://docs.rs/monoxus-dom-foundation"
+keywords = ["dioxus", "ui", "headless", "accessibility", "components"]
+categories = ["gui", "accessibility", "web-programming"]
+
+[features]
+default = []
+native = ["oxidase/native"]
+
+[dependencies]
+monoxus-core = { workspace = true }
+ui-sdk = { workspace = true }
+dioxus = { workspace = true }
+oxidase = { workspace = true }
+oxidase-floating-ui = { workspace = true }
+serde = { workspace = true }
+futures-timer = { workspace = true }
+futures-util = { workspace = true }
+
+[dev-dependencies]
+serde_json = "1.0"
+
+[target.'cfg(not(target_arch = "wasm32"))'.dev-dependencies]
+blitz-dom = { git = "https://github.com/spanlane/blitz.git", tag = "spanlane-main-v0.3.14" }
+blitz-traits = { git = "https://github.com/spanlane/blitz.git", tag = "spanlane-main-v0.3.14" }
+keyboard-types = "0.8"

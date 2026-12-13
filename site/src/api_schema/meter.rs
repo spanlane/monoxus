@@ -6,7 +6,7 @@ pub(super) const METER_DOC: ComponentDoc = ComponentDoc {
     description: "Graphical display of a scalar measurement within a known range using the WAI-ARIA `meter` role.",
     keywords: "meter gauge measurement range storage quota aria-valuenow",
     anatomy: "use monoxus::Meter;\n\nrsx! {\n    Meter {\n        value: 64.0,\n        min: 0.0,\n        max: 100.0,\n        div { style: \"width: 64%\" }\n    }\n}",
-    source_path: "src/meter.rs",
+    source_path: "crates/monoxus-dom-navigation/src/meter.rs",
     aria_url: "https://www.w3.org/WAI/ARIA/apg/patterns/meter/",
     aria_label: "WAI-ARIA Meter Pattern",
     parts: &[PartDoc {

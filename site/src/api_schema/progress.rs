@@ -6,7 +6,7 @@ pub(super) const PROGRESS_DOC: ComponentDoc = ComponentDoc {
     description: "Displays an indicator showing the completion progress of a task, supporting determinate and indeterminate states.",
     keywords: "progress progressbar loading indicator indeterminate determinate aria-valuenow",
     anatomy: "use monoxus::Progress;\n\nrsx! {\n    Progress::Root { value: Some(66.0), max: 100.0,\n        Progress::Indicator { style: \"width: 66%\" }\n    }\n}",
-    source_path: "src/progress/mod.rs",
+    source_path: "crates/monoxus-dom-navigation/src/progress/mod.rs",
     aria_url: "https://www.w3.org/TR/wai-aria-1.2/#progressbar",
     aria_label: "WAI-ARIA Progressbar Role",
     parts: &[

@@ -6,7 +6,7 @@ pub(super) const PAGINATION_DOC: ComponentDoc = ComponentDoc {
     description: "Accessible navigation primitive for multi-page datasets with automatic ellipsis computation, roving focus, RTL/vertical orientation support, and render_children snapshot projection.",
     keywords: "pagination pages navigation ellipsis roving focus prev next table list",
     anatomy: "use monoxus::Pagination;\nuse monoxus::pagination::{PageItem, PaginationSnapshot};\n\nrsx! {\n    Pagination::Root {\n        count: 100,\n        per_page: 10,\n        render_children: move |snap: PaginationSnapshot| rsx! {\n            Pagination::PrevButton { \"Prev\" }\n            for item in snap.pages {\n                match item {\n                    PageItem::Page { value, key } => rsx! {\n                        Pagination::Page { key: \"{key}\", page: monoxus::pagination::PageData::new(value) }\n                    },\n                    PageItem::Ellipsis { key } => rsx! { span { key: \"{key}\", \"...\" } },\n                }\n            }\n            Pagination::NextButton { \"Next\" }\n        },\n    }\n}",
-    source_path: "src/pagination/mod.rs",
+    source_path: "crates/monoxus-dom-navigation/src/pagination/mod.rs",
     aria_url: "https://www.w3.org/WAI/ARIA/apg/patterns/landmarks/examples/navigation.html",
     aria_label: "WAI-ARIA Navigation Landmark Pattern",
     parts: &[

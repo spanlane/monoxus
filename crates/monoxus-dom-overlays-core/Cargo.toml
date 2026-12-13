@@ -1,0 +1,22 @@
+[package]
+name = "monoxus-dom-overlays-core"
+version = "0.1.0"
+edition.workspace = true
+description = "Core DOM overlay primitives (Dialog, AlertDialog, Popover) for monoxus."
+license.workspace = true
+repository.workspace = true
+homepage.workspace = true
+documentation = "https://docs.rs/monoxus-dom-overlays-core"
+keywords = ["dioxus", "ui", "headless", "accessibility", "components"]
+categories = ["gui", "accessibility", "web-programming"]
+
+[features]
+default = []
+native = ["monoxus-dom-foundation/native", "oxidase/native"]
+
+[dependencies]
+monoxus-core = { workspace = true }
+monoxus-dom-foundation = { workspace = true }
+ui-sdk = { workspace = true }
+dioxus = { workspace = true }
+oxidase = { workspace = true }

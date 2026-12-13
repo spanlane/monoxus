@@ -6,7 +6,7 @@ pub(super) const ASPECT_RATIO_DOC: ComponentDoc = ComponentDoc {
     description: "Displays content within a fixed width-to-height ratio using a padding-bottom wrapper and an absolutely inset root container.",
     keywords: "aspect ratio media image video container 16:9 4:3 square layout",
     anatomy: "use monoxus::AspectRatio;\n\nrsx! {\n    AspectRatio {\n        ratio: 16.0 / 9.0,\n        div { \"16:9 content\" }\n    }\n}",
-    source_path: "src/aspect_ratio.rs",
+    source_path: "crates/monoxus-dom-navigation/src/aspect_ratio.rs",
     aria_url: "https://developer.mozilla.org/en-US/docs/Web/CSS/aspect-ratio",
     aria_label: "MDN CSS aspect-ratio",
     parts: &[PartDoc {

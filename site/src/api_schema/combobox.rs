@@ -6,7 +6,7 @@ pub(super) const COMBOBOX_DOC: ComponentDoc = ComponentDoc {
     description: "Filterable single and multiple selection combobox with floating or static listbox content, IME-safe keyboard navigation, Field integration, and hidden form input synchronization.",
     keywords: "combobox autocomplete search dropdown listbox select filter multiple",
     anatomy: "use monoxus::Combobox;\n\nrsx! {\n    Combobox::Root { default_value: \"rust\",\n        Combobox::Input { placeholder: \"Search languages...\" }\n        Combobox::Trigger { \"▾\" }\n        Combobox::Portal {\n            Combobox::Content {\n                Combobox::Viewport {\n                    Combobox::Group {\n                        Combobox::GroupHeading { \"Systems\" }\n                        Combobox::Item { value: \"rust\", label: \"Rust\", \"Rust\" }\n                    }\n                }\n            }\n        }\n    }\n}",
-    source_path: "src/combobox/mod.rs",
+    source_path: "crates/monoxus-dom-select/src/combobox/mod.rs",
     aria_url: "https://www.w3.org/WAI/ARIA/apg/patterns/combobox/",
     aria_label: "WAI-ARIA Combobox Pattern",
     parts: &[

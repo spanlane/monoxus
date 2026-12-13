@@ -101,7 +101,7 @@ pub(super) const DIALOG_DOC: ComponentDoc = ComponentDoc {
     description: "Modal and non-modal dialog overlay with focus trapping, scroll lock, 4-way dismiss policies, CSS transition hooks, and ARIA relationships.",
     keywords: "dialog modal overlay portal focus trap dismiss alertdialog keep_mounted transition",
     anatomy: "use monoxus::Dialog;\n\nrsx! {\n    Dialog::Root {\n        Dialog::Trigger { \"Open\" }\n        Dialog::Portal {\n            Dialog::Overlay {}\n            Dialog::Content {\n                Dialog::Title { \"Title\" }\n                Dialog::Description { \"Description\" }\n                Dialog::Close { \"Close\" }\n            }\n        }\n    }\n}",
-    source_path: "src/dialog/mod.rs",
+    source_path: "crates/monoxus-dom-overlays-core/src/dialog/mod.rs",
     aria_url: "https://www.w3.org/WAI/ARIA/apg/patterns/dialog-modal/",
     aria_label: "WAI-ARIA Dialog (Modal) Pattern",
     parts: &[

@@ -6,7 +6,7 @@ pub(super) const RATING_GROUP_DOC: ComponentDoc = ComponentDoc {
     description: "Slider-based star rating primitive supporting whole and half-star increments, pointer hover preview, decimal keyboard input, RTL/vertical axes, and native form submission.",
     keywords: "rating group stars score half-star slider review feedback form",
     anatomy: "use monoxus::RatingGroup;\nuse monoxus::rating_group::RatingGroupItemData;\n\nrsx! {\n    RatingGroup::Root {\n        max: 5,\n        allow_half: true,\n        default_value: 3.5,\n        render_items: move |items: Vec<RatingGroupItemData>| rsx! {\n            for item in items {\n                RatingGroup::Item { key: \"{item.index}\", index: item.index, \"★\" }\n            }\n        },\n    }\n}",
-    source_path: "src/rating_group/mod.rs",
+    source_path: "crates/monoxus-dom-forms/src/rating_group/mod.rs",
     aria_url: "https://www.w3.org/WAI/ARIA/apg/patterns/slider/",
     aria_label: "WAI-ARIA Slider Pattern",
     parts: &[

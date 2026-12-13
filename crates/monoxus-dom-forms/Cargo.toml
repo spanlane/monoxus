@@ -1,0 +1,24 @@
+[package]
+name = "monoxus-dom-forms"
+version = "0.1.0"
+edition.workspace = true
+description = "DOM form primitives (Button, Checkbox, Field, Label, PinInput, RadioGroup, RatingGroup, Slider, Switch, Toggle, ToggleGroup) for monoxus."
+license.workspace = true
+repository.workspace = true
+homepage.workspace = true
+documentation = "https://docs.rs/monoxus-dom-forms"
+keywords = ["dioxus", "ui", "headless", "accessibility", "components"]
+categories = ["gui", "accessibility", "web-programming"]
+
+[features]
+default = []
+native = ["monoxus-dom-foundation/native", "oxidase/native"]
+
+[dependencies]
+monoxus-core = { workspace = true }
+monoxus-dom-foundation = { workspace = true }
+ui-sdk = { workspace = true }
+dioxus = { workspace = true }
+oxidase = { workspace = true }
+serde = { workspace = true }
+futures-timer = { workspace = true }

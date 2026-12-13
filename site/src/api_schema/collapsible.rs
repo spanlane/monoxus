@@ -6,7 +6,7 @@ pub(super) const COLLAPSIBLE_DOC: ComponentDoc = ComponentDoc {
     description: "An interactive disclosure component which expands and collapses a panel of content.",
     keywords: "collapsible disclosure expand collapse panel hidden-until-found",
     anatomy: "use monoxus::Collapsible;\n\nrsx! {\n    Collapsible::Root { default_open: false,\n        Collapsible::Trigger { \"Toggle details\" }\n        Collapsible::Content { \"Hidden details\" }\n    }\n}",
-    source_path: "src/collapsible/mod.rs",
+    source_path: "crates/monoxus-dom-navigation/src/collapsible/mod.rs",
     aria_url: "https://www.w3.org/WAI/ARIA/apg/patterns/disclosure/",
     aria_label: "WAI-ARIA Disclosure Pattern",
     parts: &[

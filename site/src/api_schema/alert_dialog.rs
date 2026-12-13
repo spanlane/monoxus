@@ -10,7 +10,7 @@ pub(super) const ALERT_DIALOG_DOC: ComponentDoc = ComponentDoc {
     description: "Modal confirmation dialog that interrupts the user for a required decision, sharing DialogTrigger, DialogPortal, DialogOverlay, DialogContent, DialogTitle, and DialogDescription while defaulting initial focus to AlertDialogCancel.",
     keywords: "alert dialog alertdialog confirmation modal destructive cancel action focus trap",
     anatomy: "use monoxus::AlertDialog;\n\nrsx! {\n    AlertDialog::Root {\n        AlertDialog::Trigger { \"Delete\" }\n        AlertDialog::Portal {\n            AlertDialog::Overlay {}\n            AlertDialog::Content {\n                AlertDialog::Title { \"Confirm deletion\" }\n                AlertDialog::Description { \"This action cannot be undone.\" }\n                AlertDialog::Cancel { \"Cancel\" }\n                AlertDialog::Action { \"Continue\" }\n            }\n        }\n    }\n}",
-    source_path: "src/alert_dialog.rs",
+    source_path: "crates/monoxus-dom-overlays-core/src/alert_dialog.rs",
     aria_url: "https://www.w3.org/WAI/ARIA/apg/patterns/alertdialog/",
     aria_label: "WAI-ARIA Alert and Message Dialogs Pattern",
     parts: &[

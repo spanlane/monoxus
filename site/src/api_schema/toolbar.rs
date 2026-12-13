@@ -6,7 +6,7 @@ pub(super) const TOOLBAR_DOC: ComponentDoc = ComponentDoc {
     description: "Accessible container grouping action buttons, links, separators, and single/multiple toggle groups under a single roving-focus tab stop.",
     keywords: "toolbar actions editor formatting toggle group button link separator roving focus",
     anatomy: "use monoxus::Toolbar;\nuse monoxus::toolbar::ToolbarToggleGroupMode;\n\nrsx! {\n    Toolbar::Root {\n        Toolbar::ToggleGroup {\n            r#type: ToolbarToggleGroupMode::Multiple,\n            Toolbar::ToggleItem { value: \"bold\", \"B\" }\n            Toolbar::ToggleItem { value: \"italic\", \"I\" }\n        }\n        Toolbar::Separator {}\n        Toolbar::Button { \"Share\" }\n        Toolbar::Link { href: \"#docs\", \"Docs\" }\n    }\n}",
-    source_path: "src/toolbar/mod.rs",
+    source_path: "crates/monoxus-dom-navigation/src/toolbar/mod.rs",
     aria_url: "https://www.w3.org/WAI/ARIA/apg/patterns/toolbar/",
     aria_label: "WAI-ARIA Toolbar Pattern",
     parts: &[

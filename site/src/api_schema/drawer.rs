@@ -6,7 +6,7 @@ pub(super) const DRAWER_DOC: ComponentDoc = ComponentDoc {
     description: "Edge-attached sheet overlay with Base UI 3-layer Viewport/Popup/Content architecture, swipe-to-dismiss with scroll-edge handoff, snap points, provider indent coordination, nested drawer stacking, and WAI-ARIA dialog focus management.",
     keywords: "drawer sheet bottom-sheet base-ui snap-points swipe viewport popup backdrop indent nested modal handle",
     anatomy: "use monoxus::Drawer;\nuse monoxus::drawer::{DrawerSnapPoint, DrawerSwipeDirection};\n\nrsx! {\n    Drawer::Provider {\n        Drawer::IndentBackground {}\n        Drawer::Indent {\n            Drawer::Root {\n                swipe_direction: DrawerSwipeDirection::Down,\n                snap_points: vec![DrawerSnapPoint::Fraction(0.5), DrawerSnapPoint::Fraction(1.0)],\n                Drawer::Trigger { \"Open Drawer\" }\n                Drawer::Portal {\n                    Drawer::Backdrop {}\n                    Drawer::Viewport {\n                        Drawer::Popup {\n                            Drawer::SwipeHandle {}\n                            Drawer::Content {\n                                Drawer::Title { \"Title\" }\n                                Drawer::Description { \"Description\" }\n                                Drawer::Close { \"Close\" }\n                            }\n                        }\n                    }\n                }\n            }\n        }\n    }\n}",
-    source_path: "src/drawer/mod.rs",
+    source_path: "crates/monoxus-dom-overlays/src/drawer/mod.rs",
     aria_url: "https://www.w3.org/WAI/ARIA/apg/patterns/dialog-modal/",
     aria_label: "WAI-ARIA Dialog (Modal) Pattern",
     parts: &[

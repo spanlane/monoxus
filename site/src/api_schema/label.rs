@@ -6,7 +6,7 @@ pub(super) const LABEL_DOC: ComponentDoc = ComponentDoc {
     description: "Accessible form label that associates with controls via `for` or Field context and suppresses text selection on double-click.",
     keywords: "label form input htmlFor accessibility field control",
     anatomy: "use monoxus::Label;\n\nrsx! {\n    Label {\n        r#for: \"email\",\n        \"Email address\"\n    }\n    input { id: \"email\", r#type: \"email\" }\n}",
-    source_path: "src/label.rs",
+    source_path: "crates/monoxus-dom-forms/src/label.rs",
     aria_url: "https://developer.mozilla.org/en-US/docs/Web/HTML/Element/label",
     aria_label: "MDN <label> Element",
     parts: &[PartDoc {

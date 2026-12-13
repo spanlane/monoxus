@@ -6,7 +6,7 @@ pub(super) const SEPARATOR_DOC: ComponentDoc = ComponentDoc {
     description: "Visually or semantically separates content along a horizontal or vertical axis.",
     keywords: "separator divider hr rule horizontal vertical decorative",
     anatomy: "use monoxus::Separator;\nuse monoxus::separator::SeparatorOrientation;\n\nrsx! {\n    Separator { orientation: SeparatorOrientation::Horizontal }\n    Separator { orientation: SeparatorOrientation::Vertical, decorative: true }\n}",
-    source_path: "src/separator.rs",
+    source_path: "crates/monoxus-dom-navigation/src/separator.rs",
     aria_url: "https://www.w3.org/TR/wai-aria-1.2/#separator",
     aria_label: "WAI-ARIA Separator Role",
     parts: &[PartDoc {

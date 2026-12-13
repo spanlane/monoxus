@@ -6,7 +6,7 @@ pub(super) const FIELD_DOC: ComponentDoc = ComponentDoc {
     description: "Accessible form field and fieldset coordination primitive with deterministic ID wiring, mounted-only aria-describedby registration, 1:N FieldControl scoping, and deduplicated FieldError announcements.",
     keywords: "field fieldset legend label control description error form accessibility aria-describedby validation",
     anatomy: "use monoxus::Field;\n\nrsx! {\n    Field::Root {\n        Field::Label { \"Email\" }\n        Field::Control {\n            child: move |slot: monoxus::foundation::compose::ChildProps<monoxus::field::FieldControlAttrs>| rsx! {\n                input { ..slot.props }\n            },\n        }\n        Field::Description { \"We will never share your email.\" }\n        Field::Error { errors: vec![] }\n    }\n}",
-    source_path: "src/field/mod.rs",
+    source_path: "crates/monoxus-dom-forms/src/field/mod.rs",
     aria_url: "https://www.w3.org/WAI/tutorials/forms/grouping/",
     aria_label: "WAI Forms Grouping & Labeling Tutorial",
     parts: &[

@@ -6,7 +6,7 @@ pub(super) const ACCORDION_DOC: ComponentDoc = ComponentDoc {
     description: "Vertically or horizontally stacked set of interactive headings that each reveal an associated section of content.",
     keywords: "accordion disclosure collapse expand heading roving focus",
     anatomy: "use monoxus::Accordion;\nuse monoxus::accordion::AccordionMode;\n\nrsx! {\n    Accordion::Root { mode: AccordionMode::Single { collapsible: true },\n        Accordion::Item { value: \"item-1\",\n            Accordion::Header {\n                Accordion::Trigger { \"Section 1\" }\n            }\n            Accordion::Content { \"Content 1\" }\n        }\n    }\n}",
-    source_path: "src/accordion/mod.rs",
+    source_path: "crates/monoxus-dom-navigation/src/accordion/mod.rs",
     aria_url: "https://www.w3.org/WAI/ARIA/apg/patterns/accordion/",
     aria_label: "WAI-ARIA Accordion Pattern",
     parts: &[

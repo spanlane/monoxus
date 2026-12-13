@@ -65,8 +65,8 @@ while [[ $# -gt 0 ]]; do
 done
 
 if [[ "$skip_checks" == false ]]; then
-    cargo check --lib
-    cargo check --target wasm32-unknown-unknown
+    cargo check --workspace --lib
+    cargo check --workspace --target wasm32-unknown-unknown
 fi
 
 cargo nextest run --no-default-features --features native "$@"

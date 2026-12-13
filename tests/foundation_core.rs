@@ -210,14 +210,34 @@ fn all_primitives_have_gui_test_manifests() {
         "the primitive coverage guard must enumerate all 48 standalone primitives"
     );
 
-    let src_dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("src");
-    let actual_primitives: BTreeSet<_> = fs::read_dir(&src_dir)
-        .expect("read source directory")
-        .map(|entry| entry.expect("read source entry"))
-        .filter_map(|entry| {
+    let manifest_dir = Path::new(env!("CARGO_MANIFEST_DIR"));
+    let crates_dir = manifest_dir.join("crates");
+    let mut dom_crate_srcs: Vec<PathBuf> = fs::read_dir(&crates_dir)
+        .expect("read crates directory")
+        .map(|entry| entry.expect("read crates entry").path())
+        .filter(|path| {
+            path.is_dir()
+                && path
+                    .file_name()
+                    .and_then(|name| name.to_str())
+                    .is_some_and(|name| name.starts_with("monoxus-dom-"))
+        })
+        .map(|path| path.join("src"))
+        .collect();
+    dom_crate_srcs.sort();
+    assert_eq!(
+        dom_crate_srcs.len(),
+        8,
+        "expected all 8 monoxus-dom-* sub-crates under crates/"
+    );
+
+    let mut actual_primitives = BTreeSet::new();
+    for src_dir in &dom_crate_srcs {
+        for entry in fs::read_dir(src_dir).expect("read sub-crate source directory") {
+            let entry = entry.expect("read sub-crate source entry");
             let path = entry.path();
             let name: PathBuf = entry.file_name().into();
-            if path.is_dir() {
+            let primitive = if path.is_dir() {
                 if name == Path::new("agent")
                     || name == Path::new("compat")
                     || name == Path::new("foundation")
@@ -235,12 +255,39 @@ fn all_primitives_have_gui_test_manifests() {
                 Some(path.file_stem().unwrap().into())
             } else {
                 None
+            };
+            if let Some(primitive) = primitive {
+                assert!(
+                    actual_primitives.insert(primitive.clone()),
+                    "duplicate primitive module {:?} found across monoxus-dom-* crates",
+                    primitive
+                );
             }
-        })
-        .collect();
+        }
+    }
     assert_eq!(
         actual_primitives, expected_primitives,
-        "the GUI manifest registry must exactly cover all primitive modules"
+        "the GUI manifest registry must exactly cover all primitive modules across monoxus-dom-*"
+    );
+
+    let facade_lib_rs =
+        fs::read_to_string(manifest_dir.join("src").join("lib.rs")).expect("read root src/lib.rs");
+    let facade_tokens: BTreeSet<&str> = facade_lib_rs
+        .lines()
+        .filter(|line| !line.trim_start().starts_with("//"))
+        .flat_map(|line| {
+            line.split(|ch: char| !(ch.is_ascii_alphanumeric() || ch == '_'))
+                .filter(|tok| !tok.is_empty())
+        })
+        .collect();
+    let missing_reexports: Vec<&str> = PRIMITIVES
+        .iter()
+        .copied()
+        .filter(|prim| !facade_tokens.contains(prim))
+        .collect();
+    assert!(
+        missing_reexports.is_empty(),
+        "root src/lib.rs must re-export all 48 primitives; missing: {missing_reexports:?}"
     );
 
     let gui_dir = Path::new(env!("CARGO_MANIFEST_DIR"))

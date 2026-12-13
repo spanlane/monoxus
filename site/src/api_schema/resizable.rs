@@ -6,7 +6,7 @@ pub(super) const RESIZABLE_DOC: ComponentDoc = ComponentDoc {
     description: "Accessible split-pane layout container with pointer dragging, WAI-ARIA window splitter keyboard navigation, collapsible panels, unit-aware ResizableSize constraints, and layout persistence.",
     keywords: "resizable split pane panel group handle separator splitter drag collapsible auto_save_id",
     anatomy: "use monoxus::Resizable;\nuse monoxus::resizable::{ResizableOrientation, ResizableSize};\n\nrsx! {\n    Resizable::PanelGroup {\n        orientation: ResizableOrientation::Horizontal,\n        Resizable::Panel {\n            default_size: ResizableSize::Percent(40.0),\n            min_size: ResizableSize::Percent(20.0),\n            \"Sidebar\"\n        }\n        Resizable::Handle {}\n        Resizable::Panel {\n            default_size: ResizableSize::Percent(60.0),\n            min_size: ResizableSize::Percent(20.0),\n            \"Main\"\n        }\n    }\n}",
-    source_path: "src/resizable/mod.rs",
+    source_path: "crates/monoxus-dom-navigation/src/resizable/mod.rs",
     aria_url: "https://www.w3.org/WAI/ARIA/apg/patterns/windowsplitter/",
     aria_label: "WAI-ARIA Window Splitter Pattern",
     parts: &[

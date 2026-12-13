@@ -6,7 +6,7 @@ pub(super) const SLIDER_DOC: ComponentDoc = ComponentDoc {
     description: "Accessible single-thumb and multi-thumb range slider with discrete step arrays, configurable thumb collision/order policies, tick marks, dynamic value labels, and form sync.",
     keywords: "slider range input thumb track tick volume scrub multi-thumb form",
     anatomy: "use monoxus::Slider;\nuse monoxus::slider::SliderValue;\n\nrsx! {\n    Slider::Root {\n        default_value: SliderValue::Single(50.0),\n        min: 0.0,\n        max: 100.0,\n        Slider::Track {\n            Slider::Range {}\n        }\n        Slider::Thumb { index: 0 }\n    }\n}",
-    source_path: "src/slider/mod.rs",
+    source_path: "crates/monoxus-dom-forms/src/slider/mod.rs",
     aria_url: "https://www.w3.org/WAI/ARIA/apg/patterns/slider-multithumb/",
     aria_label: "WAI-ARIA Slider (Multi-Thumb) Pattern",
     parts: &[

@@ -6,7 +6,7 @@ pub(super) const TOGGLE_DOC: ComponentDoc = ComponentDoc {
     description: "A two-state button that can be either pressed (on) or unpressed (off).",
     keywords: "toggle button pressed aria-pressed state toolbar",
     anatomy: "use monoxus::Toggle;\n\nrsx! {\n    Toggle {\n        default_pressed: false,\n        \"Bold\"\n    }\n}",
-    source_path: "src/toggle.rs",
+    source_path: "crates/monoxus-dom-forms/src/toggle.rs",
     aria_url: "https://www.w3.org/WAI/ARIA/apg/patterns/button/",
     aria_label: "WAI-ARIA Toggle Button Pattern",
     parts: &[PartDoc {

@@ -9,11 +9,39 @@ use monoxus_site::docs_data::{
 };
 use syn::{Fields, FnArg, Item, Pat, Type, UseTree};
 
-fn monoxus_src_dir() -> PathBuf {
+fn monoxus_root_dir() -> PathBuf {
     PathBuf::from(env!("CARGO_MANIFEST_DIR"))
-        .join("../src")
+        .join("..")
         .canonicalize()
-        .expect("locate ../src")
+        .expect("locate monoxus root ..")
+}
+
+fn monoxus_src_dir() -> PathBuf {
+    monoxus_root_dir().join("src")
+}
+
+fn find_module_source_dir(monoxus_root: &Path, subdir: &str) -> PathBuf {
+    let crates_dir = monoxus_root.join("crates");
+    if let Ok(entries) = fs::read_dir(&crates_dir) {
+        let mut dom_crates: Vec<PathBuf> = entries
+            .flatten()
+            .map(|e| e.path())
+            .filter(|p| {
+                p.is_dir()
+                    && p.file_name()
+                        .and_then(|n| n.to_str())
+                        .is_some_and(|n| n.starts_with("monoxus-dom-"))
+            })
+            .collect();
+        dom_crates.sort();
+        for crate_dir in dom_crates {
+            let candidate = crate_dir.join("src").join(subdir);
+            if candidate.exists() {
+                return candidate;
+            }
+        }
+    }
+    monoxus_root.join("src").join(subdir)
 }
 
 fn collect_rs_files(path: &Path, out: &mut Vec<PathBuf>) {
@@ -100,13 +128,14 @@ const SHARED_CALENDAR_PARTS: &[&str] = &[
 ];
 
 fn import_parts_from(
-    base: &Path,
+    monoxus_root: &Path,
     subdir: &str,
     names: &[&str],
     parsed: &mut ParsedComponentSource,
 ) {
     let mut files = Vec::new();
-    collect_rs_files(&base.join(subdir), &mut files);
+    let dir = find_module_source_dir(monoxus_root, subdir);
+    collect_rs_files(&dir, &mut files);
     let source = collect_component_props(&files);
     for name in names {
         if let Some(props) = source.pub_fns.get(*name) {
@@ -116,11 +145,11 @@ fn import_parts_from(
     }
 }
 
-fn augment_reexported_parts(slug: &str, base: &Path, parsed: &mut ParsedComponentSource) {
+fn augment_reexported_parts(slug: &str, monoxus_root: &Path, parsed: &mut ParsedComponentSource) {
     match slug {
         "alert-dialog" => {
             import_parts_from(
-                base,
+                monoxus_root,
                 "dialog",
                 &[
                     "AlertDialogAction",
@@ -136,41 +165,46 @@ fn augment_reexported_parts(slug: &str, base: &Path, parsed: &mut ParsedComponen
             );
         }
         "range-calendar" => {
-            import_parts_from(base, "calendar", SHARED_CALENDAR_PARTS, parsed);
+            import_parts_from(monoxus_root, "calendar", SHARED_CALENDAR_PARTS, parsed);
         }
         "date-picker" => {
             import_parts_from(
-                base,
+                monoxus_root,
                 "popover",
                 &["PopoverPortal", "PopoverArrow", "PopoverClose"],
                 parsed,
             );
             import_parts_from(
-                base,
+                monoxus_root,
                 "date_field",
                 &["DateFieldLabel", "DateFieldInput", "DateFieldSegment"],
                 parsed,
             );
-            import_parts_from(base, "calendar", SHARED_CALENDAR_PARTS, parsed);
-            import_parts_from(base, "calendar", &["CalendarCell", "CalendarDay"], parsed);
+            import_parts_from(monoxus_root, "calendar", SHARED_CALENDAR_PARTS, parsed);
+            import_parts_from(
+                monoxus_root,
+                "calendar",
+                &["CalendarCell", "CalendarDay"],
+                parsed,
+            );
         }
         "date-range-picker" => {
             import_parts_from(
-                base,
+                monoxus_root,
                 "popover",
                 &["PopoverPortal", "PopoverArrow", "PopoverClose"],
                 parsed,
             );
             import_parts_from(
-                base,
+                monoxus_root,
                 "date_range_field",
                 &["DateRangeFieldLabel", "DateRangeFieldInput"],
                 parsed,
             );
-            import_parts_from(base, "date_field", &["DateFieldSegment"], parsed);
-            import_parts_from(base, "calendar", SHARED_CALENDAR_PARTS, parsed);
+            import_parts_from(monoxus_root, "date_field", &["DateFieldSegment"], parsed);
+            import_parts_from(monoxus_root, "calendar", SHARED_CALENDAR_PARTS, parsed);
             import_parts_from(
-                base,
+                monoxus_root,
                 "range_calendar",
                 &["RangeCalendarCell", "RangeCalendarDay"],
                 parsed,
@@ -185,7 +219,8 @@ fn augment_reexported_parts(slug: &str, base: &Path, parsed: &mut ParsedComponen
         _ => None,
     } {
         let mut menu_files = Vec::new();
-        collect_rs_files(&base.join("menu"), &mut menu_files);
+        let menu_dir = find_module_source_dir(monoxus_root, "menu");
+        collect_rs_files(&menu_dir, &mut menu_files);
         let menu_parsed = collect_component_props(&menu_files);
         for (orig_name, props) in &menu_parsed.pub_fns {
             if menu_parsed.component_fns.contains(orig_name) {
@@ -282,7 +317,7 @@ fn collect_component_props(files: &[PathBuf]) -> ParsedComponentSource {
 
 #[test]
 fn api_schema_matches_monoxus_source() {
-    let base = monoxus_src_dir();
+    let monoxus_root = monoxus_root_dir();
     let docs = all_component_docs();
     assert_eq!(
         docs.len(),
@@ -295,14 +330,11 @@ fn api_schema_matches_monoxus_source() {
     let mut all_universal_noise = Vec::new();
 
     for comp in docs {
-        let rel = comp
-            .source_path
-            .strip_prefix("src/")
-            .unwrap_or(comp.source_path);
+        let rel = comp.source_path;
         let target = if rel.ends_with("/mod.rs") {
-            base.join(Path::new(rel).parent().expect("mod.rs parent dir"))
+            monoxus_root.join(Path::new(rel).parent().expect("mod.rs parent dir"))
         } else {
-            base.join(rel)
+            monoxus_root.join(rel)
         };
         assert!(
             target.exists(),
@@ -313,9 +345,7 @@ fn api_schema_matches_monoxus_source() {
 
         let mut rs_files = Vec::new();
         collect_rs_files(&target, &mut rs_files);
-        let core_mod = base
-            .parent()
-            .expect("monoxus root")
+        let core_mod = monoxus_root
             .join("crates/monoxus-core/src")
             .join(format!("{}.rs", comp.slug.replace('-', "_")));
         if core_mod.is_file() {
@@ -325,7 +355,7 @@ fn api_schema_matches_monoxus_source() {
         rs_files.dedup();
 
         let mut parsed = collect_component_props(&rs_files);
-        augment_reexported_parts(comp.slug, &base, &mut parsed);
+        augment_reexported_parts(comp.slug, &monoxus_root, &mut parsed);
         let mut documented_parts = HashSet::new();
 
         for part in comp.parts {

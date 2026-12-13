@@ -6,7 +6,7 @@ pub(super) const PIN_INPUT_DOC: ComponentDoc = ComponentDoc {
     description: "Single-hidden-input OTP and verification code primitive projecting live character, active selection, and caret state into PinInputCell slots with paste transformation and form reset sync.",
     keywords: "pin input otp verification code 2fa mfa passcode cells paste mask",
     anatomy: "use monoxus::PinInput;\nuse monoxus::pin_input::PinInputPattern;\n\nrsx! {\n    PinInput::Root {\n        max_length: 6,\n        pattern: PinInputPattern::Digits,\n        for index in 0..6 {\n            PinInput::Cell { key: \"{index}\", index }\n        }\n    }\n}",
-    source_path: "src/pin_input/mod.rs",
+    source_path: "crates/monoxus-dom-forms/src/pin_input/mod.rs",
     aria_url: "https://developer.mozilla.org/en-US/docs/Web/HTML/Attributes/autocomplete#one-time-code",
     aria_label: "HTML One-Time-Code Input Specification",
     parts: &[

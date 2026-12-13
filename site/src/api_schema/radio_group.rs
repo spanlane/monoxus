@@ -6,7 +6,7 @@ pub(super) const RADIO_GROUP_DOC: ComponentDoc = ComponentDoc {
     description: "Accessible set of mutually exclusive checkable buttons with roving focus, directional arrow auto-selection, presence-animated indicators, and native form integration.",
     keywords: "radio group choice option selection roving focus form checked indicator",
     anatomy: "use monoxus::RadioGroup;\n\nrsx! {\n    RadioGroup::Root {\n        default_value: \"standard\",\n        RadioGroup::Item { value: \"standard\",\n            RadioGroup::Indicator {}\n        }\n        RadioGroup::Item { value: \"express\",\n            RadioGroup::Indicator {}\n        }\n    }\n}",
-    source_path: "src/radio_group/mod.rs",
+    source_path: "crates/monoxus-dom-forms/src/radio_group/mod.rs",
     aria_url: "https://www.w3.org/WAI/ARIA/apg/patterns/radio/",
     aria_label: "WAI-ARIA Radio Group Pattern",
     parts: &[

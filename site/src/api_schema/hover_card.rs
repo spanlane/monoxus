@@ -8,7 +8,7 @@ pub(super) const HOVER_CARD_DOC: ComponentDoc = ComponentDoc {
     description: "Rich preview card opened on pointer hover or keyboard focus over a link trigger, with configurable open/close delays, floating collision avoidance, and static rendering.",
     keywords: "hover card preview popover link delay floating arrow static",
     anatomy: "use monoxus::foundation::overlay::PlacementSide;\nuse monoxus::HoverCard;\n\nrsx! {\n    HoverCard::Root { open_delay: 300, close_delay: 150,\n        HoverCard::Trigger { href: \"#profile\", \"@monoxus\" }\n        HoverCard::Portal {\n            HoverCard::Content { side: PlacementSide::Bottom, side_offset: 8.0,\n                HoverCard::Arrow {}\n                \"Preview details\"\n            }\n        }\n    }\n}",
-    source_path: "src/hover_card/mod.rs",
+    source_path: "crates/monoxus-dom-overlays/src/hover_card/mod.rs",
     aria_url: "https://www.w3.org/WAI/ARIA/apg/",
     aria_label: "WAI-ARIA Authoring Practices",
     parts: &[

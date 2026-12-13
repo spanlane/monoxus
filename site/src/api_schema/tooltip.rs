@@ -8,7 +8,7 @@ pub(super) const TOOLTIP_DOC: ComponentDoc = ComponentDoc {
     description: "Hover and focus-triggered floating tooltip with shared provider delay timers, collision avoidance, transition hooks, and arrow positioning.",
     keywords: "tooltip provider floating hover focus delay arrow child keep_mounted",
     anatomy: "use monoxus::foundation::overlay::PlacementSide;\nuse monoxus::Tooltip;\n\nrsx! {\n    Tooltip::Provider {\n        Tooltip::Root {\n            Tooltip::Trigger { \"Hover me\" }\n            Tooltip::Portal {\n                Tooltip::Content { side: PlacementSide::Top, side_offset: 8.0,\n                    Tooltip::Arrow {}\n                    \"Tooltip text\"\n                }\n            }\n        }\n    }\n}",
-    source_path: "src/tooltip/mod.rs",
+    source_path: "crates/monoxus-dom-overlays/src/tooltip/mod.rs",
     aria_url: "https://www.w3.org/WAI/ARIA/apg/patterns/tooltip/",
     aria_label: "WAI-ARIA Tooltip Pattern",
     parts: &[

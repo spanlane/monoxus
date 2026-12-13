@@ -6,7 +6,7 @@ pub(super) const TOAST_DOC: ComponentDoc = ComponentDoc {
     description: "Base UI-aligned headless stacked notification primitive with `ToastManager` (`create_toast_manager` / `use_toast_manager`) and global `toast::*` dispatch, provider-local isolation, live `ResizeObserver` height measurement on `ToastContent`, hover/focus stack expansion, pointer-capture swipe dismissal, `F6` landmark focus toggling, and opt-in `monoxus::compat::toast` Sonner compatibility.",
     keywords: "toast notification base-ui sonner snackbar swipe stack viewport alert dialog manager",
     anatomy: "use monoxus::Toast;\nuse monoxus::toast::{ToastPosition, use_toast_manager};\n\nrsx! {\n    Toast::Provider {\n        Toast::Portal {\n            Toast::Viewport { position: ToastPosition::BottomRight }\n        }\n    }\n}",
-    source_path: "src/toast/mod.rs",
+    source_path: "crates/monoxus-dom-overlays/src/toast/mod.rs",
     aria_url: "https://www.w3.org/WAI/ARIA/apg/patterns/alert/",
     aria_label: "WAI-ARIA Alert & Live Region Pattern",
     parts: &[

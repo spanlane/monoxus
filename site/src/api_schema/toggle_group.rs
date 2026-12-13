@@ -6,7 +6,7 @@ pub(super) const TOGGLE_GROUP_DOC: ComponentDoc = ComponentDoc {
     description: "A set of two-state toggle buttons supporting single or multiple selection with roving tabindex navigation.",
     keywords: "toggle group toolbar buttons single multiple roving focus",
     anatomy: "use monoxus::ToggleGroup;\nuse monoxus::toggle_group::ToggleGroupMode;\n\nrsx! {\n    ToggleGroup::Root { r#type: ToggleGroupMode::Single, default_value: \"center\",\n        ToggleGroup::Item { value: \"left\", \"Left\" }\n        ToggleGroup::Item { value: \"center\", \"Center\" }\n        ToggleGroup::Item { value: \"right\", \"Right\" }\n    }\n}",
-    source_path: "src/toggle_group/mod.rs",
+    source_path: "crates/monoxus-dom-forms/src/toggle_group/mod.rs",
     aria_url: "https://www.w3.org/WAI/ARIA/apg/patterns/toolbar/",
     aria_label: "WAI-ARIA Toolbar / Toggle Group Pattern",
     parts: &[

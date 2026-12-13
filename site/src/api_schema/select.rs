@@ -6,7 +6,7 @@ pub(super) const SELECT_DOC: ComponentDoc = ComponentDoc {
     description: "Single and multiple selection listbox with floating positioning, typeahead search, context-wired groups/indicators, keyboard navigation, and form input.",
     keywords: "select dropdown listbox option combobox floating typeahead multiple",
     anatomy: "use monoxus::Select;\n\nrsx! {\n    Select::Root { default_value: \"apple\",\n        Select::Trigger {\n            Select::Value { placeholder: \"Choose a fruit\" }\n        }\n        Select::Portal {\n            Select::Content {\n                Select::Viewport {\n                    Select::Group {\n                        Select::Label { \"Fruits\" }\n                        Select::Item { value: \"apple\",\n                            Select::ItemText { \"Apple\" }\n                            Select::ItemIndicator {}\n                        }\n                    }\n                }\n            }\n        }\n    }\n}",
-    source_path: "src/select/mod.rs",
+    source_path: "crates/monoxus-dom-select/src/select/mod.rs",
     aria_url: "https://www.w3.org/WAI/ARIA/apg/patterns/listbox/",
     aria_label: "WAI-ARIA Listbox Pattern",
     parts: &[

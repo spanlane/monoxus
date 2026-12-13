@@ -1,0 +1,26 @@
+[package]
+name = "monoxus-dom-datetime"
+version = "0.1.0"
+edition.workspace = true
+description = "DOM date and time primitives (Calendar, RangeCalendar, DateField, DateRangeField, TimeField, TimeRangeField, DatePicker, DateRangePicker) for monoxus."
+license.workspace = true
+repository.workspace = true
+homepage.workspace = true
+documentation = "https://docs.rs/monoxus-dom-datetime"
+keywords = ["dioxus", "ui", "headless", "accessibility", "components"]
+categories = ["gui", "accessibility", "web-programming"]
+
+[features]
+default = []
+native = [
+    "monoxus-dom-foundation/native",
+    "monoxus-dom-overlays-core/native",
+]
+
+[dependencies]
+monoxus-core = { workspace = true }
+monoxus-dom-foundation = { workspace = true }
+monoxus-dom-overlays-core = { workspace = true }
+ui-sdk = { workspace = true }
+dioxus = { workspace = true }
+serde = { workspace = true }
