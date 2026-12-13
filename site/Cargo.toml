@@ -49,38 +49,7 @@ syn = { version = "2", features = ["full"] }
 debug = "line-tables-only"
 
 [profile.dev.package."*"]
-opt-level = 3
 debug = false
-
-[profile.dev.package.monoxus]
-opt-level = 0
-
-[profile.dev.package.monoxus-core]
-opt-level = 0
-
-[profile.dev.package.monoxus-dom-foundation]
-opt-level = 0
-
-[profile.dev.package.monoxus-dom-overlays-core]
-opt-level = 0
-
-[profile.dev.package.monoxus-dom-overlays]
-opt-level = 0
-
-[profile.dev.package.monoxus-dom-menus]
-opt-level = 0
-
-[profile.dev.package.monoxus-dom-select]
-opt-level = 0
-
-[profile.dev.package.monoxus-dom-forms]
-opt-level = 0
-
-[profile.dev.package.monoxus-dom-navigation]
-opt-level = 0
-
-[profile.dev.package.monoxus-dom-datetime]
-opt-level = 0
 
 [profile.release]
 opt-level = "z"

@@ -151,35 +151,89 @@ keyboard-types = "0.8"
 debug = "line-tables-only"
 
 [profile.dev.package."*"]
-opt-level = 3
 debug = false
 
-[profile.dev.package.monoxus-core]
-opt-level = 0
-
-[profile.dev.package.monoxus-dom-foundation]
-opt-level = 0
-
-[profile.dev.package.monoxus-dom-overlays-core]
-opt-level = 0
-
-[profile.dev.package.monoxus-dom-overlays]
-opt-level = 0
-
-[profile.dev.package.monoxus-dom-menus]
-opt-level = 0
-
-[profile.dev.package.monoxus-dom-select]
-opt-level = 0
-
-[profile.dev.package.monoxus-dom-forms]
-opt-level = 0
-
-[profile.dev.package.monoxus-dom-navigation]
-opt-level = 0
-
-[profile.dev.package.monoxus-dom-datetime]
-opt-level = 0
+# Hot-path opt-level = 3 whitelist (rendering, layout, text shaping, image/SVG, GPU)
+[profile.dev.package.vello]
+opt-level = 3
+[profile.dev.package.vello_cpu]
+opt-level = 3
+[profile.dev.package.vello_common]
+opt-level = 3
+[profile.dev.package.vello_encoding]
+opt-level = 3
+[profile.dev.package.vello_gpu]
+opt-level = 3
+[profile.dev.package.anyrender_vello_cpu]
+opt-level = 3
+[profile.dev.package.anyrender_vello_gpu]
+opt-level = 3
+[profile.dev.package.tiny-skia]
+opt-level = 3
+[profile.dev.package.tiny-skia-path]
+opt-level = 3
+[profile.dev.package.kurbo]
+opt-level = 3
+[profile.dev.package.peniko]
+opt-level = 3
+[profile.dev.package.parley]
+opt-level = 3
+[profile.dev.package.harfrust]
+opt-level = 3
+[profile.dev.package.skrifa]
+opt-level = 3
+[profile.dev.package.read-fonts]
+opt-level = 3
+[profile.dev.package.fontique]
+opt-level = 3
+[profile.dev.package.ab_glyph]
+opt-level = 3
+[profile.dev.package.ab_glyph_rasterizer]
+opt-level = 3
+[profile.dev.package.ttf-parser]
+opt-level = 3
+[profile.dev.package.taffy]
+opt-level = 3
+[profile.dev.package.stylo_taffy]
+opt-level = 3
+[profile.dev.package.stylo]
+opt-level = 3
+[profile.dev.package.selectors]
+opt-level = 3
+[profile.dev.package.cssparser]
+opt-level = 3
+[profile.dev.package.usvg]
+opt-level = 3
+[profile.dev.package.anyrender_svg]
+opt-level = 3
+[profile.dev.package.blitz-dom]
+opt-level = 3
+[profile.dev.package.blitz-paint]
+opt-level = 3
+[profile.dev.package.image]
+opt-level = 3
+[profile.dev.package.png]
+opt-level = 3
+[profile.dev.package.zune-jpeg]
+opt-level = 3
+[profile.dev.package.image-webp]
+opt-level = 3
+[profile.dev.package.gif]
+opt-level = 3
+[profile.dev.package.flate2]
+opt-level = 3
+[profile.dev.package.miniz_oxide]
+opt-level = 3
+[profile.dev.package.fdeflate]
+opt-level = 3
+[profile.dev.package.simd-adler32]
+opt-level = 3
+[profile.dev.package.wgpu-core]
+opt-level = 3
+[profile.dev.package.wgpu-hal]
+opt-level = 3
+[profile.dev.package.naga]
+opt-level = 3
 
 [patch.crates-io]
 blitz-shell = { git = "https://github.com/spanlane/blitz.git", tag = "spanlane-main-v0.3.14" }
@@ -199,5 +253,4 @@ stylo_malloc_size_of = { git = "https://github.com/spanlane/stylo.git", tag = "s
 to_shmem = { git = "https://github.com/spanlane/stylo.git", tag = "spanlane-stylo-v0.25.0-dogfood.1" }
 to_shmem_derive = { git = "https://github.com/spanlane/stylo.git", tag = "spanlane-stylo-v0.25.0-dogfood.1" }
 stylo_derive = { git = "https://github.com/spanlane/stylo.git", tag = "spanlane-stylo-v0.25.0-dogfood.1" }
-
 
