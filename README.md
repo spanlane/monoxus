@@ -80,14 +80,14 @@ fn App() -> Element {
 
 ### Blitz Native (opt-in `native` feature)
 
-- Enabled via `--no-default-features --features native` (or `features = ["native"]` in `Cargo.toml`), which activates `oxidase/native` targeting the downstream Blitz fork (`https://github.com/spanlane/blitz.git`, consumed via pinned release tags such as `spanlane-main-v0.3.14`).
+- Enabled via `--no-default-features --features native` (or `features = ["native"]` in `Cargo.toml`), which activates `oxidase/native` targeting the downstream Blitz fork (`https://github.com/spanlane/blitz.git`, consumed via pinned release tags such as `spanlane-main-v0.3.15`).
 - **Dual-target `Cargo.toml` & `#[oxidase::main]` bootstrap**: Add `oxidase` alongside `monoxus` and gate both under a `native` feature:
 
 ```toml
 [dependencies]
 dioxus = "0.8.0-alpha.4"
 monoxus = "0.4.2"
-oxidase = "0.4.15"
+oxidase = "0.4.16"
 
 [features]
 default = ["web"]
@@ -107,27 +107,13 @@ fn main() {
 On Blitz Native, `#[oxidase::main]` wires the `oxidase` host runtime around your app root: initializing the `Document` context, wrapping the root in `HostedRootWrapper`, and bridging VSync `RedrawRequested` and window lifecycle events (`Occluded`, `Focused(false)`). On Web (`wasm32`), `#[oxidase::main]` is a zero-cost pass-through to `dioxus::launch(App)`. If your app calls `dioxus_native::launch_cfg` directly with custom `WindowAttributes` or `Config`, wire `oxidase::launch::HostedRootWrapper` and the window event hooks manually (see [`examples/playground/main.rs`](examples/playground/main.rs)).
 
 - **Upstream-First Commitment**: The `spanlane/blitz` fork and optional upstream patches below are strictly temporary bridges for features not yet released upstream. As soon as equivalent capabilities land in upstream `DioxusLabs/blitz`, `DioxusLabs/dioxus`, or `winit`, `monoxus` will promptly adopt them and drop the corresponding fork/patch overrides.
-- **Workspace-root `[patch.crates-io]` required**: Cargo does not propagate `[patch.crates-io]` from dependency crates (`oxidase`). Native consumer apps should add a workspace-root `[patch.crates-io]` pinning the matching `spanlane/blitz` and `spanlane/stylo` release tags:
+- **Workspace-root `[patch.crates-io]` required**: Cargo does not propagate `[patch.crates-io]` from dependency crates (`oxidase`). Native consumer apps should add a workspace-root `[patch.crates-io]` pinning the matching `spanlane/blitz` release tag:
 
 ```toml
 [patch.crates-io]
-blitz-shell = { git = "https://github.com/spanlane/blitz.git", tag = "spanlane-main-v0.3.14" }
-blitz-dom = { git = "https://github.com/spanlane/blitz.git", tag = "spanlane-main-v0.3.14" }
-blitz-traits = { git = "https://github.com/spanlane/blitz.git", tag = "spanlane-main-v0.3.14" }
-blitz-paint = { git = "https://github.com/spanlane/blitz.git", tag = "spanlane-main-v0.3.14" }
-dioxus-native = { git = "https://github.com/spanlane/blitz.git", tag = "spanlane-main-v0.3.14" }
-dioxus-native-dom = { git = "https://github.com/spanlane/blitz.git", tag = "spanlane-main-v0.3.14" }
-stylo = { git = "https://github.com/spanlane/stylo.git", tag = "spanlane-stylo-v0.25.0-dogfood.1" }
-stylo_traits = { git = "https://github.com/spanlane/stylo.git", tag = "spanlane-stylo-v0.25.0-dogfood.1" }
-stylo_atoms = { git = "https://github.com/spanlane/stylo.git", tag = "spanlane-stylo-v0.25.0-dogfood.1" }
-stylo_static_prefs = { git = "https://github.com/spanlane/stylo.git", tag = "spanlane-stylo-v0.25.0-dogfood.1" }
-stylo_dom = { git = "https://github.com/spanlane/stylo.git", tag = "spanlane-stylo-v0.25.0-dogfood.1" }
-selectors = { git = "https://github.com/spanlane/stylo.git", tag = "spanlane-stylo-v0.25.0-dogfood.1" }
-servo_arc = { git = "https://github.com/spanlane/stylo.git", tag = "spanlane-stylo-v0.25.0-dogfood.1" }
-stylo_malloc_size_of = { git = "https://github.com/spanlane/stylo.git", tag = "spanlane-stylo-v0.25.0-dogfood.1" }
-to_shmem = { git = "https://github.com/spanlane/stylo.git", tag = "spanlane-stylo-v0.25.0-dogfood.1" }
-to_shmem_derive = { git = "https://github.com/spanlane/stylo.git", tag = "spanlane-stylo-v0.25.0-dogfood.1" }
-stylo_derive = { git = "https://github.com/spanlane/stylo.git", tag = "spanlane-stylo-v0.25.0-dogfood.1" }
+blitz-dom = { git = "https://github.com/spanlane/blitz.git", tag = "spanlane-main-v0.3.15" }
+blitz-traits = { git = "https://github.com/spanlane/blitz.git", tag = "spanlane-main-v0.3.15" }
+dioxus-native = { git = "https://github.com/spanlane/blitz.git", tag = "spanlane-main-v0.3.15" }
 ```
 
 ### Optional Upstream Patches for Native Consumers (Outside `spanlane/blitz`)
