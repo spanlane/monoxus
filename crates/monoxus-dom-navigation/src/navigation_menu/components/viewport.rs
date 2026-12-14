@@ -147,7 +147,13 @@ pub fn NavigationMenuViewport(props: NavigationMenuViewportProps) -> Element {
     let resize_guard = use_watcher_slot();
 
     let should_render = has_positioner || desired_present || presence.should_render();
-    let active_content_value = if is_open { current_val } else { previous_val };
+    let active_content_value = if is_open {
+        current_val
+    } else if ctx.is_popup_mounted() {
+        previous_val
+    } else {
+        String::new()
+    };
 
     let entries = ctx.viewport_contents.read().clone();
     let active_content_id = if !active_content_value.is_empty() {
@@ -178,9 +184,15 @@ pub fn NavigationMenuViewport(props: NavigationMenuViewportProps) -> Element {
             if !is_active_cid {
                 return;
             }
-            commit_measured_size(&mounted_cid, size, instant_open);
             if ctx_m.popup_id.try_peek().is_ok_and(|p| p.is_some()) {
-                ctx_m.begin_popup_size_transition(None);
+                let active_val = ctx_m
+                    .value
+                    .try_peek()
+                    .map(|v| v.clone())
+                    .unwrap_or_default();
+                let _ = ctx_m.try_begin_popup_size_transition_for_key(&active_val, &mounted_cid);
+            } else {
+                commit_measured_size(&mounted_cid, size, instant_open);
             }
             if let Ok(mut w) = rev_sig.try_write() {
                 *w = w.wrapping_add(1);

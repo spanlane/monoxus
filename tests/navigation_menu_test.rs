@@ -2220,4 +2220,848 @@ mod native_tests {
             "on_value_change_event must report link-press reason, got: {logged_reasons}"
         );
     }
+
+    #[test]
+    fn rc_n1_w1_w2_real_css_positioned_alignment_unconstrained_sizing_and_no_motion() {
+        use blitz_traits::events::{UiEvent, UiEventData};
+
+        let _lock = NATIVE_TEST_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+
+        #[component]
+        fn RealCssPositionedNavScenario() -> Element {
+            rsx! {
+                style {
+                    "body {{ margin: 0; padding: 0; }} \
+                     #rc-positioner {{ width: var(--positioner-width); height: var(--positioner-height); }} \
+                     #rc-popup {{ width: var(--popup-width); height: var(--popup-height); background: white; transition: width 180ms ease, height 180ms ease; }} \
+                     #rc-viewport {{ width: 100%; height: 100%; overflow: hidden; }} \
+                     .rc-nav-content {{ height: 100%; width: auto; }}"
+                }
+                NavigationMenuRoot {
+                    id: "rc-root",
+                    activation_mode: NavigationMenuActivationMode::Manual,
+                    style: "position: relative; margin-left: 400px; margin-top: 300px;",
+                    NavigationMenuList {
+                        id: "rc-list",
+                        style: "display: flex; flex-direction: row; gap: 12px; list-style: none; padding: 0; margin: 0;",
+                        NavigationMenuItem {
+                            value: Some("getting-started".to_string()),
+                            NavigationMenuTrigger {
+                                id: "rc-trig-getting-started",
+                                style: "box-sizing: border-box; width: 120px; height: 32px;",
+                                "Getting started"
+                            }
+                            NavigationMenuContent {
+                                id: "rc-content-getting-started",
+                                class: "rc-nav-content",
+                                ul {
+                                    style: "box-sizing: border-box; width: 500px; height: 260px; margin: 0; padding: 0; list-style: none;",
+                                    li {
+                                        NavigationMenuLink { href: "#gs", "Introduction" }
+                                    }
+                                }
+                            }
+                        }
+                        NavigationMenuItem {
+                            value: Some("components".to_string()),
+                            NavigationMenuTrigger {
+                                id: "rc-trig-components",
+                                style: "box-sizing: border-box; width: 110px; height: 32px;",
+                                "Components"
+                            }
+                            NavigationMenuContent {
+                                id: "rc-content-components",
+                                class: "rc-nav-content",
+                                ul {
+                                    style: "box-sizing: border-box; width: 600px; height: 310px; margin: 0; padding: 0; list-style: none;",
+                                    li {
+                                        NavigationMenuLink { href: "#comp", "Alert Dialog" }
+                                    }
+                                }
+                            }
+                        }
+                        NavigationMenuItem {
+                            value: Some("with-icon".to_string()),
+                            NavigationMenuTrigger {
+                                id: "rc-trig-with-icon",
+                                style: "box-sizing: border-box; width: 100px; height: 32px;",
+                                "With Icon"
+                            }
+                            NavigationMenuContent {
+                                id: "rc-content-with-icon",
+                                class: "rc-nav-content",
+                                ul {
+                                    style: "box-sizing: border-box; width: 200px; height: 130px; margin: 0; padding: 0; list-style: none;",
+                                    li {
+                                        NavigationMenuLink { href: "#icon", "Backlog" }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                    NavigationMenuPortal {
+                        NavigationMenuPositioner {
+                            id: "rc-positioner",
+                            side: PlacementSide::Bottom,
+                            align: PlacementAlign::Start,
+                            side_offset: 8.0,
+                            NavigationMenuPopup {
+                                id: "rc-popup",
+                                NavigationMenuViewport { id: "rc-viewport" }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+
+        let mut harness = mount_native_scenario(RealCssPositionedNavScenario);
+        harness.set_viewport_size(1024, 900);
+        advance_frame_and_pump(&mut harness, 0.02);
+
+        // 1. Cold open "Getting started" (500x260):
+        //    - NO double-offset (pos_rect.x ≈ trig_rect.x ≈ 400, pos_rect.y ≈ trig_rect.bottom + 8.0 ≈ 340)
+        //    - data-motion MUST be absent in positioned Base UI mode (RC-W2)
+        click_and_pump(&mut harness, "#rc-trig-getting-started");
+        advance_frame_and_pump(&mut harness, 0.02);
+        advance_frame_and_pump(&mut harness, 0.02);
+
+        assert!(harness.query("#rc-positioner").is_some());
+        let trig_gs = harness.layout_rect("#rc-trig-getting-started");
+        let pos_gs = harness.layout_rect("#rc-positioner");
+        assert!(
+            (pos_gs.x - trig_gs.x).abs() <= 2.0,
+            "RC-N1: Cold open pos_rect.x ({}) must align with trig_rect.x ({}) without double-offset",
+            pos_gs.x,
+            trig_gs.x
+        );
+        let expected_gs_y = trig_gs.y + trig_gs.height + 8.0;
+        assert!(
+            (pos_gs.y - expected_gs_y).abs() <= 2.0,
+            "RC-N1: Cold open pos_rect.y ({}) must equal trig_rect.bottom + 8.0 ({expected_gs_y}) without double-offset",
+            pos_gs.y
+        );
+        let pos_gs_style = harness.attr("#rc-positioner", "style").unwrap_or_default();
+        assert!(
+            pos_gs_style.contains("--positioner-width: 500px;")
+                && pos_gs_style.contains("--positioner-height: 260px;"),
+            "RC-W1: Getting started must measure 500x260, got: {pos_gs_style}"
+        );
+        assert_eq!(
+            harness.attr("#rc-content-getting-started", "data-motion"),
+            None,
+            "RC-W2: Positioned NavigationMenuContent must omit legacy data-motion"
+        );
+
+        // 2. Switch "Getting started" (500x260) -> "Components" (600x310):
+        //    - Unconstrained measurement yields 600x310 (never clamped at 500px)
+        //    - data-motion remains absent on switch
+        click_and_pump(&mut harness, "#rc-trig-components");
+        advance_frame_and_pump(&mut harness, 0.02);
+        advance_frame_and_pump(&mut harness, 0.02);
+
+        let pos_comp_style = harness.attr("#rc-positioner", "style").unwrap_or_default();
+        assert!(
+            pos_comp_style.contains("--positioner-width: 600px;")
+                && pos_comp_style.contains("--positioner-height: 310px;"),
+            "RC-W1: Components must update --positioner-width/height to 600x310 (never clamped at 500), got: {pos_comp_style}"
+        );
+        assert_eq!(
+            harness.attr("#rc-content-components", "data-motion"),
+            None,
+            "RC-W2: Positioned NavigationMenuContent must omit legacy data-motion on switch"
+        );
+
+        // 3. Switch "Components" (600x310) -> "With Icon" (200x130):
+        //    - Updates --positioner-width/height to 200x130
+        //    - Reactive repositioning realigns positioner directly under "With Icon" trigger
+        click_and_pump(&mut harness, "#rc-trig-with-icon");
+        advance_frame_and_pump(&mut harness, 0.02);
+        advance_frame_and_pump(&mut harness, 0.02);
+
+        let pos_icon_style = harness.attr("#rc-positioner", "style").unwrap_or_default();
+        assert!(
+            pos_icon_style.contains("--positioner-width: 200px;")
+                && pos_icon_style.contains("--positioner-height: 130px;"),
+            "RC-W1: With Icon must update --positioner-width/height to 200x130, got: {pos_icon_style}"
+        );
+        let trig_icon = harness.layout_rect("#rc-trig-with-icon");
+        let pos_icon = harness.layout_rect("#rc-positioner");
+        assert!(
+            (pos_icon.x - trig_icon.x).abs() <= 2.0,
+            "RC-W1: With Icon pos_rect.x ({}) must realign under With Icon trigger ({}) instead of staying detached",
+            pos_icon.x,
+            trig_icon.x
+        );
+        let expected_icon_y = trig_icon.y + trig_icon.height + 8.0;
+        assert!(
+            (pos_icon.y - expected_icon_y).abs() <= 2.0,
+            "RC-W1: With Icon pos_rect.y ({}) must equal trig_icon.bottom + 8.0 ({expected_icon_y})",
+            pos_icon.y
+        );
+        assert_eq!(
+            harness.attr("#rc-content-with-icon", "data-motion"),
+            None,
+            "RC-W2: Positioned NavigationMenuContent must omit legacy data-motion on With Icon"
+        );
+
+        // 4. Close + unmount -> fresh reopen "With Icon":
+        //    - Opens directly at 200x130 without animating from stale 500x260 or 600x310.
+        send_key_and_pump(&mut harness, Key::Named(NamedKey::Escape), Code::Escape);
+        advance_frame_and_pump(&mut harness, 0.30);
+        assert!(
+            harness.query("#rc-positioner").is_none(),
+            "Positioner must fully unmount after Escape close"
+        );
+
+        let (ix, iy) = harness.center_of("#rc-trig-with-icon");
+        let ptr = blitz_test_harness::mouse_pointer_event(ix, iy);
+        harness.dispatch(UiEvent::untimed(UiEventData::PointerDown(ptr.clone())));
+        harness.dispatch(UiEvent::untimed(UiEventData::PointerUp(ptr)));
+        drain_polls_and_resolve(&mut harness);
+
+        let reopen_pos_style = harness.attr("#rc-positioner", "style").unwrap_or_default();
+        let reopen_pop_style = harness.attr("#rc-popup", "style").unwrap_or_default();
+        assert!(
+            reopen_pos_style.contains("--positioner-width: 200px;")
+                && reopen_pos_style.contains("--positioner-height: 130px;"),
+            "RC-W1: Fresh reopen of With Icon must immediately measure 200x130, got: {reopen_pos_style}"
+        );
+        assert!(
+            reopen_pop_style.contains("--popup-width: 200px;")
+                && reopen_pop_style.contains("--popup-height: 130px;")
+                && !reopen_pop_style.contains("500px")
+                && !reopen_pop_style.contains("600px"),
+            "RC-W1: Fresh reopen of With Icon must open directly at 200x130 without stale size, got: {reopen_pop_style}"
+        );
+    }
+
+    #[test]
+    fn rc_4_1_double_raf_data_instant_and_transient_zero_readiness_preservation() {
+        use blitz_traits::events::{UiEvent, UiEventData};
+
+        let _lock = NATIVE_TEST_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+
+        #[component]
+        fn Rc41Scenario() -> Element {
+            let mut collapse_zero = use_signal(|| false);
+            let pos_extra_style = if collapse_zero() {
+                "width: 0px; height: 0px;"
+            } else {
+                ""
+            };
+            rsx! {
+                style {
+                    "body {{ margin: 0; padding: 0; }} \
+                     #rc41-positioner {{ width: var(--positioner-width); height: var(--positioner-height); }} \
+                     #rc41-popup {{ width: var(--popup-width); height: var(--popup-height); background: white; }}"
+                }
+                NavigationMenuRoot {
+                    id: "rc41-root",
+                    activation_mode: NavigationMenuActivationMode::Manual,
+                    style: "position: relative; margin-left: 160px; margin-top: 80px;",
+                    NavigationMenuList {
+                        style: "display: flex; flex-direction: row; gap: 12px; list-style: none; padding: 0; margin: 0;",
+                        NavigationMenuItem {
+                            value: Some("one".to_string()),
+                            NavigationMenuTrigger {
+                                id: "rc41-trig-one",
+                                style: "box-sizing: border-box; width: 120px; height: 32px;",
+                                "One"
+                            }
+                            NavigationMenuContent {
+                                id: "rc41-content-one",
+                                div {
+                                    style: "width: 260px; height: 140px;",
+                                    button {
+                                        id: "rc41-collapse-btn",
+                                        r#type: "button",
+                                        style: "width: 100px; height: 30px;",
+                                        onclick: move |_| collapse_zero.set(true),
+                                        "Collapse"
+                                    }
+                                }
+                            }
+                        }
+                    }
+                    NavigationMenuPortal {
+                        NavigationMenuPositioner {
+                            id: "rc41-positioner",
+                            side: PlacementSide::Bottom,
+                            align: PlacementAlign::Start,
+                            side_offset: 8.0,
+                            style: "{pos_extra_style}",
+                            NavigationMenuPopup {
+                                id: "rc41-popup",
+                                NavigationMenuViewport { id: "rc41-viewport" }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+
+        let mut harness = mount_native_scenario(Rc41Scenario);
+        harness.set_viewport_size(1024, 900);
+        advance_frame_and_pump(&mut harness, 0.02);
+
+        // Cold open without advancing rAF yet (Frame 0)
+        let (tx, ty) = harness.center_of("#rc41-trig-one");
+        let ptr = blitz_test_harness::mouse_pointer_event(tx, ty);
+        harness.dispatch(UiEvent::untimed(UiEventData::PointerDown(ptr.clone())));
+        harness.dispatch(UiEvent::untimed(UiEventData::PointerUp(ptr)));
+        drain_polls_and_resolve(&mut harness);
+
+        assert!(harness.query("#rc41-positioner").is_some());
+        assert_eq!(
+            harness.attr("#rc41-positioner", "data-instant").as_deref(),
+            Some(""),
+            "RC-4.1: Frame 0 must mount Positioner with data-instant=\"\""
+        );
+
+        // Advance rAF_1: double-rAF must STILL hold data-instant="" across rAF_1!
+        oxidase::frame::tick(std::time::Duration::from_millis(16));
+        drain_polls_and_resolve(&mut harness);
+        harness.tick(0.01);
+        assert_eq!(
+            harness.attr("#rc41-positioner", "data-instant").as_deref(),
+            Some(""),
+            "RC-4.1: Cold open must hold data-instant=\"\" across rAF_1"
+        );
+
+        // Advance rAF_2: data-instant clears only after rAF_2!
+        oxidase::frame::tick(std::time::Duration::from_millis(16));
+        drain_polls_and_resolve(&mut harness);
+        harness.tick(0.01);
+        assert_eq!(
+            harness.attr("#rc41-positioner", "data-instant"),
+            None,
+            "RC-4.1: data-instant must clear after rAF_2"
+        );
+
+        let ready_style = harness.attr("#rc41-positioner", "style").unwrap_or_default();
+        assert!(
+            ready_style.contains("visibility: visible;")
+                && !ready_style.contains("left: 0px; top: 0px;"),
+            "RC-4.1: Settled Positioner must be visible at resolved coords, got: {ready_style}"
+        );
+
+        // Transient 0x0 measurement during recalculate_sync() (triggered via window resize) must
+        // preserve Ready placement instead of regressing to Measuring (left: 0px; top: 0px; visibility: hidden;).
+        click_and_pump(&mut harness, "#rc41-collapse-btn");
+        oxidase::dom::document().dispatch_window_resize();
+        drain_polls_and_resolve(&mut harness);
+        let after_zero_style = harness.attr("#rc41-positioner", "style").unwrap_or_default();
+        assert!(
+            after_zero_style.contains("visibility: visible;")
+                && !after_zero_style.contains("visibility: hidden;")
+                && !after_zero_style.contains("left: 0px; top: 0px;"),
+            "RC-4.1: Transient 0x0 recalculate_sync must preserve Ready placement, got: {after_zero_style}"
+        );
+    }
+
+    #[test]
+    fn rc_4_2_rapid_horizontal_sweep_no_spurious_close_no_lockout_and_click_guard() {
+        let _lock = NATIVE_TEST_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+
+        #[component]
+        fn Rc42SweepScenario() -> Element {
+            rsx! {
+                div { style: "padding: 40px;",
+                    NavigationMenuRoot {
+                        id: "rc42-root",
+                        delay: Some(40),
+                        close_delay: 50,
+                        skip_delay_duration: 300,
+                        NavigationMenuList {
+                            id: "rc42-list",
+                            style: "display: flex; flex-direction: row; gap: 10px; list-style: none; padding: 0; margin: 0;",
+                            NavigationMenuItem {
+                                value: Some("a".to_string()),
+                                NavigationMenuTrigger {
+                                    id: "rc42-trig-a",
+                                    style: "box-sizing: border-box; width: 100px; height: 32px;",
+                                    "Trigger A"
+                                }
+                                NavigationMenuContent {
+                                    id: "rc42-content-a",
+                                    style: "box-sizing: border-box; width: 260px; height: 120px;",
+                                    NavigationMenuLink { href: "#a", "Link A" }
+                                }
+                            }
+                            NavigationMenuItem {
+                                value: Some("b".to_string()),
+                                NavigationMenuTrigger {
+                                    id: "rc42-trig-b",
+                                    style: "box-sizing: border-box; width: 100px; height: 32px;",
+                                    "Trigger B"
+                                }
+                                NavigationMenuContent {
+                                    id: "rc42-content-b",
+                                    style: "box-sizing: border-box; width: 320px; height: 150px;",
+                                    NavigationMenuLink { href: "#b", "Link B" }
+                                }
+                            }
+                            NavigationMenuItem {
+                                value: Some("c".to_string()),
+                                NavigationMenuTrigger {
+                                    id: "rc42-trig-c",
+                                    style: "box-sizing: border-box; width: 100px; height: 32px;",
+                                    "Trigger C"
+                                }
+                                NavigationMenuContent {
+                                    id: "rc42-content-c",
+                                    style: "box-sizing: border-box; width: 200px; height: 110px;",
+                                    NavigationMenuLink { href: "#c", "Link C" }
+                                }
+                            }
+                            NavigationMenuItem {
+                                value: Some("docs".to_string()),
+                                NavigationMenuLink {
+                                    id: "rc42-link-docs",
+                                    href: "#docs",
+                                    style: "display: inline-block; box-sizing: border-box; width: 80px; height: 32px;",
+                                    "Docs"
+                                }
+                            }
+                        }
+                        NavigationMenuPortal {
+                            NavigationMenuPositioner {
+                                id: "rc42-positioner",
+                                side: PlacementSide::Bottom,
+                                align: PlacementAlign::Start,
+                                side_offset: 8.0,
+                                NavigationMenuPopup {
+                                    id: "rc42-popup",
+                                    style: "background: white;",
+                                    NavigationMenuViewport { id: "rc42-viewport" }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+
+        let mut harness = mount_native_scenario(Rc42SweepScenario);
+        harness.set_viewport_size(1024, 900);
+        advance_frame_and_pump(&mut harness, 0.02);
+
+        let (ax, ay) = harness.center_of("#rc42-trig-a");
+        let (bx, by) = harness.center_of("#rc42-trig-b");
+        let (cx, cy) = harness.center_of("#rc42-trig-c");
+        let (dx, dy) = harness.center_of("#rc42-link-docs");
+        let rect_a = harness.layout_rect("#rc42-trig-a");
+
+        // 1. Hover Trigger A -> wait past 40ms open delay -> opens
+        harness.move_mouse_to(ax, ay);
+        std::thread::sleep(std::time::Duration::from_millis(60));
+        advance_frame_and_pump(&mut harness, 0.02);
+        assert!(harness.query("#rc42-content-a").is_some());
+
+        // Immediate click within 300ms click guard still keeps Trigger A open
+        click_and_pump(&mut harness, "#rc42-trig-a");
+        assert!(
+            harness.query("#rc42-content-a").is_some(),
+            "RC-4.2: Click within 300ms hover click guard must keep Trigger A open"
+        );
+
+        // 2. Step into gap between A and B (arming Trigger A's grace corridor) then sweep into B -> C
+        let gap_ab_x = (rect_a.x + rect_a.width + 4.0) as f32;
+        harness.move_mouse_to(gap_ab_x, ay);
+        harness.move_mouse_to(bx, by);
+        advance_frame_and_pump(&mut harness, 0.02);
+        assert!(
+            harness.query("#rc42-content-b").is_some(),
+            "RC-4.2: Sweeping A -> gap -> B must open B immediately"
+        );
+
+        // Wait past close_delay (50ms) -> Trigger A's stale corridor must NOT close Trigger B
+        std::thread::sleep(std::time::Duration::from_millis(80));
+        advance_frame_and_pump(&mut harness, 0.02);
+        assert!(
+            harness.query("#rc42-content-b").is_some(),
+            "RC-4.2: Stale corridor from A must never close B"
+        );
+
+        // Sweep B -> C -> A -> B rapidly within <300ms -> zero spurious closes & zero lockout
+        harness.move_mouse_to(cx, cy);
+        advance_frame_and_pump(&mut harness, 0.02);
+        assert!(harness.query("#rc42-content-c").is_some());
+
+        harness.move_mouse_to(ax, ay);
+        advance_frame_and_pump(&mut harness, 0.02);
+        assert!(
+            harness.query("#rc42-content-a").is_some(),
+            "RC-4.2: Re-hovering Trigger A within 300ms must not be locked out"
+        );
+
+        harness.move_mouse_to(bx, by);
+        advance_frame_and_pump(&mut harness, 0.02);
+        assert!(harness.query("#rc42-content-b").is_some());
+
+        // 3. Hover direct Docs link -> closes cleanly
+        harness.move_mouse_to(dx, dy);
+        advance_frame_and_pump(&mut harness, 0.02);
+        assert!(
+            harness.query("#rc42-positioner").is_none(),
+            "RC-4.2: Hovering direct Docs link must close menu cleanly"
+        );
+
+        // 4. Re-hover Trigger B within <300ms -> opens immediately (zero 300ms hover lockout)
+        harness.move_mouse_to(bx, by);
+        advance_frame_and_pump(&mut harness, 0.02);
+        assert!(
+            harness.query("#rc42-content-b").is_some(),
+            "RC-4.2: Re-hovering Trigger B within 300ms after Docs close must reopen cleanly"
+        );
+    }
+
+    #[test]
+    fn rc_4_3_and_4_4_single_owner_sizing_no_mount_guard_and_exiting_pointer_events() {
+        let _lock = NATIVE_TEST_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+
+        #[component]
+        fn Rc43And44Scenario() -> Element {
+            rsx! {
+                style {
+                    "body {{ margin: 0; padding: 0; }} \
+                     #rc43-positioner {{ width: var(--positioner-width); height: var(--positioner-height); }} \
+                     #rc43-popup {{ width: var(--popup-width); height: var(--popup-height); background: white; transition: width 180ms ease, height 180ms ease; }} \
+                     #rc43-viewport {{ width: 100%; height: 100%; overflow: hidden; position: relative; }} \
+                     .rc43-content {{ height: 100%; width: auto; transition: opacity 175ms ease; }} \
+                     .rc43-content[data-ending-style] {{ opacity: 0; }}"
+                }
+                NavigationMenuRoot {
+                    id: "rc43-root",
+                    activation_mode: NavigationMenuActivationMode::Manual,
+                    style: "position: relative; margin-left: 120px; margin-top: 60px;",
+                    NavigationMenuList {
+                        style: "display: flex; flex-direction: row; gap: 12px; list-style: none; padding: 0; margin: 0;",
+                        NavigationMenuItem {
+                            value: Some("components".to_string()),
+                            NavigationMenuTrigger {
+                                id: "rc43-trig-components",
+                                style: "box-sizing: border-box; width: 110px; height: 32px;",
+                                "Components"
+                            }
+                            NavigationMenuContent {
+                                id: "rc43-content-components",
+                                class: "rc43-content",
+                                ul {
+                                    style: "box-sizing: border-box; width: 600px; height: 280px; margin: 0; padding: 0; list-style: none;",
+                                    li { NavigationMenuLink { href: "#comp", "Alert Dialog" } }
+                                }
+                            }
+                        }
+                        NavigationMenuItem {
+                            value: Some("with-icon".to_string()),
+                            NavigationMenuTrigger {
+                                id: "rc43-trig-with-icon",
+                                style: "box-sizing: border-box; width: 100px; height: 32px;",
+                                "With Icon"
+                            }
+                            NavigationMenuContent {
+                                id: "rc43-content-with-icon",
+                                class: "rc43-content",
+                                ul {
+                                    style: "box-sizing: border-box; width: 200px; height: 116px; margin: 0; padding: 0; list-style: none;",
+                                    li { NavigationMenuLink { href: "#icon", "Backlog" } }
+                                }
+                            }
+                        }
+                    }
+                    NavigationMenuPortal {
+                        NavigationMenuPositioner {
+                            id: "rc43-positioner",
+                            side: PlacementSide::Bottom,
+                            align: PlacementAlign::Start,
+                            side_offset: 8.0,
+                            NavigationMenuPopup {
+                                id: "rc43-popup",
+                                NavigationMenuViewport { id: "rc43-viewport" }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+
+        let mut harness = mount_native_scenario(Rc43And44Scenario);
+        harness.set_viewport_size(1024, 900);
+        advance_frame_and_pump(&mut harness, 0.02);
+
+        // 1. Open Components (600x280)
+        click_and_pump(&mut harness, "#rc43-trig-components");
+        let comp_style_initial = harness
+            .attr("#rc43-content-components", "style")
+            .unwrap_or_default();
+        assert!(
+            !comp_style_initial.contains("transition-duration: 0s")
+                && !comp_style_initial.contains("animation-name: none"),
+            "RC-4.4: Positioned NavigationMenuContent must not inject mount-guard transition-duration: 0s, got: {comp_style_initial}"
+        );
+        advance_frame_and_pump(&mut harness, 0.02);
+        advance_frame_and_pump(&mut harness, 0.25);
+
+        let pos_comp_style = harness.attr("#rc43-positioner", "style").unwrap_or_default();
+        assert!(
+            pos_comp_style.contains("--positioner-width: 600px;")
+                && pos_comp_style.contains("--positioner-height: 280px;"),
+            "RC-4.3: Components must settle at 600x280, got: {pos_comp_style}"
+        );
+
+        // 2. Switch Components (600x280) -> With Icon (200x116)
+        click_and_pump(&mut harness, "#rc43-trig-with-icon");
+
+        // Exiting Components content must stay mounted during 175ms exit and carry pointer-events: none
+        let exiting_style = harness
+            .attr("#rc43-content-components", "style")
+            .expect("RC-4.4: Exiting positioned content must remain mounted during opacity transition");
+        assert!(
+            exiting_style.contains("pointer-events: none;"),
+            "RC-4.4: Exiting positioned content must carry pointer-events: none;, got: {exiting_style}"
+        );
+
+        let icon_content_style = harness
+            .attr("#rc43-content-with-icon", "style")
+            .unwrap_or_default();
+        assert!(
+            !icon_content_style.contains("transition-duration: 0s"),
+            "RC-4.4: Entering positioned NavigationMenuContent must not inject transition-duration: 0s, got: {icon_content_style}"
+        );
+
+        // Advance past 180ms popup transition -> settles BOTH width (200px) AND height (116px)
+        advance_frame_and_pump(&mut harness, 0.02);
+        advance_frame_and_pump(&mut harness, 0.25);
+
+        let pos_icon_style = harness.attr("#rc43-positioner", "style").unwrap_or_default();
+        let pop_icon_style = harness.attr("#rc43-popup", "style").unwrap_or_default();
+        assert!(
+            pos_icon_style.contains("--positioner-width: 200px;")
+                && pos_icon_style.contains("--positioner-height: 116px;"),
+            "RC-4.3: With Icon must settle BOTH width (200px) and height (116px), got: {pos_icon_style}"
+        );
+        assert!(
+            pop_icon_style.contains("--popup-width: auto;")
+                && pop_icon_style.contains("--popup-height: auto;"),
+            "RC-4.3: Settled popup must reset cleanly to auto without ResizeObserver re-entry, got: {pop_icon_style}"
+        );
+
+        let pop_rect = harness.layout_rect("#rc43-popup");
+        assert!(
+            (pop_rect.width - 200.0).abs() <= 2.0 && (pop_rect.height - 116.0).abs() <= 2.0,
+            "RC-4.3: Settled popup layout box must be 200x116 (not stuck at 280px height), got: {}x{}",
+            pop_rect.width,
+            pop_rect.height
+        );
+
+        // Additional frame advances must NOT re-trigger ResizeObserver sizing transitions
+        advance_frame_and_pump(&mut harness, 0.05);
+        let pop_after_extra_frame = harness.attr("#rc43-popup", "style").unwrap_or_default();
+        assert!(
+            pop_after_extra_frame.contains("--popup-width: auto;")
+                && pop_after_extra_frame.contains("--popup-height: auto;"),
+            "RC-4.3: ResizeObserver must not re-enter sizing transitions after settling, got: {pop_after_extra_frame}"
+        );
+    }
+
+    #[test]
+    fn rapid_sweep_reactivation_resets_exiting_overlay_style_and_preserves_adaptive_positioner() {
+        let _lock = NATIVE_TEST_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+
+        #[component]
+        fn RapidSweepReactivationScenario() -> Element {
+            rsx! {
+                style {
+                    "body {{ margin: 0; padding: 0; }} \
+                     #rsr-positioner {{ width: var(--positioner-width); height: var(--positioner-height); }} \
+                     #rsr-popup {{ width: var(--popup-width); height: var(--popup-height); background: white; transition: width 180ms ease, height 180ms ease; }} \
+                     #rsr-viewport {{ width: 100%; height: 100%; overflow: hidden; position: relative; }} \
+                     .rsr-content {{ height: 100%; width: auto; transition: opacity 350ms ease; }} \
+                     .rsr-content[data-ending-style] {{ opacity: 0; }}"
+                }
+                NavigationMenuRoot {
+                    id: "rsr-root",
+                    activation_mode: NavigationMenuActivationMode::Manual,
+                    style: "position: relative; margin-left: 120px; margin-top: 60px;",
+                    NavigationMenuList {
+                        style: "display: flex; flex-direction: row; gap: 12px; list-style: none; padding: 0; margin: 0;",
+                        NavigationMenuItem {
+                            value: Some("getting-started".to_string()),
+                            NavigationMenuTrigger {
+                                id: "rsr-trig-getting-started",
+                                style: "box-sizing: border-box; width: 120px; height: 32px;",
+                                "Getting started"
+                            }
+                            NavigationMenuContent {
+                                id: "rsr-content-getting-started",
+                                class: "rsr-content",
+                                ul {
+                                    style: "box-sizing: border-box; width: 400px; height: 160px; margin: 0; padding: 0; list-style: none;",
+                                    li { NavigationMenuLink { href: "#gs", "Introduction" } }
+                                }
+                            }
+                        }
+                        NavigationMenuItem {
+                            value: Some("components".to_string()),
+                            NavigationMenuTrigger {
+                                id: "rsr-trig-components",
+                                style: "box-sizing: border-box; width: 110px; height: 32px;",
+                                "Components"
+                            }
+                            NavigationMenuContent {
+                                id: "rsr-content-components",
+                                class: "rsr-content",
+                                ul {
+                                    style: "box-sizing: border-box; width: 600px; height: 280px; margin: 0; padding: 0; list-style: none;",
+                                    li { NavigationMenuLink { href: "#comp", "Alert Dialog" } }
+                                }
+                            }
+                        }
+                        NavigationMenuItem {
+                            value: Some("with-icon".to_string()),
+                            NavigationMenuTrigger {
+                                id: "rsr-trig-with-icon",
+                                style: "box-sizing: border-box; width: 100px; height: 32px;",
+                                "With Icon"
+                            }
+                            NavigationMenuContent {
+                                id: "rsr-content-with-icon",
+                                class: "rsr-content",
+                                ul {
+                                    style: "box-sizing: border-box; width: 200px; height: 116px; margin: 0; padding: 0; list-style: none;",
+                                    li { NavigationMenuLink { href: "#icon", "Backlog" } }
+                                }
+                            }
+                        }
+                    }
+                    NavigationMenuPortal {
+                        NavigationMenuPositioner {
+                            id: "rsr-positioner",
+                            side: PlacementSide::Bottom,
+                            align: PlacementAlign::Start,
+                            side_offset: 8.0,
+                            NavigationMenuPopup {
+                                id: "rsr-popup",
+                                NavigationMenuViewport { id: "rsr-viewport" }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+
+        let assert_positioner_adaptive_style = |pos_style: &str, stage: &str| {
+            assert!(
+                !pos_style.contains("min-width: max-content")
+                    && !pos_style.contains("width: max-content"),
+                "{stage}: Positioner inline style must never contain max-content sizing, got: {pos_style}"
+            );
+            assert!(
+                pos_style.contains("right: auto;") && pos_style.contains("bottom: auto;"),
+                "{stage}: Positioner inline style must explicitly reset opposite insets (right: auto; bottom: auto;), got: {pos_style}"
+            );
+        };
+
+        let mut harness = mount_native_scenario(RapidSweepReactivationScenario);
+        harness.set_viewport_size(1024, 900);
+        advance_frame_and_pump(&mut harness, 0.02);
+
+        // 1. Open Getting started (400x160)
+        click_and_pump(&mut harness, "#rsr-trig-getting-started");
+        assert_positioner_adaptive_style(
+            &harness.attr("#rsr-positioner", "style").unwrap_or_default(),
+            "initial-getting-started",
+        );
+        advance_frame_and_pump(&mut harness, 0.06);
+        assert_positioner_adaptive_style(
+            &harness.attr("#rsr-positioner", "style").unwrap_or_default(),
+            "after-60ms-getting-started",
+        );
+
+        // 2. Switch to Components (600x280)
+        click_and_pump(&mut harness, "#rsr-trig-components");
+        assert_positioner_adaptive_style(
+            &harness.attr("#rsr-positioner", "style").unwrap_or_default(),
+            "switch-to-components",
+        );
+        advance_frame_and_pump(&mut harness, 0.06);
+
+        // 3. Switch to With Icon (200x116) -> Components begins 350ms exit transition
+        click_and_pump(&mut harness, "#rsr-trig-with-icon");
+        assert_positioner_adaptive_style(
+            &harness.attr("#rsr-positioner", "style").unwrap_or_default(),
+            "switch-to-with-icon",
+        );
+        let comp_exiting_style = harness
+            .attr("#rsr-content-components", "style")
+            .expect("Components must remain mounted during 350ms exit transition");
+        assert!(
+            comp_exiting_style.contains("position: absolute; top: 0; left: 0; pointer-events: none;"),
+            "Exiting Components content must carry exiting overlay style, got: {comp_exiting_style}"
+        );
+        advance_frame_and_pump(&mut harness, 0.06);
+
+        // 4. Switch to Getting started (400x160) while Components is still mounted & exiting (~60ms < 350ms)
+        click_and_pump(&mut harness, "#rsr-trig-getting-started");
+        assert_positioner_adaptive_style(
+            &harness.attr("#rsr-positioner", "style").unwrap_or_default(),
+            "switch-back-to-getting-started",
+        );
+        assert!(
+            harness.query("#rsr-content-components").is_some(),
+            "Components must still be mounted in its 350ms exit transition before re-activation"
+        );
+        advance_frame_and_pump(&mut harness, 0.06);
+
+        // 5. Re-activate Components (600x280) while still mounted (~120ms < 350ms)
+        click_and_pump(&mut harness, "#rsr-trig-components");
+        assert_positioner_adaptive_style(
+            &harness.attr("#rsr-positioner", "style").unwrap_or_default(),
+            "reactivate-components",
+        );
+        let comp_reactivated_style = harness
+            .attr("#rsr-content-components", "style")
+            .expect("Re-activated Components content must be mounted");
+        assert!(
+            comp_reactivated_style
+                .contains("position: static; top: auto; left: auto; pointer-events: auto;"),
+            "Re-activated Components content must explicitly reset exiting overlay styles, got: {comp_reactivated_style}"
+        );
+        assert!(
+            !comp_reactivated_style.contains("position: absolute"),
+            "Re-activated Components content must not retain position: absolute, got: {comp_reactivated_style}"
+        );
+
+        // 6. Settle past 350ms exit transition and 180ms popup transition
+        advance_frame_and_pump(&mut harness, 0.02);
+        advance_frame_and_pump(&mut harness, 0.25);
+        advance_frame_and_pump(&mut harness, 0.20);
+        assert_positioner_adaptive_style(
+            &harness.attr("#rsr-positioner", "style").unwrap_or_default(),
+            "settled-components",
+        );
+
+        let pos_settled_style = harness.attr("#rsr-positioner", "style").unwrap_or_default();
+        let pop_settled_style = harness.attr("#rsr-popup", "style").unwrap_or_default();
+        assert!(
+            pos_settled_style.contains("--positioner-width: 600px;")
+                && pos_settled_style.contains("--positioner-height: 280px;"),
+            "Settled Components positioner must measure 600x280, got: {pos_settled_style}"
+        );
+        assert!(
+            pop_settled_style.contains("--popup-width: auto;")
+                && pop_settled_style.contains("--popup-height: auto;"),
+            "Settled Components popup must reset to auto, got: {pop_settled_style}"
+        );
+
+        let pop_rect = harness.layout_rect("#rsr-popup");
+        assert!(
+            (pop_rect.width - 600.0).abs() <= 2.0 && (pop_rect.height - 280.0).abs() <= 2.0,
+            "Settled Components popup layout rect must be ~600x280 (not 0x0 or stale 400x160), got: {}x{}",
+            pop_rect.width,
+            pop_rect.height
+        );
+    }
 }

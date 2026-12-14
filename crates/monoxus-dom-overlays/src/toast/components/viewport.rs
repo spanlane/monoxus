@@ -954,10 +954,6 @@ pub fn ToastViewport(props: ToastViewportProps) -> Element {
         }
     };
 
-    if !show_focus_guards && high_priority_toasts.is_empty() {
-        return viewport_el;
-    }
-
     rsx! {
         if show_focus_guards {
             span {

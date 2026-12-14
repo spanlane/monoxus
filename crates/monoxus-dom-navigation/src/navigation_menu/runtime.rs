@@ -307,6 +307,9 @@ pub struct NavigationMenuContext {
     pub sizing_state: Signal<NavigationMenuPopupSizingState>,
     pub size_frame_gen: CopyValue<u64>,
     pub size_frame_guard: CopyValue<Option<oxidase::frame::FrameRequestGuard>>,
+    pub last_sized_key: CopyValue<Option<(String, String)>>,
+    pub last_observed_popup_size: CopyValue<Option<NavigationMenuPopupSize>>,
+    pub pending_open_trigger: CopyValue<Option<String>>,
     pub(crate) auto_size_reset_watcher: WatcherSlot,
     pub grace_corridor: GraceCorridorHandle,
     pub patient_click: Signal<NavigationMenuPatientClickGuard>,
@@ -419,6 +422,10 @@ pub fn use_navigation_menu_root_runtime(
     let size_frame_gen = use_hook(|| CopyValue::new(0_u64));
     let size_frame_guard =
         use_hook(|| CopyValue::new(Option::<oxidase::frame::FrameRequestGuard>::None));
+    let last_sized_key = use_hook(|| CopyValue::new(Option::<(String, String)>::None));
+    let last_observed_popup_size =
+        use_hook(|| CopyValue::new(Option::<NavigationMenuPopupSize>::None));
+    let pending_open_trigger = use_hook(|| CopyValue::new(Option::<String>::None));
     let auto_size_reset_watcher = use_watcher_slot();
     let grace_corridor = use_grace_corridor();
     let patient_click = use_signal(NavigationMenuPatientClickGuard::new);
@@ -507,6 +514,9 @@ pub fn use_navigation_menu_root_runtime(
         sizing_state,
         size_frame_gen,
         size_frame_guard,
+        last_sized_key,
+        last_observed_popup_size,
+        pending_open_trigger,
         auto_size_reset_watcher,
         grace_corridor,
         patient_click,
@@ -590,6 +600,12 @@ pub fn use_navigation_menu_root_runtime(
                 update_signal_if_changed(ctx_for_presence.prevent_unmount_on_close, false);
                 ctx_for_presence.cancel_size_frame();
                 ctx_for_presence.auto_size_reset_watcher.clear();
+                let mut key_slot = ctx_for_presence.last_sized_key;
+                let _ = key_slot.try_write().map(|mut w| *w = None);
+                let mut obs_slot = ctx_for_presence.last_observed_popup_size;
+                let _ = obs_slot.try_write().map(|mut w| *w = None);
+                let mut pending_slot = ctx_for_presence.pending_open_trigger;
+                let _ = pending_slot.try_write().map(|mut w| *w = None);
                 let mut sizing = ctx_for_presence.sizing_state;
                 if let Ok(mut s) = sizing.try_write() {
                     s.on_unmount();
@@ -974,6 +990,9 @@ pub fn use_navigation_menu_sub_runtime(
         sizing_state: use_signal(NavigationMenuPopupSizingState::new),
         size_frame_gen: use_hook(|| CopyValue::new(0_u64)),
         size_frame_guard: use_hook(|| CopyValue::new(None)),
+        last_sized_key: use_hook(|| CopyValue::new(None)),
+        last_observed_popup_size: use_hook(|| CopyValue::new(None)),
+        pending_open_trigger: use_hook(|| CopyValue::new(None)),
         auto_size_reset_watcher: use_watcher_slot(),
         grace_corridor: use_grace_corridor(),
         patient_click: use_signal(NavigationMenuPatientClickGuard::new),
@@ -1213,6 +1232,10 @@ impl NavigationMenuContext {
             // Closing: freeze last valid positioner size into popup size so closing transitions
             // animate from a stable box (`FM-NM-5`).
             self.freeze_size_for_controlled_close();
+            let mut key_slot = self.last_sized_key;
+            let _ = key_slot.try_write().map(|mut w| *w = None);
+            let mut pending_slot = self.pending_open_trigger;
+            let _ = pending_slot.try_write().map(|mut w| *w = None);
             update_signal_if_changed(self.activation_direction, None);
             self.grace_corridor.clear();
             self.patient_click_delay.cancel();
@@ -1221,6 +1244,8 @@ impl NavigationMenuContext {
                 g.on_close();
             }
         } else if !next_value.is_empty() {
+            let mut pending_slot = self.pending_open_trigger;
+            let _ = pending_slot.try_write().map(|mut w| *w = None);
             if previous.is_empty() {
                 // Re-opening: detect whether popup was mid-exit (`FM-NM-6`).
                 let was_exiting = self
@@ -1239,6 +1264,34 @@ impl NavigationMenuContext {
                     } else {
                         s.clear_reopened_from_exit();
                     }
+                }
+            } else {
+                // Switching between open items: capture the popup's live DOM `offset_rect` before
+                // Dioxus swaps the new content into the DOM so settled or mid-flight transitions
+                // lock `--popup-*` to the actual live size without a 1-frame jump.
+                self.cancel_size_frame();
+                self.auto_size_reset_watcher.clear();
+                let live_size = self
+                    .popup_id
+                    .try_peek()
+                    .ok()
+                    .and_then(|g| g.clone())
+                    .and_then(|pid| get_element_offset_rect(&pid))
+                    .map(|r| NavigationMenuPopupSize::new(r.width() as f64, r.height() as f64))
+                    .filter(|s| s.is_positive())
+                    .or_else(|| {
+                        self.last_observed_popup_size
+                            .try_read()
+                            .ok()
+                            .and_then(|s| *s)
+                            .filter(|s| s.is_positive())
+                    });
+                let mut sizing = self.sizing_state;
+                if let Ok(mut s) = sizing.try_write()
+                    && let Some(cur) = live_size.or_else(|| s.last_measured_size())
+                {
+                    let pos_target = s.positioner_size().unwrap_or(cur);
+                    let _ = s.begin_open_or_switch(Some(cur), pos_target, false);
                 }
             }
             if let Some(tid) = self.trigger_id_for_peek(&next_value) {
@@ -1445,13 +1498,77 @@ impl NavigationMenuContext {
         }
     }
 
-    /// Two-frame untransformed `offset_rect` sizing transition for `NavigationMenuPopup` &
-    /// `NavigationMenuPositioner`, guarded by the shared `auto_size_reset_gen` cancellation token (`FM-NM-4`).
-    pub fn begin_popup_size_transition(&self, current_size_override: Option<NavigationMenuPopupSize>) {
+    /// Returns `true` when an open-delay timer is currently armed for `item_value`.
+    pub fn is_open_timer_pending_for(&self, item_value: &str) -> bool {
+        self.pending_open_trigger
+            .try_read()
+            .is_ok_and(|cur| cur.as_deref() == Some(item_value))
+    }
+
+    /// Returns the registered content DOM ID for `value` without reactive subscription.
+    pub fn content_id_for_peek(&self, value: &str) -> Option<String> {
+        self.contents
+            .try_peek()
+            .ok()
+            .and_then(|list| {
+                list.iter()
+                    .find(|(v, _)| v == value)
+                    .map(|(_, cid)| cid.clone())
+            })
+            .or_else(|| {
+                self.viewport_contents
+                    .try_peek()
+                    .ok()
+                    .and_then(|list| {
+                        list.iter()
+                            .find(|(v, _)| v == value)
+                            .map(|(_, data)| data.content_id.clone())
+                    })
+            })
+    }
+
+    /// Single-owner sizing gate shared by `NavigationMenuPopup` and `NavigationMenuViewport`
+    /// (`RC-4.3`): ensures each `(active_value, registered_content_id)` pair runs at most one
+    /// unconstrained measure -> Frame 1 -> Frame 2 -> `Auto` cycle.
+    pub fn try_begin_popup_size_transition_for_key(&self, value: &str, content_id: &str) -> bool {
+        if value.is_empty() || content_id.is_empty() {
+            return false;
+        }
+        if !self.value.try_peek().is_ok_and(|v| v.as_str() == value) {
+            return false;
+        }
+        if self.content_id_for_peek(value).as_deref() != Some(content_id) {
+            return false;
+        }
+        let key = (value.to_string(), content_id.to_string());
+        if self
+            .last_sized_key
+            .try_read()
+            .is_ok_and(|cur| cur.as_ref() == Some(&key))
+        {
+            return false;
+        }
+        if !self.begin_popup_size_transition(None) {
+            return false;
+        }
+        let mut key_slot = self.last_sized_key;
+        let _ = key_slot.try_write().map(|mut w| *w = Some(key));
+        true
+    }
+
+    /// Two-frame unconstrained sizing transition for `NavigationMenuPopup` &
+    /// `NavigationMenuPositioner`, mirroring Base UI's `NavigationMenuTrigger`
+    /// (`clearFixedSizes` -> `getCssDimensions(popup)` -> two-frame `--popup-*` commit)
+    /// and guarded by the shared `auto_size_reset_gen` cancellation token (`FM-NM-4`).
+    pub fn begin_popup_size_transition(
+        &self,
+        current_size_override: Option<NavigationMenuPopupSize>,
+    ) -> bool {
         let popup_id = self.popup_id.try_peek().ok().and_then(|g| g.clone());
         let Some(popup_id) = popup_id else {
-            return;
+            return false;
         };
+        let positioner_id = self.positioner_id.try_peek().ok().and_then(|g| g.clone());
         let active_cid = self
             .active_content_id
             .try_peek()
@@ -1461,33 +1578,66 @@ impl NavigationMenuContext {
         self.cancel_size_frame();
         self.auto_size_reset_watcher.clear();
 
-        let prev_size = current_size_override.or_else(|| {
-            self.sizing_state
-                .try_peek()
-                .ok()
-                .and_then(|s| s.last_measured_size())
-        });
-        let measured = measure_popup_or_content_offset_size(&popup_id, active_cid.as_deref())
-            .or(prev_size)
-            .unwrap_or_default();
-
-        if !measured.is_positive() {
-            return;
-        }
-
-        let was_exiting = self
+        let (has_previous_size, fixed_snapshot, last_measured, was_exiting) = self
             .sizing_state
             .try_peek()
-            .map(|s| s.reopened_from_exit())
-            .unwrap_or(false);
+            .map(|s| {
+                (
+                    s.positioner_size().is_some() || s.last_measured_size().is_some(),
+                    s.popup_size().fixed().filter(|sz| sz.is_positive()),
+                    s.last_measured_size(),
+                    s.reopened_from_exit(),
+                )
+            })
+            .unwrap_or((false, None, None, false));
+
+        // Prefer the pre-swap `popup_size().fixed()` snapshot recorded by
+        // `handle_value_transition` on open->open switches so we animate from the
+        // pre-swap box rather than the already-swapped DOM box.
+        let prev_size = current_size_override.or_else(|| {
+            if has_previous_size {
+                fixed_snapshot
+                    .or_else(|| {
+                        self.last_observed_popup_size
+                            .try_read()
+                            .ok()
+                            .and_then(|s| *s)
+                            .filter(|s| s.is_positive())
+                    })
+                    .or_else(|| {
+                        get_element_offset_rect(&popup_id)
+                            .map(|r| {
+                                NavigationMenuPopupSize::new(r.width() as f64, r.height() as f64)
+                            })
+                            .filter(|s| s.is_positive())
+                    })
+                    .or(last_measured)
+            } else {
+                None
+            }
+        });
+
+        let measured = measure_unconstrained_popup_size(
+            &popup_id,
+            positioner_id.as_deref(),
+            active_cid.as_deref(),
+        )
+        .or(prev_size)
+        .unwrap_or_default();
+
+        if !measured.is_positive() {
+            return false;
+        }
 
         let token_gen = {
             let mut sizing = self.sizing_state;
             let Ok(mut s) = sizing.try_write() else {
-                return;
+                return false;
             };
             s.begin_open_or_switch(prev_size, measured, was_exiting)
         };
+
+        write_positioner_size_vars_imperatively(positioner_id.as_deref(), measured);
 
         let mut frame_gen_slot = self.size_frame_gen;
         let expected_frame_gen = frame_gen_slot
@@ -1500,7 +1650,6 @@ impl NavigationMenuContext {
 
         let ctx = self.clone();
         let pop_id_for_frame = popup_id.clone();
-        let cid_for_frame = active_cid;
         let runtime = dioxus::core::Runtime::try_current();
         let commit_and_schedule_auto = move || {
             if !ctx.is_alive() {
@@ -1513,14 +1662,11 @@ impl NavigationMenuContext {
             {
                 return;
             }
-            let target =
-                measure_popup_or_content_offset_size(&pop_id_for_frame, cid_for_frame.as_deref())
-                    .unwrap_or(measured);
             let committed = {
                 let mut sizing = ctx.sizing_state;
                 sizing
                     .try_write()
-                    .is_ok_and(|mut s| s.commit_target_size(target, token_gen))
+                    .is_ok_and(|mut s| s.commit_target_size(measured, token_gen))
             };
             if !committed {
                 return;
@@ -1621,6 +1767,7 @@ impl NavigationMenuContext {
                 }
             }
         }
+        true
     }
 
     pub fn sync_popup_size_immediately(&self) {
@@ -1628,14 +1775,17 @@ impl NavigationMenuContext {
         let Some(popup_id) = popup_id else {
             return;
         };
+        let positioner_id = self.positioner_id.try_peek().ok().and_then(|g| g.clone());
         let active_cid = self
             .active_content_id
             .try_peek()
             .ok()
             .and_then(|g| g.clone());
-        let Some(measured) =
-            measure_popup_or_content_offset_size(&popup_id, active_cid.as_deref())
-        else {
+        let Some(measured) = measure_unconstrained_popup_size(
+            &popup_id,
+            positioner_id.as_deref(),
+            active_cid.as_deref(),
+        ) else {
             return;
         };
         if !measured.is_positive() {
@@ -1650,6 +1800,7 @@ impl NavigationMenuContext {
             let _ = s.commit_target_size(measured, gen_id);
             let _ = s.finish_size_transition_to_auto(gen_id);
         }
+        write_positioner_size_vars_imperatively(positioner_id.as_deref(), measured);
     }
 
     pub fn on_trigger_enter(&self, item_value: &str, item_open_on_hover: Option<bool>) {
@@ -1731,6 +1882,8 @@ impl NavigationMenuContext {
         reason: NavigationMenuOpenChangeReason,
     ) {
         self.grace_corridor.clear();
+        let mut pending_slot = self.pending_open_trigger;
+        let _ = pending_slot.try_write().map(|mut w| *w = None);
         if let Some(mut hm) = self.hover_machine
             && let Ok(mut m) = hm.try_write()
         {
@@ -1766,6 +1919,8 @@ impl NavigationMenuContext {
 
     pub fn on_item_dismiss_with_reason(&self, reason: NavigationMenuOpenChangeReason) {
         self.grace_corridor.clear();
+        let mut pending_slot = self.pending_open_trigger;
+        let _ = pending_slot.try_write().map(|mut w| *w = None);
         if let Some(mut hm) = self.hover_machine
             && let Ok(mut m) = hm.try_write()
         {
@@ -1827,6 +1982,14 @@ impl NavigationMenuContext {
         let Some(mut hm) = self.hover_machine else {
             return;
         };
+        if matches!(
+            action,
+            NavigationMenuHoverAction::OpenTimerFired { .. }
+                | NavigationMenuHoverAction::TriggerLeave { .. }
+        ) {
+            let mut pending_slot = self.pending_open_trigger;
+            let _ = pending_slot.try_write().map(|mut w| *w = None);
+        }
         let transition = {
             let Ok(mut machine) = hm.try_write() else {
                 return;
@@ -1857,6 +2020,10 @@ impl NavigationMenuContext {
                     delay_ms,
                     generation,
                 } => {
+                    let mut pending_slot = self.pending_open_trigger;
+                    let _ = pending_slot
+                        .try_write()
+                        .map(|mut w| *w = Some(item_value.clone()));
                     let ctx = self.clone();
                     spawn_root_task(async move {
                         Delay::new(Duration::from_millis(delay_ms)).await;
@@ -1899,8 +2066,11 @@ impl NavigationMenuContext {
                         });
                     });
                 }
-                NavigationMenuTimerCommand::CancelOpenTimer
-                | NavigationMenuTimerCommand::CancelCloseTimer
+                NavigationMenuTimerCommand::CancelOpenTimer => {
+                    let mut pending_slot = self.pending_open_trigger;
+                    let _ = pending_slot.try_write().map(|mut w| *w = None);
+                }
+                NavigationMenuTimerCommand::CancelCloseTimer
                 | NavigationMenuTimerCommand::CancelSkipDelayTimer => {}
             }
         }
@@ -2737,6 +2907,58 @@ pub fn measure_viewport_offset_size(content_id: &str) -> Option<NavigationMenuVi
         width: rect.width() as f64,
         height: rect.height() as f64,
     })
+}
+
+/// Measures unconstrained natural border-box dimensions of `popup_id` by temporarily clearing
+/// `--positioner-width`/`--positioner-height` on `positioner_id` and `--popup-width`/`--popup-height`
+/// on `popup_id`, matching Base UI's `clearFixedSizes(popup, positioner); getCssDimensions(popup)`.
+pub fn measure_unconstrained_popup_size(
+    popup_id: &str,
+    positioner_id: Option<&str>,
+    active_content_id: Option<&str>,
+) -> Option<NavigationMenuPopupSize> {
+    if let Some(doc) = oxidase::dom::Document::current() {
+        let measured = if let Some(pos_id) = positioner_id {
+            doc.measure_without_style_properties(
+                popup_id,
+                &[
+                    (pos_id, &["--positioner-width", "--positioner-height"]),
+                    (popup_id, &["--popup-width", "--popup-height"]),
+                ],
+            )
+        } else {
+            doc.measure_without_style_properties(
+                popup_id,
+                &[(popup_id, &["--popup-width", "--popup-height"])],
+            )
+        };
+        if let Some((w, h)) = measured {
+            let sz = NavigationMenuPopupSize::new(w, h);
+            if sz.is_positive() {
+                return Some(sz);
+            }
+        }
+    }
+    measure_popup_or_content_offset_size(popup_id, active_content_id)
+}
+
+/// Imperatively writes `--positioner-width` / `--positioner-height` onto the positioner DOM element
+/// so layout and Floating UI recalculations observe the target box immediately before the next paint.
+fn write_positioner_size_vars_imperatively(
+    positioner_id: Option<&str>,
+    size: NavigationMenuPopupSize,
+) {
+    let Some(pos_id) = positioner_id else {
+        return;
+    };
+    let Some(doc) = oxidase::dom::Document::current() else {
+        return;
+    };
+    let Some(el) = doc.element_by_id(pos_id) else {
+        return;
+    };
+    let _ = el.set_style_property("--positioner-width", &format!("{}px", size.width));
+    let _ = el.set_style_property("--positioner-height", &format!("{}px", size.height));
 }
 
 /// Measures untransformed CSSOM `offset_rect()` dimensions for `Popup` / `Positioner` sizing,

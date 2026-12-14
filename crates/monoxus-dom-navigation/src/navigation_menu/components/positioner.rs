@@ -121,6 +121,18 @@ pub fn NavigationMenuPositioner(props: NavigationMenuPositionerProps) -> Element
         }
     });
 
+    // Native Blitz portals remain in-place (no VDOM reparenting or CSS Top Layer yet),
+    // so resolve Absolute -> Fixed to avoid ancestor `overflow: hidden` clipping.
+    // Tracked at spanlane/blitz#62 (ah:01M9SEBWKNA9RX348V8RYCB2NX).
+    #[cfg(all(not(target_arch = "wasm32"), feature = "native"))]
+    let effective_position_method = match props.position_method {
+        FloatingPositionMethod::Absolute | FloatingPositionMethod::Fixed => {
+            FloatingPositionMethod::Fixed
+        }
+    };
+    #[cfg(not(all(not(target_arch = "wasm32"), feature = "native")))]
+    let effective_position_method = props.position_method;
+
     let mut spec = FloatingMonitorSpec::new(effective_anchor_id.clone(), positioner_id.clone());
     spec.side = props.side;
     spec.align = props.align;
@@ -134,7 +146,7 @@ pub fn NavigationMenuPositioner(props: NavigationMenuPositionerProps) -> Element
     spec.hide_when_detached = true;
     spec.sticky = props.sticky;
     spec.namespace = Some("navigation-menu".to_string());
-    spec.position_method = props.position_method;
+    spec.position_method = effective_position_method;
     spec.collision_avoidance = Some(effective_collision_avoidance);
     spec.shift_root_boundary = Some(RootBoundary::LayoutViewport);
     spec.limit_shift = true;
@@ -145,6 +157,18 @@ pub fn NavigationMenuPositioner(props: NavigationMenuPositionerProps) -> Element
     let active_floating = mounted && !effective_anchor_id.is_empty() && (!props.disable_anchor_tracking || !locked_once.try_read().is_ok_and(|v| *v));
     let floating = use_floating_layer(active_floating, spec, None);
 
+    // Recompute floating placement whenever `--positioner-width` / `--positioner-height` or the
+    // active anchor updates so Flip/Shift immediately realigns against the new popup dimensions.
+    let positioner_size = ctx.sizing_state.read().positioner_size();
+    use_effect(use_reactive(
+        (&active_floating, &positioner_size, &effective_anchor_id),
+        move |(is_active, size_opt, _anchor_id)| {
+            if is_active && size_opt.is_some() {
+                floating.refresh();
+            }
+        },
+    ));
+
     let readiness = floating.readiness();
     let placement = floating.placement();
     if readiness == FloatingReadiness::Ready {
@@ -153,11 +177,12 @@ pub fn NavigationMenuPositioner(props: NavigationMenuPositionerProps) -> Element
         let _ = locked_once.try_write().map(|mut w| *w = false);
     }
 
-    // Track `data-instant`: Frame 0 before first lock + 1 frame after initial open + 100ms on window resize.
+    // Track `data-instant`: Frame 0 before first lock + double-rAF after initial open + 100ms on window resize.
     let initial_instant = use_signal(|| true);
     let resize_instant = use_signal(|| false);
     let mut needs_initial_reset = use_hook(|| CopyValue::new(true));
     let mut prev_open = use_hook(|| CopyValue::new(open));
+    let mut prev_ready = use_hook(|| CopyValue::new(false));
     let initial_frame_gen = use_hook(|| CopyValue::new(0_u64));
     let initial_frame_guard =
         use_hook(|| CopyValue::new(Option::<oxidase::frame::FrameRequestGuard>::None));
@@ -181,6 +206,14 @@ pub fn NavigationMenuPositioner(props: NavigationMenuPositionerProps) -> Element
     }
 
     let is_ready = readiness == FloatingReadiness::Ready;
+    let was_ready = prev_ready.try_read().map(|v| *v).unwrap_or(false);
+    if was_ready != is_ready {
+        let _ = prev_ready.try_write().map(|mut w| *w = is_ready);
+        if is_ready {
+            let _ = needs_initial_reset.try_write().map(|mut w| *w = true);
+            update_signal_if_changed(initial_instant, true);
+        }
+    }
     let ctx_for_instant = ctx.clone();
     use_effect(use_reactive(
         (&open, &mounted, &is_ready),
@@ -224,12 +257,45 @@ pub fn NavigationMenuPositioner(props: NavigationMenuPositionerProps) -> Element
                 {
                     return;
                 }
-                let mut gslot = initial_frame_guard;
-                let _ = gslot.try_write().map(|mut g| g.take());
-                let mut reset_slot = needs_initial_reset;
-                let _ = reset_slot.try_write().map(|mut w| *w = false);
-                if !delay_check.is_pending() {
-                    update_signal_if_changed(initial_instant, false);
+
+                let runtime_inner = runtime.clone();
+                let alive_inner = alive_ref.clone();
+                match oxidase::frame::request_next_frame(move |_| {
+                    let _rt_guard = runtime_inner
+                        .as_ref()
+                        .map(|rt| dioxus::core::RuntimeGuard::new(rt.clone()));
+                    if !alive_inner.is_alive() {
+                        return;
+                    }
+                    if initial_frame_gen
+                        .try_read()
+                        .is_ok_and(|g| *g != expected_gen)
+                    {
+                        return;
+                    }
+                    let mut gslot = initial_frame_guard;
+                    let _ = gslot.try_write().map(|mut g| g.take());
+                    let mut reset_slot = needs_initial_reset;
+                    let _ = reset_slot.try_write().map(|mut w| *w = false);
+                    if !delay_check.is_pending() {
+                        update_signal_if_changed(initial_instant, false);
+                    }
+                }) {
+                    Ok(inner_guard) => {
+                        let mut gslot = initial_frame_guard;
+                        if let Ok(mut w) = gslot.try_write() {
+                            *w = Some(inner_guard);
+                        }
+                    }
+                    Err(_) => {
+                        let mut gslot = initial_frame_guard;
+                        let _ = gslot.try_write().map(|mut g| g.take());
+                        let mut reset_slot = needs_initial_reset;
+                        let _ = reset_slot.try_write().map(|mut w| *w = false);
+                        if !delay_check.is_pending() {
+                            update_signal_if_changed(initial_instant, false);
+                        }
+                    }
                 }
             }) {
                 Ok(guard) => {
@@ -336,7 +402,7 @@ pub fn NavigationMenuPositioner(props: NavigationMenuPositionerProps) -> Element
         positioner_id: pos_id_sig,
     });
 
-    let is_instant = (open && (!is_ready || *initial_instant.read())) || *resize_instant.read();
+    let is_instant = !is_ready || (open && *initial_instant.read()) || *resize_instant.read();
 
     let mut wrapper_style = floating.wrapper_style();
     if !open {

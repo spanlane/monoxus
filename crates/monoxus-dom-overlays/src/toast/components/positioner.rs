@@ -232,6 +232,18 @@ pub fn ToastPositioner(props: ToastPositionerProps) -> Element {
         *tracking_locked.read()
     };
 
+    // Native Blitz portals remain in-place (no VDOM reparenting or CSS Top Layer yet),
+    // so resolve Absolute -> Fixed to avoid ancestor `overflow: hidden` clipping.
+    // Tracked at spanlane/blitz#62 (ah:01M9SEBWKNA9RX348V8RYCB2NX).
+    #[cfg(all(not(target_arch = "wasm32"), feature = "native"))]
+    let effective_position_method = match resolved.position_method {
+        FloatingPositionMethod::Absolute | FloatingPositionMethod::Fixed => {
+            FloatingPositionMethod::Fixed
+        }
+    };
+    #[cfg(not(all(not(target_arch = "wasm32"), feature = "native")))]
+    let effective_position_method = resolved.position_method;
+
     let mut spec = FloatingMonitorSpec::new(
         effective_anchor.clone().unwrap_or_default(),
         positioner_id.clone(),
@@ -248,7 +260,7 @@ pub fn ToastPositioner(props: ToastPositionerProps) -> Element {
     spec.hide_when_detached = true;
     spec.sticky = resolved.sticky;
     spec.namespace = Some("toast".to_string());
-    spec.position_method = resolved.position_method;
+    spec.position_method = effective_position_method;
     spec.collision_avoidance = Some(resolved.collision_avoidance);
     spec.shift_root_boundary = Some(RootBoundary::LayoutViewport);
     spec.limit_shift = true;

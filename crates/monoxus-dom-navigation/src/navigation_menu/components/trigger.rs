@@ -5,7 +5,7 @@ use futures_timer::Delay;
 
 use monoxus_dom_foundation::{
     foundation::{
-        browser::{get_element_client_rect, get_element_offset_rect, spawn_root_task},
+        browser::{get_element_client_rect, spawn_root_task},
         compose::{collect_user_attrs, merge_props, push_attr_opt, push_event_handler},
         keyboard::is_ime_composing_key,
         overlay::{
@@ -22,10 +22,7 @@ use super::super::{
         focus_element_reliable, update_signal_if_changed,
     },
     state::{is_content_entry_key, is_item_hover_enabled},
-    types::{
-        NAVIGATION_MENU_POINTER_CLICK_GUARD_MS, NavigationMenuOpenChangeReason,
-        NavigationMenuPopupSize,
-    },
+    types::{NAVIGATION_MENU_POINTER_CLICK_GUARD_MS, NavigationMenuOpenChangeReason},
 };
 
 const GRACE_STALL_TIMEOUT_MS: u64 = 400;
@@ -121,13 +118,48 @@ pub fn NavigationMenuTrigger(props: NavigationMenuTriggerProps) -> Element {
 
     let on_pointer_enter = {
         let ctx = ctx.clone();
+        let item_value = item_value.clone();
+        let trigger_id = trigger_id.clone();
+        let disabled = props.disabled;
         EventHandler::new(move |evt: PointerEvent| {
             let coords = evt.client_coordinates();
             ctx.grace_corridor.record_pointer(coords.x, coords.y);
+            let suppress_enter_open = *was_click_close.peek() || item_ctx.was_escape_close();
             if *was_click_close.peek() {
                 was_click_close.set(false);
             }
             item_ctx.set_was_escape_close(false);
+            if evt.pointer_type() == "mouse"
+                && evt.held_buttons().is_empty()
+                && !disabled
+                && effective_open_on_hover
+                && !suppress_enter_open
+            {
+                ctx.grace_corridor.clear();
+                if ctx.is_popup_mounted() {
+                    ctx.update_activation_direction_for_trigger(&trigger_id);
+                }
+                ctx.on_trigger_enter(&item_value, item_open_on_hover);
+                has_pointer_move_opened.set(true);
+                let token = advance_guard_token(pointer_move_guard_token);
+                let ctx_alive = ctx.clone();
+                spawn_root_task(async move {
+                    Delay::new(Duration::from_millis(
+                        NAVIGATION_MENU_POINTER_CLICK_GUARD_MS,
+                    ))
+                    .await;
+                    if !ctx_alive.is_alive() {
+                        return;
+                    }
+                    if pointer_move_guard_token
+                        .try_peek()
+                        .is_ok_and(|cur| *cur == token)
+                        && let Ok(mut guard) = has_pointer_move_opened.try_write()
+                    {
+                        *guard = false;
+                    }
+                });
+            }
         })
     };
 
@@ -145,8 +177,9 @@ pub fn NavigationMenuTrigger(props: NavigationMenuTriggerProps) -> Element {
             if disabled
                 || *was_click_close.peek()
                 || item_ctx.was_escape_close()
-                || *has_pointer_move_opened.peek()
                 || !effective_open_on_hover
+                || ctx.value.try_peek().is_ok_and(|v| *v == item_value)
+                || ctx.is_open_timer_pending_for(&item_value)
             {
                 return;
             }
@@ -179,6 +212,7 @@ pub fn NavigationMenuTrigger(props: NavigationMenuTriggerProps) -> Element {
     let on_pointer_leave = {
         let ctx = ctx.clone();
         let trigger_id = trigger_id.clone();
+        let item_value = item_value.clone();
         let disabled = props.disabled;
         EventHandler::new(move |evt: PointerEvent| {
             if *is_pressed.peek() {
@@ -192,6 +226,13 @@ pub fn NavigationMenuTrigger(props: NavigationMenuTriggerProps) -> Element {
                 has_pointer_move_opened.set(false);
             }
             if !effective_open_on_hover {
+                return;
+            }
+            if ctx
+                .value
+                .try_peek()
+                .is_ok_and(|v| !v.is_empty() && *v != item_value)
+            {
                 return;
             }
 
@@ -229,6 +270,7 @@ pub fn NavigationMenuTrigger(props: NavigationMenuTriggerProps) -> Element {
                     true,
                 );
                 let ctx_gc = ctx.clone();
+                let leaving_value = item_value.clone();
                 ctx.grace_corridor
                     .start(transit, Some(GRACE_STALL_TIMEOUT_MS), move |outcome| {
                         if !ctx_gc.is_alive() {
@@ -238,8 +280,34 @@ pub fn NavigationMenuTrigger(props: NavigationMenuTriggerProps) -> Element {
                             GraceCorridorOutcome::ReachedTarget(_) => {
                                 ctx_gc.on_content_enter();
                             }
-                            GraceCorridorOutcome::ExitedCorridor(_)
-                            | GraceCorridorOutcome::Stalled => {
+                            GraceCorridorOutcome::ExitedCorridor(pt) => {
+                                if ctx_gc
+                                    .value
+                                    .try_peek()
+                                    .is_ok_and(|v| *v != leaving_value)
+                                {
+                                    return;
+                                }
+                                let over_any_trigger =
+                                    ctx_gc.triggers.try_peek().is_ok_and(|list| {
+                                        list.iter().any(|t| {
+                                            get_element_client_rect(&t.dom_id)
+                                                .is_some_and(|r| r.contains_point(pt))
+                                        })
+                                    });
+                                if over_any_trigger {
+                                    return;
+                                }
+                                ctx_gc.on_trigger_leave(item_open_on_hover);
+                            }
+                            GraceCorridorOutcome::Stalled => {
+                                if ctx_gc
+                                    .value
+                                    .try_peek()
+                                    .is_ok_and(|v| *v != leaving_value)
+                                {
+                                    return;
+                                }
                                 ctx_gc.on_trigger_leave(item_open_on_hover);
                             }
                             GraceCorridorOutcome::InTransit(_) => {}
@@ -274,15 +342,6 @@ pub fn NavigationMenuTrigger(props: NavigationMenuTriggerProps) -> Element {
                 has_pointer_move_opened.set(false);
             }
 
-            let prev_popup_size = ctx
-                .popup_id
-                .try_peek()
-                .ok()
-                .and_then(|g| g.clone())
-                .and_then(|pid| get_element_offset_rect(&pid))
-                .map(|r| NavigationMenuPopupSize::new(r.width() as f64, r.height() as f64))
-                .filter(|s| s.is_positive());
-
             if !currently_open && ctx.is_popup_mounted() {
                 ctx.update_activation_direction_for_trigger(&trigger_id);
             }
@@ -294,10 +353,6 @@ pub fn NavigationMenuTrigger(props: NavigationMenuTriggerProps) -> Element {
                 NavigationMenuOpenChangeReason::TriggerPress,
             );
             was_click_close.set(should_close);
-
-            if !should_close {
-                ctx.begin_popup_size_transition(prev_popup_size);
-            }
         })
     };
 
@@ -341,7 +396,6 @@ pub fn NavigationMenuTrigger(props: NavigationMenuTriggerProps) -> Element {
                         item_value.clone(),
                         NavigationMenuOpenChangeReason::ListNavigation,
                     );
-                    ctx.begin_popup_size_transition(None);
                     evt.prevent_default();
                     evt.stop_propagation();
                     return;

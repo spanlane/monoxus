@@ -1,14 +1,15 @@
 use dioxus::prelude::*;
 
 use monoxus_dom_foundation::foundation::{
+    browser::get_element_offset_rect,
     compose::{collect_user_attrs, join_styles, merge_props, push_attr_opt, push_event_handler},
     overlay::use_watcher_slot,
 };
 
 use super::{
-    super::runtime::{
-        NavigationMenuContext, format_css_vars, measure_popup_or_content_offset_size,
-        start_offset_resize_observer,
+    super::{
+        runtime::{NavigationMenuContext, format_css_vars, start_offset_resize_observer},
+        types::NavigationMenuPopupSize,
     },
     positioner::NavigationMenuPositionerContext,
 };
@@ -58,42 +59,46 @@ pub fn NavigationMenuPopup(props: NavigationMenuPopupProps) -> Element {
     let resize_guard = use_watcher_slot();
     let active_content_id = ctx.active_content_id.read().clone();
 
-    // Observe popup & active content resize using untransformed `offset_rect` so dynamic
-    // content changes update `--positioner-*` / `--popup-*` (`GAP-02` ResizeObserver contract).
-    let ctx_for_resize = ctx.clone();
-    let pid_for_resize = popup_id.clone();
+    // Single-owner sizing trigger (`RC-4.3`): only begin a transition when `active_content_id`
+    // matches the registered content ID for `active_value` and deduplicate via `last_sized_key`.
+    let ctx_for_sizing = ctx.clone();
     use_effect(use_reactive(
         (&open, &active_value, &active_content_id),
-        move |(is_open, _val, cid_opt)| {
-            resize_guard.clear();
+        move |(is_open, val, cid_opt)| {
             if !is_open {
                 return;
             }
-            ctx_for_resize.begin_popup_size_transition(None);
-
-            let observe_target = cid_opt.clone().unwrap_or_else(|| pid_for_resize.clone());
-            let ctx_cb = ctx_for_resize.clone();
-            let pid_cb = pid_for_resize.clone();
-            let cid_cb = cid_opt;
-            resize_guard.replace(start_offset_resize_observer(&observe_target, move || {
-                if !ctx_cb.is_alive() {
-                    return;
-                }
-                if let Some(measured) =
-                    measure_popup_or_content_offset_size(&pid_cb, cid_cb.as_deref())
-                {
-                    let prev = ctx_cb
-                        .sizing_state
-                        .try_peek()
-                        .ok()
-                        .and_then(|s| s.last_measured_size());
-                    if prev != Some(measured) {
-                        ctx_cb.begin_popup_size_transition(prev);
-                    }
-                }
-            }));
+            let Some(cid) = cid_opt else {
+                return;
+            };
+            let _ = ctx_for_sizing.try_begin_popup_size_transition_for_key(&val, &cid);
         },
     ));
+
+    // Observe `popup_id` strictly to record `last_observed_popup_size` (matching Base UI
+    // `prevSizeRef`) without ever starting or restarting sizing transitions mid-animation.
+    let ctx_for_resize = ctx.clone();
+    let pid_for_resize = popup_id.clone();
+    use_effect(use_reactive((&open, &pid_for_resize), move |(is_open, pid)| {
+        resize_guard.clear();
+        if !is_open {
+            return;
+        }
+        let ctx_cb = ctx_for_resize.clone();
+        let pid_cb = pid.clone();
+        resize_guard.replace(start_offset_resize_observer(&pid, move || {
+            if !ctx_cb.is_alive() {
+                return;
+            }
+            if let Some(rect) = get_element_offset_rect(&pid_cb) {
+                let sz = NavigationMenuPopupSize::new(rect.width() as f64, rect.height() as f64);
+                if sz.is_positive() {
+                    let mut obs_slot = ctx_cb.last_observed_popup_size;
+                    let _ = obs_slot.try_write().map(|mut w| *w = Some(sz));
+                }
+            }
+        }));
+    }));
 
     let sizing_snapshot = ctx.sizing_state.read().clone();
     let popup_vars = format_css_vars(&sizing_snapshot.popup_css_variables());
@@ -110,16 +115,7 @@ pub fn NavigationMenuPopup(props: NavigationMenuPopupProps) -> Element {
 
     let combined_style = join_styles([popup_attrs.style(), popup_vars.as_str()]).unwrap_or_default();
 
-    let on_internal_mounted = {
-        let ctx = ctx.clone();
-        EventHandler::new(move |_: MountedEvent| {
-            if ctx.is_open() {
-                ctx.begin_popup_size_transition(None);
-            }
-        })
-    };
-
-    let mut base = Vec::with_capacity(12);
+    let mut base = Vec::with_capacity(11);
     base.push(Attribute::new(
         "id",
         popup_attrs.id().to_owned(),
@@ -166,7 +162,6 @@ pub fn NavigationMenuPopup(props: NavigationMenuPopupProps) -> Element {
         "data-anchor-hidden",
         popup_attrs.data_anchor_hidden(),
     );
-    push_event_handler::<MountedData>(&mut base, "onmounted", Some(on_internal_mounted));
 
     let mut user = collect_user_attrs(props.class, props.style, props.attributes);
     push_event_handler::<MountedData>(&mut user, "onmounted", props.on_mounted);

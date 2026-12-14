@@ -2123,6 +2123,7 @@ fn test_native_toast_pointer_snapback_loading_click_and_clear_all_focus_hover_re
     };
     harness.pump();
     advance_frame_and_pump(&mut harness, 0.05);
+    advance_frame_and_pump(&mut harness, 0.40);
 
     focus_node(&mut harness, "#dispatch-info");
     assert_native_focus_id(&harness, "#dispatch-info");

@@ -4751,3 +4751,91 @@ fn fm_w2_to_8_unanchored_fallback_dynamic_unmount_tracking_rearm_and_viewport_au
         "W2-D4: Default ToastViewport must NOT wrap unanchored stacked toast in ToastPositioner"
     );
 }
+
+#[cfg(feature = "native")]
+#[test]
+fn r2_dec_04_toast_viewport_high_priority_preserves_viewport_and_toast_node_ids() {
+    let _lock = crate::common::native_fixture::NATIVE_TEST_LOCK
+        .lock()
+        .unwrap_or_else(|e| e.into_inner());
+
+    struct CleanupGuard;
+    impl Drop for CleanupGuard {
+        fn drop(&mut self) {
+            reset_toast_watcher();
+            oxidase::dom::Document::set_current(None);
+        }
+    }
+    let _cleanup = CleanupGuard;
+    reset_toast_watcher();
+
+    #[component]
+    fn HighPriorityStabilityScenario() -> Element {
+        rsx! {
+            ToastViewport {}
+        }
+    }
+
+    let mut harness =
+        crate::common::native_fixture::mount_native_scenario(HighPriorityStabilityScenario);
+    crate::common::native_fixture::advance_frame_and_pump(&mut harness, 0.02);
+
+    let low_id = {
+        let _guard = dioxus::core::RuntimeGuard::new(harness.doc.vdom.runtime());
+        {
+            let mut store = TOAST_STORE.write();
+            store.toasts.clear();
+            store.toast_heights.clear();
+            store.config = ToastConfig::default();
+        }
+        toast::message(
+            "Low priority toast",
+            Some(ToastOptions {
+                priority: ToastPriority::Low,
+                duration: Some(Duration::from_secs(30)),
+                ..Default::default()
+            }),
+        )
+    };
+    crate::common::native_fixture::advance_frame_and_pump(&mut harness, 0.02);
+
+    let low_sel = format!("#monoxus-toast-{}", low_id.0);
+    let viewport_node_before = harness.node("#monoxus-toast-viewport");
+    let low_toast_node_before = harness.node(&low_sel);
+
+    let high_id = {
+        let _guard = dioxus::core::RuntimeGuard::new(harness.doc.vdom.runtime());
+        toast::error(
+            "High priority error",
+            Some(ToastOptions {
+                priority: ToastPriority::High,
+                duration: Some(Duration::from_secs(30)),
+                ..Default::default()
+            }),
+        )
+    };
+    crate::common::native_fixture::advance_frame_and_pump(&mut harness, 0.02);
+
+    let viewport_node_after = harness.node("#monoxus-toast-viewport");
+    let low_toast_node_after = harness.node(&low_sel);
+    assert_eq!(
+        viewport_node_before, viewport_node_after,
+        "R2-DEC-04: Adding a ToastPriority::High toast must preserve #monoxus-toast-viewport NodeId without template-swap remount"
+    );
+    assert_eq!(
+        low_toast_node_before, low_toast_node_after,
+        "R2-DEC-04: Adding a ToastPriority::High toast must preserve existing low-priority toast NodeId"
+    );
+    assert!(
+        harness
+            .query(&format!("#monoxus-toast-{}", high_id.0))
+            .is_some(),
+        "R2-DEC-04: High-priority toast card must be rendered"
+    );
+    assert!(
+        harness
+            .query("[data-toast-high-priority-mirror] [role=\"alert\"]")
+            .is_some(),
+        "R2-DEC-04: High-priority alert mirror must render alongside preserved viewport"
+    );
+}

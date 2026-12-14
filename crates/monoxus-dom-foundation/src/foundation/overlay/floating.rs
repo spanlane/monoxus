@@ -905,8 +905,12 @@ impl FloatingHandle {
 
     pub fn wrapper_style(&self) -> String {
         let z_index = self.content_z_index.read();
+        let adaptive = self.spec.try_read().is_ok_and(|s| s.adaptive_origin);
         match self.placement() {
             Some(ref placement) => placement.wrapper_style(self.readiness(), z_index.as_deref()),
+            None if adaptive => {
+                FloatingReadiness::wrapper_measuring_style_adaptive(z_index.as_deref())
+            }
             None => FloatingReadiness::wrapper_measuring_style(z_index.as_deref()),
         }
     }
@@ -1093,7 +1097,16 @@ impl FloatingHandle {
         };
 
         let geom = computed.geometry();
-        let next_readiness = if geom.content_width() > 0.0 && geom.content_height() > 0.0 {
+        let has_positive_size = geom.content_width() > 0.0 && geom.content_height() > 0.0;
+        if !has_positive_size
+            && self
+                .readiness
+                .try_peek()
+                .is_ok_and(|r| *r == FloatingReadiness::Ready)
+        {
+            return true;
+        }
+        let next_readiness = if has_positive_size {
             FloatingReadiness::Ready
         } else {
             FloatingReadiness::Measuring
@@ -1173,7 +1186,16 @@ impl FloatingHandle {
         self.sync_z_index();
 
         let geom = placement.geometry();
-        let next_readiness = if geom.content_width() > 0.0 && geom.content_height() > 0.0 {
+        let has_positive_size = geom.content_width() > 0.0 && geom.content_height() > 0.0;
+        if !has_positive_size
+            && self
+                .readiness
+                .try_peek()
+                .is_ok_and(|r| *r == FloatingReadiness::Ready)
+        {
+            return;
+        }
+        let next_readiness = if has_positive_size {
             FloatingReadiness::Ready
         } else {
             FloatingReadiness::Measuring

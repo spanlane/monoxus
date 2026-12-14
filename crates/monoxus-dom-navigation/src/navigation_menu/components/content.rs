@@ -193,8 +193,11 @@ pub(crate) fn render_navigation_menu_content_impl(
 ) -> Element {
     let parent_root_dismiss = try_consume_context::<NavigationMenuRootDismissContext>();
     let parent_branch = try_consume_context::<OverlayBranchContext>();
-    let guard_style =
-        use_mount_animation_guard_for_id(&spec.content_id, spec.active && spec.is_open);
+    let has_positioner = ctx.has_positioner();
+    let guard_style = use_mount_animation_guard_for_id(
+        &spec.content_id,
+        !has_positioner && spec.active && spec.is_open,
+    );
     let mut focus_inside = use_signal(|| false);
 
     use_context_provider(|| NavigationMenuInContent(true));
@@ -234,7 +237,12 @@ pub(crate) fn render_navigation_menu_content_impl(
     });
 
     let mut prev_motion = use_signal(|| None::<NavigationMenuMotion>);
-    let motion = if spec.active {
+    let motion = if ctx.has_positioner() {
+        if prev_motion.peek().is_some() {
+            prev_motion.set(None);
+        }
+        None
+    } else if spec.active {
         let next = ctx.motion_for_item(&spec.value, *prev_motion.peek());
         if *prev_motion.peek() != next {
             prev_motion.set(next);
@@ -438,7 +446,12 @@ pub(crate) fn render_navigation_menu_content_impl(
 
     let base_style = if !content_attrs.style().is_empty() {
         content_attrs.style().to_owned()
-    } else if spec.inline_mode && !spec.is_open && ctx.is_root_menu {
+    } else if !spec.inline_mode {
+        // Explicitly reset exiting overlay properties (`position: absolute; top: 0; left: 0;`)
+        // so Dioxus Web's `style`-attribute preservation (`dioxus-interpreter-js`) cannot leave
+        // a re-activated viewport-hosted `NavigationMenuContent` out of flow (`0x0` collapse).
+        "position: static; top: auto; left: auto; pointer-events: auto;".to_owned()
+    } else if !spec.is_open && ctx.is_root_menu {
         "pointer-events: none;".to_owned()
     } else {
         "pointer-events: auto;".to_owned()
@@ -460,7 +473,7 @@ pub(crate) fn render_navigation_menu_content_impl(
         false,
     ));
     base.push(Attribute::new("style", base_style, None, false));
-    if guard_style.is_some() {
+    if !has_positioner && guard_style.is_some() {
         base.push(Attribute::new(
             "animation-name",
             "none",
