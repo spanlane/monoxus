@@ -1,6 +1,6 @@
 [package]
 name = "monoxus-dom-foundation"
-version = "0.1.0"
+version = "0.1.1"
 edition.workspace = true
 description = "DOM foundation, browser runtime, overlay coordination, agent surface, and visually-hidden primitives for monoxus."
 license.workspace = true

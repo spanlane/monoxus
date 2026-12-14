@@ -1,6 +1,6 @@
 [package]
 name = "monoxus-dom-navigation"
-version = "0.1.0"
+version = "0.1.1"
 edition.workspace = true
 description = "DOM navigation, disclosure, and layout primitives (Accordion, Carousel, Collapsible, NavigationMenu, Pagination, Resizable, ScrollArea, Tabs, Toolbar, etc.) for monoxus."
 license.workspace = true

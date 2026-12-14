@@ -22,4 +22,4 @@ Building interactive UI components such as dialogs, selects, tabs, and tooltips 
 - **[ui-sdk](https://crates.io/crates/ui-sdk)**: Pure `#![no_std]` headless Rust state machines, deterministic ID relationship builders, attribute projectors, and layout math with zero dependency on [Dioxus](https://dioxuslabs.com), `web-sys`, or browser APIs.
 - **[monoxus](https://github.com/spanlane/monoxus)**: [Dioxus](https://dioxuslabs.com) components, reactive signals, and event handlers that delegate DOM, focus, observer, and timing operations to the host-neutral [oxidase](https://github.com/spanlane/oxidase) substrate.
 
-Switch between Web and [Blitz](https://github.com/DioxusLabs/blitz) Native by toggling crate features (`default` vs `native`) without changing your RSX or component code.
+Switch between Web and [Blitz](https://github.com/DioxusLabs/blitz) Native by toggling crate features (`default` vs `native`) and annotating `fn main()` with `#[oxidase::main]` for [Blitz](https://github.com/DioxusLabs/blitz) Native without changing your RSX or component code (see [Getting Started](/docs/overview/getting-started)).
