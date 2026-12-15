@@ -272,7 +272,13 @@ pub fn use_disclosure_size(
     let prev_was_open = was_open.try_read().map(|g| *g).unwrap_or(is_open);
     if is_open && !prev_was_open {
         was_open.set(true);
-        needs_open_measure.set(true);
+        let has_measured_size = matches!(
+            size_value.try_peek().ok().and_then(|g| *g),
+            Some(DisclosureSizeValue::Measured(_))
+        );
+        if presence.transition_status().is_starting() || !has_measured_size {
+            needs_open_measure.set(true);
+        }
         open_motion_watcher.clear();
     } else if !is_open && prev_was_open {
         was_open.set(false);

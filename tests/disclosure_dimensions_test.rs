@@ -612,9 +612,11 @@ fn test_native_retained_disclosure_remeasures_after_closed_resize() {
         "APM-DEC-03: default_value initial open must mount idle-open with auto height, got: {initial_acc_style}"
     );
 
-    // Close both retained disclosures (1 extra frame settles deferred `Ending` -> NoAnimation).
+    // Close both retained disclosures (settle symmetric 2-rAF deferred `Ending` + NoAnimation poll).
     click_and_pump(&mut harness, "#fm-w2-dsc-col-trig");
     click_and_pump(&mut harness, "#fm-w2-dsc-acc-trig");
+    advance_frame_and_pump(&mut harness, 0.02);
+    advance_frame_and_pump(&mut harness, 0.02);
     advance_frame_and_pump(&mut harness, 0.02);
     assert_eq!(
         harness

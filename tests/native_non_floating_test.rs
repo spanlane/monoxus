@@ -52,8 +52,9 @@ fn test_native_collapsible_live_layout_and_toggle() {
         10.0,
     );
 
-    // Interaction 2: Click trigger again to collapse (1 extra frame settles deferred `Ending` -> NoAnimation)
+    // Interaction 2: Click trigger again to collapse (2 extra frames settle symmetric 2-rAF deferred `Ending` -> NoAnimation)
     click_and_pump(&mut harness, "#collapsible-trigger");
+    advance_frame_and_pump(&mut harness, 0.02);
     advance_frame_and_pump(&mut harness, 0.02);
 
     // Closed state assertions
@@ -442,8 +443,9 @@ fn test_native_collapsible_single_fire_mouse_event_and_space_escape_abort() {
     );
     assert!(harness.query("#cb-native-content").is_some());
 
-    // 2. Second Enter -> fires synthetic Click exactly once -> closes (1 extra frame settles deferred `Ending` -> NoAnimation)
+    // 2. Second Enter -> fires synthetic Click exactly once -> closes (2 extra frames settle symmetric 2-rAF deferred `Ending` -> NoAnimation)
     send_key_and_pump(&mut harness, Key::Named(NamedKey::Enter), Code::Enter);
+    advance_frame_and_pump(&mut harness, 0.02);
     advance_frame_and_pump(&mut harness, 0.02);
     assert_eq!(
         CB_CALL_COUNT.load(std::sync::atomic::Ordering::SeqCst),

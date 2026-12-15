@@ -85,7 +85,9 @@ fn test_native_accordion_height_transition_lifecycle() {
         );
     }
 
-    // Advance virtual monotonic animation clock by 0.25s (past the 200ms transition duration)
+    // Advance 1 frame so symmetric 2-rAF deferred ending commits `Ending` and arms exit watcher,
+    // then advance virtual monotonic animation clock by 0.25s (past the 200ms transition duration)
+    advance_frame_and_pump(&mut harness, 0.016);
     advance_frame_and_pump(&mut harness, 0.25);
 
     // After TransitionEnd: hidden attribute is now applied!
@@ -286,7 +288,8 @@ fn test_native_accordion_apm_dec_03_deferred_ending_auto_and_mid_flight_reversal
     // -------------------------------------------------------------------------
     // 3. `open (idle, auto) -> closed`:
     //    Frame 0 snapshots `120px` synchronously while `data-ending-style` is still
-    //    absent; Frame 1 commits `data-ending-style=""` and transitions `120px -> 0px`.
+    //    absent; Frame 1 keeps `data-ending-style` absent (symmetric 2-rAF defer);
+    //    Frame 2 commits `data-ending-style=""` and transitions `120px -> 0px`.
     // -------------------------------------------------------------------------
     raw_click_frame_zero(&mut harness, "#apm-trigger-2");
     assert_eq!(
@@ -305,12 +308,21 @@ fn test_native_accordion_apm_dec_03_deferred_ending_auto_and_mid_flight_reversal
         "Frame 0 close must synchronously snapshot 120px from auto, got: {close_f0_style}"
     );
 
-    // Frame 1: deferred ending commits `data-ending-style=""` and starts 120px -> 0px transition.
+    // Frame 1: symmetric 2-rAF defer still holds `data-ending-style` absent.
+    advance_frame_and_pump(&mut harness, 0.016);
+    assert_eq!(
+        harness.attr(".apm-panel-2", "data-ending-style"),
+        None,
+        "Frame 1 deferred close must still hold data-ending-style absent"
+    );
+    assert_eq!(harness.attr(".apm-panel-2", "hidden"), None);
+
+    // Frame 2: deferred ending commits `data-ending-style=""` and starts 120px -> 0px transition.
     advance_frame_and_pump(&mut harness, 0.016);
     assert_eq!(
         harness.attr(".apm-panel-2", "data-ending-style").as_deref(),
         Some(""),
-        "Frame 1 close must emit data-ending-style=\"\""
+        "Frame 2 close must emit data-ending-style=\"\""
     );
     assert_eq!(harness.attr(".apm-panel-2", "hidden"), None);
 
@@ -355,7 +367,13 @@ fn test_native_accordion_apm_dec_03_deferred_ending_auto_and_mid_flight_reversal
         "mid-open close Frame 0 must preserve 120px, got: {interrupt_f0_style}"
     );
 
-    // Frame 1 commits `data-ending-style=""`; panel must stay visible (no premature unmount).
+    // Frame 1 keeps `data-ending-style` absent; Frame 2 commits `data-ending-style=""` without premature unmount.
+    advance_frame_and_pump(&mut harness, 0.016);
+    assert_eq!(
+        harness.attr(".apm-panel-2", "data-ending-style"),
+        None,
+        "Frame 1 mid-open close must still hold data-ending-style absent"
+    );
     advance_frame_and_pump(&mut harness, 0.016);
     assert_eq!(
         harness.attr(".apm-panel-2", "data-ending-style").as_deref(),
@@ -364,7 +382,7 @@ fn test_native_accordion_apm_dec_03_deferred_ending_auto_and_mid_flight_reversal
     assert_eq!(
         harness.attr(".apm-panel-2", "hidden"),
         None,
-        "mid-open close must NOT prematurely hide on Frame 1 reversal"
+        "mid-open close must NOT prematurely hide on Frame 2 reversal"
     );
     let h_rev_start = harness.layout_rect(".apm-panel-2").height;
     assert!(
@@ -422,6 +440,7 @@ fn test_native_accordion_apm_dec_03_deferred_ending_auto_and_mid_flight_reversal
     assert_eq!(harness.attr(".apm-panel-2", "data-ending-style"), None);
     raw_click_frame_zero(&mut harness, "#apm-trigger-2");
     advance_frame_and_pump(&mut harness, 0.016);
+    advance_frame_and_pump(&mut harness, 0.016);
     advance_frame_and_pump(&mut harness, 0.25);
     assert_eq!(
         harness.attr(".apm-panel-2", "data-ending-style"),
@@ -433,4 +452,263 @@ fn test_native_accordion_apm_dec_03_deferred_ending_auto_and_mid_flight_reversal
         None,
         "cancelled Frame 0 close must never unmount reopened panel"
     );
+
+    // Frame 1 reopen race: close -> 1st rAF -> reopen BEFORE 2nd rAF fires -> stays open permanently.
+    raw_click_frame_zero(&mut harness, "#apm-trigger-2");
+    assert_eq!(harness.attr(".apm-panel-2", "data-ending-style"), None);
+    advance_frame_and_pump(&mut harness, 0.016);
+    assert_eq!(
+        harness.attr(".apm-panel-2", "data-ending-style"),
+        None,
+        "Frame 1 before 2nd rAF must still hold data-ending-style absent"
+    );
+    raw_click_frame_zero(&mut harness, "#apm-trigger-2");
+    advance_frame_and_pump(&mut harness, 0.016);
+    advance_frame_and_pump(&mut harness, 0.016);
+    advance_frame_and_pump(&mut harness, 0.25);
+    assert_eq!(
+        harness.attr(".apm-panel-2", "data-ending-style"),
+        None,
+        "cancelled Frame 1 close must never emit stale data-ending-style"
+    );
+    assert_eq!(
+        harness.attr(".apm-panel-2", "hidden"),
+        None,
+        "cancelled Frame 1 close must never unmount reopened panel"
+    );
+    assert!(
+        (harness.layout_rect(".apm-panel-2").height - 120.0).abs() < 0.5,
+        "Frame 1 reopened panel must stay open at 120px, got {}",
+        harness.layout_rect(".apm-panel-2").height
+    );
+}
+
+#[test]
+fn test_native_accordion_simultaneous_equal_height_keeps_third_item_stationary() {
+    let _lock = NATIVE_TEST_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+
+    const SIM_ACCORDION_CSS: &str = r#"
+        h3 {
+            margin: 0;
+            padding: 0;
+        }
+        .sim-acc-trigger {
+            width: 320px;
+            height: 28px;
+            display: block;
+            margin: 0;
+            padding: 0;
+            border: 0;
+            box-sizing: border-box;
+        }
+        .sim-acc-panel {
+            overflow: hidden;
+            width: 320px;
+            box-sizing: border-box;
+            height: var(--radix-accordion-content-height);
+            transition: height 200ms ease-out;
+        }
+        .sim-acc-panel[data-starting-style],
+        .sim-acc-panel[data-ending-style] {
+            height: 0;
+        }
+        .sim-acc-body {
+            height: 120px;
+            width: 320px;
+        }
+    "#;
+
+    #[component]
+    fn SimultaneousAccordionScenario() -> Element {
+        rsx! {
+            style { "{SIM_ACCORDION_CSS}" }
+            div {
+                style: "width: 320px;",
+                AccordionRoot {
+                    mode: AccordionMode::Single { collapsible: true },
+                    default_value: Some("item-1".to_string()),
+                    AccordionItem {
+                        value: "item-1".to_string(),
+                        AccordionHeader {
+                            AccordionTrigger {
+                                id: "sim-trigger-1".to_string(),
+                                class: "sim-acc-trigger".to_string(),
+                                "Trigger 1"
+                            }
+                        }
+                        AccordionContent {
+                            class: "sim-acc-panel sim-panel-1".to_string(),
+                            div { class: "sim-acc-body", "Item 1 Body" }
+                        }
+                    }
+                    AccordionItem {
+                        value: "item-2".to_string(),
+                        AccordionHeader {
+                            AccordionTrigger {
+                                id: "sim-trigger-2".to_string(),
+                                class: "sim-acc-trigger".to_string(),
+                                "Trigger 2"
+                            }
+                        }
+                        AccordionContent {
+                            class: "sim-acc-panel sim-panel-2".to_string(),
+                            div { class: "sim-acc-body", "Item 2 Body" }
+                        }
+                    }
+                    AccordionItem {
+                        value: "item-3".to_string(),
+                        AccordionHeader {
+                            AccordionTrigger {
+                                id: "sim-trigger-3".to_string(),
+                                class: "sim-acc-trigger".to_string(),
+                                "Trigger 3"
+                            }
+                        }
+                        AccordionContent {
+                            class: "sim-acc-panel sim-panel-3".to_string(),
+                            div { class: "sim-acc-body", "Item 3 Body" }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    let mut harness = mount_native_scenario(SimultaneousAccordionScenario);
+
+    let item3_top_0 = harness.layout_rect("#sim-trigger-3").y;
+    assert!(
+        (harness.layout_rect(".sim-panel-1").height - 120.0).abs() < 0.5,
+        "initial item-1 height must be 120px"
+    );
+
+    let assert_invariant = |h: &blitz_test_harness::Harness<dioxus_native_dom::DioxusDocument>,
+                            label: &str| {
+        let item3_top = h.layout_rect("#sim-trigger-3").y;
+        let h1 = if h.attr(".sim-panel-1", "hidden").is_some() {
+            0.0
+        } else {
+            h.layout_rect(".sim-panel-1").height
+        };
+        let h2 = if h.attr(".sim-panel-2", "hidden").is_some() {
+            0.0
+        } else {
+            h.layout_rect(".sim-panel-2").height
+        };
+        assert!(
+            (item3_top - item3_top_0).abs() < 0.5,
+            "[{label}] item-3 shifted: top={item3_top} vs baseline={item3_top_0} (h1={h1}, h2={h2})"
+        );
+        assert!(
+            ((h1 + h2) - 120.0).abs() < 0.5,
+            "[{label}] h1 + h2 drifted from 120px: h1={h1}, h2={h2}, sum={}",
+            h1 + h2
+        );
+    };
+
+    // 1. Toggle item-1 -> item-2: verify symmetric 2-rAF lockstep & stationary item-3 at every tick.
+    raw_click_frame_zero(&mut harness, "#sim-trigger-2");
+    assert_eq!(harness.attr(".sim-panel-1", "data-ending-style"), None);
+    assert_eq!(
+        harness.attr(".sim-panel-2", "data-starting-style").as_deref(),
+        Some("")
+    );
+    assert_invariant(&harness, "1->2 Frame 0");
+
+    advance_frame_and_pump(&mut harness, 0.016);
+    assert_eq!(harness.attr(".sim-panel-1", "data-ending-style"), None);
+    assert_eq!(
+        harness.attr(".sim-panel-2", "data-starting-style").as_deref(),
+        Some("")
+    );
+    assert_invariant(&harness, "1->2 rAF #1");
+
+    advance_frame_and_pump(&mut harness, 0.016);
+    assert_eq!(
+        harness.attr(".sim-panel-1", "data-ending-style").as_deref(),
+        Some("")
+    );
+    assert_eq!(harness.attr(".sim-panel-2", "data-starting-style"), None);
+    assert_invariant(&harness, "1->2 rAF #2");
+
+    for (dt, label) in [
+        (0.02, "1->2 20ms"),
+        (0.03, "1->2 50ms"),
+        (0.05, "1->2 100ms"),
+        (0.05, "1->2 150ms"),
+        (0.07, "1->2 220ms"),
+    ] {
+        advance_frame_and_pump(&mut harness, dt);
+        assert_invariant(&harness, label);
+    }
+    assert_eq!(harness.attr(".sim-panel-1", "hidden").as_deref(), Some("true"));
+    assert_eq!(harness.attr(".sim-panel-2", "hidden"), None);
+
+    // 2. Toggle item-2 -> item-1: verify reverse symmetric lockstep & stationary item-3 at every tick.
+    raw_click_frame_zero(&mut harness, "#sim-trigger-1");
+    assert_eq!(harness.attr(".sim-panel-2", "data-ending-style"), None);
+    assert_eq!(
+        harness.attr(".sim-panel-1", "data-starting-style").as_deref(),
+        Some("")
+    );
+    assert_invariant(&harness, "2->1 Frame 0");
+
+    advance_frame_and_pump(&mut harness, 0.016);
+    assert_eq!(harness.attr(".sim-panel-2", "data-ending-style"), None);
+    assert_eq!(
+        harness.attr(".sim-panel-1", "data-starting-style").as_deref(),
+        Some("")
+    );
+    assert_invariant(&harness, "2->1 rAF #1");
+
+    advance_frame_and_pump(&mut harness, 0.016);
+    assert_eq!(
+        harness.attr(".sim-panel-2", "data-ending-style").as_deref(),
+        Some("")
+    );
+    assert_eq!(harness.attr(".sim-panel-1", "data-starting-style"), None);
+    assert_invariant(&harness, "2->1 rAF #2");
+
+    for (dt, label) in [
+        (0.02, "2->1 20ms"),
+        (0.03, "2->1 50ms"),
+        (0.05, "2->1 100ms"),
+        (0.05, "2->1 150ms"),
+        (0.07, "2->1 220ms"),
+    ] {
+        advance_frame_and_pump(&mut harness, dt);
+        assert_invariant(&harness, label);
+    }
+    assert_eq!(harness.attr(".sim-panel-2", "hidden").as_deref(), Some("true"));
+    assert_eq!(harness.attr(".sim-panel-1", "hidden"), None);
+
+    // 3. Rapid A -> B -> C -> A switching settles cleanly with no stuck/hidden state.
+    raw_click_frame_zero(&mut harness, "#sim-trigger-2");
+    advance_frame_and_pump(&mut harness, 0.016);
+    raw_click_frame_zero(&mut harness, "#sim-trigger-3");
+    advance_frame_and_pump(&mut harness, 0.05);
+    raw_click_frame_zero(&mut harness, "#sim-trigger-1");
+    advance_frame_and_pump(&mut harness, 0.016);
+    advance_frame_and_pump(&mut harness, 0.016);
+    advance_frame_and_pump(&mut harness, 0.25);
+    advance_frame_and_pump(&mut harness, 0.05);
+
+    assert_eq!(harness.attr(".sim-panel-1", "data-state").as_deref(), Some("open"));
+    assert_eq!(harness.attr(".sim-panel-1", "hidden"), None);
+    assert_eq!(harness.attr(".sim-panel-1", "data-starting-style"), None);
+    assert_eq!(harness.attr(".sim-panel-1", "data-ending-style"), None);
+    assert!(
+        (harness.layout_rect(".sim-panel-1").height - 120.0).abs() < 0.5,
+        "rapid A->B->C->A must settle item-1 open at 120px, got {}",
+        harness.layout_rect(".sim-panel-1").height
+    );
+    let settled_style = harness.attr(".sim-panel-1", "style").unwrap_or_default();
+    assert!(
+        settled_style.contains("--radix-accordion-content-height: auto"),
+        "rapid A->B->C->A must settle item-1 height var to auto, got: {settled_style}"
+    );
+    assert_eq!(harness.attr(".sim-panel-2", "data-state").as_deref(), Some("closed"));
+    assert_eq!(harness.attr(".sim-panel-2", "hidden").as_deref(), Some("true"));
+    assert_eq!(harness.attr(".sim-panel-3", "data-state").as_deref(), Some("closed"));
+    assert_eq!(harness.attr(".sim-panel-3", "hidden").as_deref(), Some("true"));
 }

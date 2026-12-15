@@ -964,6 +964,7 @@ mod native_tests {
         );
         raw_click(&mut harness);
         advance_frame_and_pump(&mut harness, 0.016);
+        advance_frame_and_pump(&mut harness, 0.016);
         advance_frame_and_pump(&mut harness, 0.25);
         assert!(
             harness.query("#apm-col-content").is_some(),
@@ -971,9 +972,34 @@ mod native_tests {
         );
         assert_eq!(harness.attr("#apm-col-content", "data-ending-style"), None);
 
-        // 3. Full close: Frame 0 snapshots 110px, Frame 1 sets data-ending-style="", completes unmount at 200ms.
+        // 2b. Frame 1 close -> reopen before 2nd rAF cancels deferred Ending with no stale unmount.
         raw_click(&mut harness);
         assert_eq!(harness.attr("#apm-col-content", "data-ending-style"), None);
+        advance_frame_and_pump(&mut harness, 0.016);
+        assert_eq!(
+            harness.attr("#apm-col-content", "data-ending-style"),
+            None,
+            "Frame 1 deferred close must still hold data-ending-style absent"
+        );
+        raw_click(&mut harness);
+        advance_frame_and_pump(&mut harness, 0.016);
+        advance_frame_and_pump(&mut harness, 0.016);
+        advance_frame_and_pump(&mut harness, 0.25);
+        assert!(
+            harness.query("#apm-col-content").is_some(),
+            "cancelled Frame 1 close must never unmount reopened CollapsibleContent"
+        );
+        assert_eq!(harness.attr("#apm-col-content", "data-ending-style"), None);
+
+        // 3. Full close: Frame 0 snapshots 110px, Frame 1 holds absent, Frame 2 sets data-ending-style="", completes unmount at 200ms.
+        raw_click(&mut harness);
+        assert_eq!(harness.attr("#apm-col-content", "data-ending-style"), None);
+        advance_frame_and_pump(&mut harness, 0.016);
+        assert_eq!(
+            harness.attr("#apm-col-content", "data-ending-style"),
+            None,
+            "1st rAF keeps data-ending-style absent"
+        );
         advance_frame_and_pump(&mut harness, 0.016);
         assert_eq!(
             harness.attr("#apm-col-content", "data-ending-style").as_deref(),

@@ -71,9 +71,10 @@ pub struct PresenceOptions {
     pub retain_mount: bool,
     /// Keep the DOM node mounted permanently while hidden after exit completes.
     pub keep_mounted: bool,
-    /// Defer `TransitionStatus::Ending` (`data-ending-style=""`) by 1 animation frame on close so
-    /// height-transitioning disclosures can snapshot `<H>px` from `height: auto` on Frame 0 before
-    /// `data-ending-style` applies `height: 0` on Frame 1.
+    /// Defer `TransitionStatus::Ending` (`data-ending-style=""`) by 2 animation frames on close
+    /// (matching the 2-rAF enter `starting-style` cadence) so height-transitioning disclosures can
+    /// snapshot `<H>px` from `height: auto` on Frame 0 before `data-ending-style` applies
+    /// `height: 0` on Frame 2.
     pub defer_ending_state: bool,
 }
 
@@ -144,7 +145,7 @@ impl PresenceHandle {
         self.transition_status().is_ending().then_some("")
     }
 
-    /// Returns `true` when closing is on Frame 0 awaiting deferred `data-ending-style`.
+    /// Returns `true` when closing is awaiting deferred `data-ending-style` (Frames 0–1 before Frame 2 commit).
     pub fn is_ending_deferred(&self) -> bool {
         self.controller.read().is_ending_deferred()
     }
@@ -579,7 +580,9 @@ impl PresenceHandle {
         let _ = guard_slot.try_write().map(|mut g| g.take());
 
         let handle = *self;
+        let cid = element_id.to_owned();
         let runtime = dioxus::core::Runtime::try_current();
+        let inner_runtime = runtime.clone();
         match oxidase::frame::request_next_frame(move |_| {
             let _rt_guard = runtime
                 .as_ref()
@@ -594,17 +597,66 @@ impl PresenceHandle {
             if !gen_matches {
                 return;
             }
-            let mut done_slot = handle.ending_frame_guard;
-            let _ = done_slot.try_write().map(|mut g| g.take());
+            let still_deferred = handle
+                .controller
+                .try_peek()
+                .is_ok_and(|c| c.is_ending_deferred() && c.active_close_cycle() == Some(cycle_id));
+            if !still_deferred {
+                let mut done_slot = handle.ending_frame_guard;
+                let _ = done_slot.try_write().map(|mut g| g.take());
+                return;
+            }
 
-            let committed = {
-                let mut ctrl_sig = handle.controller;
-                ctrl_sig
-                    .try_write()
-                    .is_ok_and(|mut ctrl| ctrl.commit_ending_phase(cycle_id))
-            };
-            if committed {
-                handle.set_transition_status(TransitionStatus::Ending);
+            let inner_handle = handle;
+            let inner_rt = inner_runtime.clone();
+            match oxidase::frame::request_next_frame(move |_| {
+                let _rt_guard = inner_rt
+                    .as_ref()
+                    .map(|rt| dioxus::core::RuntimeGuard::new(rt.clone()));
+                if !inner_handle.is_alive() {
+                    return;
+                }
+                let gen_matches = inner_handle
+                    .ending_frame_gen
+                    .try_read()
+                    .is_ok_and(|g| *g == expected_gen);
+                if !gen_matches {
+                    return;
+                }
+                let mut done_slot = inner_handle.ending_frame_guard;
+                let _ = done_slot.try_write().map(|mut g| g.take());
+
+                let committed = {
+                    let mut ctrl_sig = inner_handle.controller;
+                    ctrl_sig
+                        .try_write()
+                        .is_ok_and(|mut ctrl| ctrl.commit_ending_phase(cycle_id))
+                };
+                if committed {
+                    inner_handle.set_transition_status(TransitionStatus::Ending);
+                }
+            }) {
+                Ok(inner_guard) => {
+                    let mut inner_guard_slot = handle.ending_frame_guard;
+                    if let Ok(mut g) = inner_guard_slot.try_write() {
+                        *g = Some(inner_guard);
+                    }
+                }
+                Err(_) => {
+                    let mut done_slot = handle.ending_frame_guard;
+                    let _ = done_slot.try_write().map(|mut g| g.take());
+                    let committed = {
+                        let mut ctrl_sig = handle.controller;
+                        ctrl_sig
+                            .try_write()
+                            .is_ok_and(|mut ctrl| ctrl.commit_ending_phase(cycle_id))
+                    };
+                    if committed {
+                        handle.set_transition_status(TransitionStatus::Ending);
+                        handle.set_armed_close_cycle(Some(cycle_id));
+                        handle.arm_exit_watcher(&cid, cycle_id);
+                    }
+                }
             }
         }) {
             Ok(guard) => {
@@ -642,7 +694,12 @@ impl PresenceHandle {
         let _ = guard_slot.try_write().map(|mut g| g.take());
 
         let handle = *self;
+        let runtime = dioxus::core::Runtime::try_current();
+        let inner_runtime = runtime.clone();
         match oxidase::frame::request_next_frame(move |_| {
+            let _rt_guard = runtime
+                .as_ref()
+                .map(|rt| dioxus::core::RuntimeGuard::new(rt.clone()));
             if !handle.is_alive() {
                 return;
             }
@@ -664,7 +721,11 @@ impl PresenceHandle {
             }
 
             let inner_handle = handle;
+            let inner_rt = inner_runtime.clone();
             match oxidase::frame::request_next_frame(move |_| {
+                let _rt_guard = inner_rt
+                    .as_ref()
+                    .map(|rt| dioxus::core::RuntimeGuard::new(rt.clone()));
                 if !inner_handle.is_alive() {
                     return;
                 }
@@ -756,7 +817,7 @@ pub fn use_presence_with_keep_mounted(
     )
 }
 
-/// Full-featured presence hook supporting `retain_mount`, `keep_mounted`, and 1-frame
+/// Full-featured presence hook supporting `retain_mount`, `keep_mounted`, and symmetric 2-frame
 /// `defer_ending_state` (matching `base-ui` `useTransitionStatus(open, true, true)`).
 pub fn use_presence_with_options(
     desired_present: bool,
