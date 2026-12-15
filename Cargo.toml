@@ -34,14 +34,14 @@ homepage = "https://github.com/spanlane/monoxus"
 
 [workspace.dependencies]
 monoxus-core = { path = "crates/monoxus-core", version = "0.2.1" }
-monoxus-dom-foundation = { path = "crates/monoxus-dom-foundation", version = "0.1.1" }
-monoxus-dom-overlays-core = { path = "crates/monoxus-dom-overlays-core", version = "0.1.0" }
-monoxus-dom-overlays = { path = "crates/monoxus-dom-overlays", version = "0.1.1" }
-monoxus-dom-menus = { path = "crates/monoxus-dom-menus", version = "0.1.0" }
-monoxus-dom-select = { path = "crates/monoxus-dom-select", version = "0.1.0" }
-monoxus-dom-forms = { path = "crates/monoxus-dom-forms", version = "0.1.0" }
-monoxus-dom-navigation = { path = "crates/monoxus-dom-navigation", version = "0.1.1" }
-monoxus-dom-datetime = { path = "crates/monoxus-dom-datetime", version = "0.1.0" }
+monoxus-dom-foundation = { path = "crates/monoxus-dom-foundation", version = "0.1.2" }
+monoxus-dom-overlays-core = { path = "crates/monoxus-dom-overlays-core", version = "0.1.1" }
+monoxus-dom-overlays = { path = "crates/monoxus-dom-overlays", version = "0.1.2" }
+monoxus-dom-menus = { path = "crates/monoxus-dom-menus", version = "0.1.1" }
+monoxus-dom-select = { path = "crates/monoxus-dom-select", version = "0.1.1" }
+monoxus-dom-forms = { path = "crates/monoxus-dom-forms", version = "0.1.1" }
+monoxus-dom-navigation = { path = "crates/monoxus-dom-navigation", version = "0.1.2" }
+monoxus-dom-datetime = { path = "crates/monoxus-dom-datetime", version = "0.1.1" }
 ui-sdk = { version = "0.4.1", default-features = false, features = ["std", "serde", "full"] }
 dioxus = { version = "0.8.0-alpha.4", default-features = false, features = ["devtools", "document", "hooks", "html", "mounted", "signals", "macro", "asset"] }
 # Upstream FFI / host abstraction engine.
@@ -53,7 +53,7 @@ futures-util = { version = "0.3", default-features = false, features = ["alloc"]
 
 [package]
 name = "monoxus"
-version = "0.4.2"
+version = "0.4.3"
 edition = "2024"
 description = "Headless Dioxus primitives and shared foundations for accessible, composable component systems."
 readme = "README.md"

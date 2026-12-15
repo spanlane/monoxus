@@ -7,6 +7,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.4.3](https://github.com/spanlane/monoxus/compare/monoxus-v0.4.2...monoxus-v0.4.3) - 2026-12-15
+
+### Fixed
+
+- *(presence,disclosure)* synchronize 2-rAF deferred ending with starting transitions
+
+### Other
+
+- *(monoxus)* shrink native [patch.crates-io] to 3 lines (spanlane-main-v0.3.15, oxidase 0.4.16)
+
 ## [0.2.4](https://github.com/spanlane/monoxus/compare/v0.2.3...v0.2.4) - 2026-12-12
 
 ### Added
