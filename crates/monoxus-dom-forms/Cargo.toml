@@ -1,6 +1,6 @@
 [package]
 name = "monoxus-dom-forms"
-version = "0.1.0"
+version = "0.1.1"
 edition.workspace = true
 description = "DOM form primitives (Button, Checkbox, Field, Label, PinInput, RadioGroup, RatingGroup, Slider, Switch, Toggle, ToggleGroup) for monoxus."
 license.workspace = true

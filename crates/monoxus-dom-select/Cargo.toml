@@ -1,6 +1,6 @@
 [package]
 name = "monoxus-dom-select"
-version = "0.1.0"
+version = "0.1.1"
 edition.workspace = true
 description = "DOM selection primitives (Select, Combobox) for monoxus."
 license.workspace = true
