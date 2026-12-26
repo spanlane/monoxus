@@ -28,7 +28,7 @@ exclude = ["site"]
 
 [workspace.package]
 edition = "2024"
-license = "MIT"
+license = "MIT OR Apache-2.0"
 repository = "https://github.com/spanlane/monoxus"
 homepage = "https://monoxus.com"
 
@@ -57,7 +57,7 @@ version = "0.5.0"
 edition = "2024"
 description = "Headless Dioxus primitives and shared foundations for accessible, composable component systems."
 readme = "README.md"
-license = "MIT"
+license = "MIT OR Apache-2.0"
 repository = "https://github.com/spanlane/monoxus"
 homepage = "https://monoxus.com"
 documentation = "https://docs.rs/monoxus"

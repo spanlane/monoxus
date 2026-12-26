@@ -11,7 +11,7 @@
 <p align="center">
   <a href="https://crates.io/crates/monoxus"><img src="https://img.shields.io/crates/v/monoxus.svg" alt="Crates.io" /></a>
   <a href="https://docs.rs/monoxus"><img src="https://docs.rs/monoxus/badge.svg" alt="docs.rs" /></a>
-  <a href="https://github.com/spanlane/monoxus/blob/main/LICENSE"><img src="https://img.shields.io/badge/license-MIT-blue.svg" alt="License" /></a>
+  <a href="https://github.com/spanlane/monoxus/blob/main/LICENSE-MIT"><img src="https://img.shields.io/badge/license-MIT%20OR%20Apache--2.0-blue.svg" alt="License" /></a>
 </p>
 
 ---
@@ -135,4 +135,9 @@ The following optional fixes belong to separate upstream repositories (`DioxusLa
 
 ## License
 
-Licensed under the [MIT License](https://github.com/spanlane/monoxus/blob/main/LICENSE).
+Dual-licensed under either of:
+
+- Apache License, Version 2.0 ([LICENSE-APACHE](https://github.com/spanlane/monoxus/blob/main/LICENSE-APACHE))
+- MIT license ([LICENSE-MIT](https://github.com/spanlane/monoxus/blob/main/LICENSE-MIT))
+
+at your option.

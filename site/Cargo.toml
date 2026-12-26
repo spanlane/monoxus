@@ -7,7 +7,7 @@ edition = "2024"
 publish = false
 autotests = false
 description = "Official documentation and interactive showcase website for Monoxus headless Dioxus primitives."
-license = "MIT"
+license = "MIT OR Apache-2.0"
 
 [[test]]
 name = "api_drift_test"
