@@ -53,7 +53,7 @@ futures-util = { version = "0.3", default-features = false, features = ["alloc"]
 
 [package]
 name = "monoxus"
-version = "0.5.0"
+version = "0.5.1"
 edition = "2024"
 description = "Headless Dioxus primitives and shared foundations for accessible, composable component systems."
 readme = "README.md"
