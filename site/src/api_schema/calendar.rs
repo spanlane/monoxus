@@ -114,7 +114,7 @@ pub(super) const CALENDAR_HEAD_CELL_PART: PartDoc = PartDoc {
 
 pub(super) const CALENDAR_CELL_PART: PartDoc = PartDoc {
     name: "CalendarCell",
-    description: "Grid cell (`<td role=\"gridcell\">`) providing date and month context to CalendarDay.",
+    description: "Grid cell (`<td role=\"gridcell\">`) providing date and month context to Calendar::Day.",
     props: &[
         PropDoc { name: "date", type_simple: "CalendarDate", type_full: "CalendarDate", default: None, required: true, description: "Date represented by this cell." },
         PropDoc { name: "month", type_simple: "CalendarDate", type_full: "CalendarDate", default: None, required: true, description: "Representative date of the month grid containing this cell." },
@@ -138,7 +138,7 @@ pub(super) const CALENDAR_DAY_PART: PartDoc = PartDoc {
     name: "CalendarDay",
     description: "Interactive day button (`role=\"button\"`) handling click selection and roving keyboard navigation.",
     props: &[
-        PropDoc { name: "render_children", type_simple: "Callback<CalendarCellSnapshot, Element>", type_full: "Option<Callback<CalendarCellSnapshot, Element>>", default: None, required: false, description: "Custom render callback receiving CalendarCellSnapshot." },
+        PropDoc { name: "render_children", type_simple: "Callback<Calendar::CellSnapshot, Element>", type_full: "Option<Callback<Calendar::CellSnapshot, Element>>", default: None, required: false, description: "Custom render callback receiving Calendar::CellSnapshot." },
     ],
     data_attrs: &[
         DataAttrDoc { name: "data-calendar-day", values: "\"\"", description: "Identifies the calendar day element." },
@@ -163,7 +163,7 @@ pub(super) const CALENDAR_MONTH_SELECT_PART: PartDoc = PartDoc {
         PropDoc { name: "months", type_simple: "Vec<u8>", type_full: "Option<Vec<u8>>", default: Some("1..=12"), required: false, description: "Optional subset of month numbers (1..=12) to render." },
         PropDoc { name: "month_format", type_simple: "MonthFormat", type_full: "MonthFormat", default: Some("MonthFormat::Long"), required: false, description: "Formatting style for month option labels." },
         PropDoc { name: "month_formatter", type_simple: "Callback<u8, String>", type_full: "Option<Callback<u8, String>>", default: None, required: false, description: "Custom label formatter receiving month number (1..=12)." },
-        PropDoc { name: "disabled", type_simple: "bool", type_full: "bool", default: Some("false"), required: false, description: "Disables the month select independently of CalendarRoot." },
+        PropDoc { name: "disabled", type_simple: "bool", type_full: "bool", default: Some("false"), required: false, description: "Disables the month select independently of Calendar." },
     ],
     data_attrs: &[
         DataAttrDoc { name: "data-calendar-month-select", values: "\"\"", description: "Identifies the calendar month select." },
@@ -179,7 +179,7 @@ pub(super) const CALENDAR_YEAR_SELECT_PART: PartDoc = PartDoc {
         PropDoc { name: "years", type_simple: "Vec<i32>", type_full: "Option<Vec<i32>>", default: None, required: false, description: "Explicit list of years to display; defaults to a range around the placeholder year." },
         PropDoc { name: "year_format", type_simple: "YearFormat", type_full: "YearFormat", default: Some("YearFormat::Numeric"), required: false, description: "Formatting style for year option labels." },
         PropDoc { name: "year_formatter", type_simple: "Callback<i32, String>", type_full: "Option<Callback<i32, String>>", default: None, required: false, description: "Custom label formatter receiving the year integer." },
-        PropDoc { name: "disabled", type_simple: "bool", type_full: "bool", default: Some("false"), required: false, description: "Disables the year select independently of CalendarRoot." },
+        PropDoc { name: "disabled", type_simple: "bool", type_full: "bool", default: Some("false"), required: false, description: "Disables the year select independently of Calendar." },
     ],
     data_attrs: &[
         DataAttrDoc { name: "data-calendar-year-select", values: "\"\"", description: "Identifies the calendar year select." },
@@ -193,16 +193,14 @@ pub(super) const CALENDAR_DOC: ComponentDoc = ComponentDoc {
     title: "Calendar",
     description: "Accessible single and multiple date selection calendar grid with multi-month layouts, localized month/year selects, roving keyboard navigation, and live-region announcements.",
     keywords: "calendar date grid month year picker schedule selection multiple",
-    anatomy: "use monoxus::Calendar;\n\nrsx! {\n    Calendar::Root {\n        render_children: move |snap| rsx! {\n            Calendar::Header {\n                Calendar::PrevButton {}\n                Calendar::Heading {}\n                Calendar::NextButton {}\n            }\n            for (month_idx, month) in snap.months.iter().enumerate() {\n                Calendar::Grid { month_idx,\n                    Calendar::GridHead {\n                        Calendar::GridRow {\n                            for weekday in &snap.weekdays {\n                                Calendar::HeadCell { \"{weekday}\" }\n                            }\n                        }\n                    }\n                    Calendar::GridBody {\n                        for week in &month.weeks {\n                            Calendar::GridRow {\n                                for date in week {\n                                    Calendar::Cell { date: *date, month: month.value,\n                                        Calendar::Day {}\n                                    }\n                                }\n                            }\n                        }\n                    }\n                }\n            }\n        }\n    }\n}",
+    anatomy: "use monoxus::Calendar;\n\nrsx! {\n    Calendar {\n        Calendar::Header {\n            Calendar::PrevButton {}\n            Calendar::Heading {}\n            Calendar::NextButton {}\n        }\n        Calendar::Grid {\n            Calendar::GridHead {\n                Calendar::GridRow {\n                    Calendar::HeadCell {}\n                }\n            }\n            Calendar::GridBody {\n                Calendar::GridRow {\n                    Calendar::Cell {\n                        Calendar::Day {}\n                    }\n                }\n            }\n        }\n    }\n}",
     source_path: "crates/monoxus-dom-datetime/src/calendar/mod.rs",
-    aria_url: "https://www.w3.org/WAI/ARIA/apg/patterns/grid/",
-    aria_label: "WAI-ARIA Grid Pattern",
     parts: &[
         PartDoc {
             name: "CalendarRoot",
             description: "Root container (`role=\"application\"`) managing calendar selection, placeholder month navigation, accessible heading, and polite live-region announcements.",
             props: &[
-                PropDoc { name: "mode", type_simple: "CalendarMode", type_full: "monoxus::calendar::CalendarMode (Single | Multiple)", default: Some("CalendarMode::Single"), required: false, description: "Selection mode (Single or Multiple)." },
+                PropDoc { name: "mode", type_simple: "Calendar::Mode", type_full: "monoxus::Calendar::Mode (Single | Multiple)", default: Some("Calendar::Mode::Single"), required: false, description: "Selection mode (Single or Multiple)." },
                 PropDoc { name: "value", type_simple: "Option<CalendarDate>", type_full: "Option<Option<CalendarDate>>", default: None, required: false, description: "Controlled selected date in Single mode." },
                 PropDoc { name: "default_value", type_simple: "CalendarDate", type_full: "Option<CalendarDate>", default: None, required: false, description: "Initial selected date when uncontrolled in Single mode." },
                 PropDoc { name: "on_value_change", type_simple: "EventHandler<Option<CalendarDate>>", type_full: "Option<EventHandler<Option<CalendarDate>>>", default: None, required: false, description: "Called when the selected date changes in Single mode." },
@@ -237,7 +235,7 @@ pub(super) const CALENDAR_DOC: ComponentDoc = ComponentDoc {
                 PropDoc { name: "initial_focus", type_simple: "bool", type_full: "bool", default: Some("false"), required: false, description: "Automatically focuses the active day cell on mount." },
                 PropDoc { name: "is_date_disabled", type_simple: "Callback<CalendarDate, bool>", type_full: "Option<Callback<CalendarDate, bool>>", default: None, required: false, description: "Predicate returning true for dates that cannot be focused or selected." },
                 PropDoc { name: "is_date_unavailable", type_simple: "Callback<CalendarDate, bool>", type_full: "Option<Callback<CalendarDate, bool>>", default: None, required: false, description: "Predicate returning true for dates that are focusable but cannot be selected." },
-                PropDoc { name: "render_children", type_simple: "Callback<CalendarSnapshot, Element>", type_full: "Option<Callback<CalendarSnapshot, Element>>", default: None, required: false, description: "Render callback receiving a reactive CalendarSnapshot with visible months and weekdays." },
+                PropDoc { name: "render_children", type_simple: "Callback<Calendar::Snapshot, Element>", type_full: "Option<Callback<Calendar::Snapshot, Element>>", default: None, required: false, description: "Render callback receiving a reactive Calendar::Snapshot with visible months and weekdays." },
             ],
             data_attrs: &[
                 DataAttrDoc { name: "data-calendar-root", values: "\"\"", description: "Identifies the calendar root container." },

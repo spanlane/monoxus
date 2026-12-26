@@ -1,11 +1,15 @@
 use dioxus::prelude::*;
-use monoxus_core::field::{try_use_field_context, try_use_field_control_context};
+use monoxus_core::field::{
+    RegistrationToken, try_use_field_context, try_use_field_control_context,
+};
 
 use monoxus_dom_foundation::foundation::compose::{
     collect_user_attrs, merge_props, push_attr_opt, push_event_handler,
 };
 
-pub use ui_sdk::label::*;
+pub use ui_sdk::label::{
+    LABEL_INTERACTIVE_TARGET_SELECTOR, Label as LabelModel, LabelAttributes,
+};
 
 /// Properties for the headless `Label` component.
 #[derive(Clone, PartialEq, Props)]
@@ -44,6 +48,30 @@ pub struct LabelProps {
 pub fn Label(props: LabelProps) -> Element {
     let field_ctx = try_use_field_context();
     let control_ctx = try_use_field_control_context();
+    let token = use_hook(RegistrationToken::next);
+
+    let resolved_id = props
+        .id
+        .clone()
+        .filter(|id| !id.trim().is_empty())
+        .or_else(|| control_ctx.map(|c| c.default_label_id()))
+        .or_else(|| field_ctx.map(|c| c.relationships().label_id().to_owned()));
+
+    if let Some(ref id) = resolved_id {
+        if let Some(ctrl_ctx) = control_ctx {
+            ctrl_ctx.register_label(token, id.clone());
+        } else if let Some(f_ctx) = field_ctx {
+            f_ctx.register_label(token, id.clone());
+        }
+    }
+
+    use_drop(move || {
+        if let Some(ctrl_ctx) = control_ctx {
+            ctrl_ctx.unregister_label(token);
+        } else if let Some(f_ctx) = field_ctx {
+            f_ctx.unregister_label(token);
+        }
+    });
 
     let resolved_for = props
         .r#for
@@ -54,7 +82,7 @@ pub fn Label(props: LabelProps) -> Element {
 
     let effective_invalid = props
         .invalid
-        .unwrap_or_else(|| field_ctx.is_some_and(|f| f.is_invalid()));
+        .unwrap_or_else(|| field_ctx.is_some_and(|f| f.effective_invalid_for_display()));
     let effective_disabled = props
         .disabled
         .unwrap_or_else(|| field_ctx.is_some_and(|f| f.is_disabled()));
@@ -62,8 +90,8 @@ pub fn Label(props: LabelProps) -> Element {
         .required
         .unwrap_or_else(|| field_ctx.is_some_and(|f| f.is_required()));
 
-    let state = Label {
-        id: props.id.clone(),
+    let state = LabelModel {
+        id: resolved_id,
         html_for: resolved_for,
     };
     let attrs = state

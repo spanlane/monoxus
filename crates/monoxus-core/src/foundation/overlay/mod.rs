@@ -1,12 +1,31 @@
-//! Host-neutral overlay handle, nesting depth, and policy re-exports.
+//! Host-neutral overlay handle, nesting depth, grace corridor, focus scope, branch registry,
+//! escape guard, dismiss layer, presence orchestration, and policy re-exports.
 
+pub mod animating;
+pub mod branch;
+pub mod dismiss;
+pub mod escape;
+pub mod floating;
+pub mod focus;
+pub mod grace;
 pub mod handle;
+pub mod hover;
+pub mod presence;
 
+pub use self::animating::*;
+pub use self::branch::*;
+pub use self::dismiss::*;
+pub use self::escape::*;
+pub use self::floating::*;
+pub use self::focus::*;
+pub use self::grace::*;
 pub use self::handle::*;
+pub use self::hover::*;
+pub use self::presence::*;
 pub use ui_sdk::foundation::overlay::coordinator::*;
 
 /// Monotonic nesting depth context shared across overlay primitives (`Dialog`, `Popover`,
-/// `Tooltip`, `Select`, `HoverCard`, `Menu`, `SubMenu`).
+/// `Tooltip`, `Select`, `PreviewCard`, `Menu`, `SubMenu`).
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Default)]
 pub struct OverlayDepthContext {
     pub depth: u32,

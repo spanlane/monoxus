@@ -1,7 +1,7 @@
 use dioxus::prelude::*;
-use monoxus::select::{
-    SelectContent, SelectGroup, SelectItem, SelectLabel, SelectRoot, SelectSeparator,
-    SelectTrigger, SelectValue, SelectViewport,
+use monoxus_dom_select::select::{
+    SelectList, SelectPopup, SelectPositioner, SelectGroup, SelectItem, SelectLabel, SelectRoot, SelectSeparator,
+    SelectTrigger, SelectValue,
 };
 
 use super::shared::{BADGE_STYLE, ItemRow};
@@ -41,9 +41,10 @@ pub fn GroupedSelectSection() -> Element {
                         }
                         span { style: "color: #9333ea; font-size: 0.75rem;", "▼" }
                     }
-                    SelectContent {
+                    SelectPositioner {
+                        SelectPopup {
                         style: "z-index: 50; background: white; border: 1px solid #d8b4fe; border-radius: 0.375rem; box-shadow: 0 10px 15px -3px rgba(0,0,0,0.1); padding: 0.25rem; outline: none;",
-                        SelectViewport {
+                        SelectList {
                             SelectGroup {
                                 SelectLabel {
                                     class: "select-label".to_string(),
@@ -84,6 +85,7 @@ pub fn GroupedSelectSection() -> Element {
                                 }
                             }
                         }
+                    }
                     }
                 }
             }

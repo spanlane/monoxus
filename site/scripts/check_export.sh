@@ -31,6 +31,7 @@ REQUIRED_FILES=(
   "search-index.json"
   "sitemap.xml"
   "robots.txt"
+  "storybooxus/button/index.html"
 )
 
 HTML_ROUTES=(
@@ -56,6 +57,8 @@ if [ ! -f "$LLMS_FILE" ]; then
   exit 1
 fi
 
+expected_comp_mds="$(grep -oE 'docs/components/[a-z0-9_-]+\.md' "$LLMS_FILE" | sort -u)"
+
 component_count=0
 while IFS= read -r comp_md; do
   if [ -n "$comp_md" ]; then
@@ -64,14 +67,38 @@ while IFS= read -r comp_md; do
     HTML_ROUTES+=("${comp_route}/index.html")
     component_count=$((component_count + 1))
   fi
-done < <(grep -oE 'docs/components/[a-z0-9_-]+\.md' "$LLMS_FILE" | sort -u)
+done <<< "$expected_comp_mds"
 
 if [ "$component_count" -eq 0 ]; then
   echo "error: no component markdown entries found in '$LLMS_FILE'" >&2
   exit 1
 fi
 
+story_count=0
+shopt -s nullglob
+for story_html in "$DIST_DIR"/storybooxus/*/index.html; do
+  rel="${story_html#"$DIST_DIR"/}"
+  HTML_ROUTES+=("$rel")
+  story_count=$((story_count + 1))
+done
+shopt -u nullglob
+
+if [ "$story_count" -lt 139 ]; then
+  echo "error: expected at least 139 pre-rendered Storybooxus routes in '$DIST_DIR/storybooxus/*/index.html', found $story_count" >&2
+  exit 1
+fi
+
 errors=0
+shopt -s nullglob
+for dist_comp_md in "$DIST_DIR"/docs/components/*.md; do
+  rel="${dist_comp_md#"$DIST_DIR"/}"
+  if ! grep -Fxq "$rel" <<< "$expected_comp_mds"; then
+    echo "error: unexpected orphaned component markdown '$dist_comp_md' not listed in '$LLMS_FILE'" >&2
+    errors=1
+  fi
+done
+shopt -u nullglob
+
 for rel in "${REQUIRED_FILES[@]}"; do
   if [ ! -f "$DIST_DIR/$rel" ]; then
     echo "error: missing required export artifact '$DIST_DIR/$rel'" >&2
@@ -128,4 +155,4 @@ if [ "$errors" -ne 0 ]; then
   exit 1
 fi
 
-echo "check_export: verified ${#REQUIRED_FILES[@]} required artifacts (${#HTML_ROUTES[@]} pre-rendered HTML routes, $component_count components, 3 unique hashed assets) in '$DIST_DIR'"
+echo "check_export: verified ${#REQUIRED_FILES[@]} required artifacts (${#HTML_ROUTES[@]} pre-rendered HTML routes, $component_count components, $story_count stories, 3 unique hashed assets) in '$DIST_DIR'"

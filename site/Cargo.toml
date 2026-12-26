@@ -5,26 +5,52 @@ name = "monoxus-site"
 version = "0.1.0"
 edition = "2024"
 publish = false
+autotests = false
 description = "Official documentation and interactive showcase website for Monoxus headless Dioxus primitives."
 license = "MIT"
+
+[[test]]
+name = "api_drift_test"
+path = "tests/api_drift_test.rs"
+
+[[test]]
+name = "story_verify_test"
+path = "tests/story_verify_test/main.rs"
 
 [features]
 default = []
 web = ["dioxus/web"]
 server = ["dioxus/server", "dep:tokio"]
+native = [
+    "monoxus/native",
+    "dep:blitz-host",
+    "dep:dioxus-native",
+    "dioxus-native/scrollbars",
+    "dep:oxidase",
+    "oxidase/native",
+]
 
 [dependencies]
 dioxus = { version = "0.8.0-alpha.4", features = ["fullstack", "router"] }
-dioxus-icons = "0.2.0-alpha.4"
 futures-timer = "3"
+iconoxus = { version = "0.2.0", features = ["lucide"] }
 monoxus = { path = ".." }
+storybooxus = { version = "0.1.0", features = ["web"] }
+syntax-highlight = "0.1.0"
 tokio = { version = "1", default-features = false, features = ["sync"], optional = true }
+
+[target.'cfg(not(target_arch = "wasm32"))'.dependencies]
+blitz-host = { git = "https://github.com/spanlane/blitz-host.git", tag = "blitz-host-v0.3.21", features = ["dioxus-native"], optional = true }
+dioxus-native = { version = "0.8.0-alpha.4", optional = true }
+oxidase = { version = "0.4.18", features = ["native"], optional = true }
 
 [target.'cfg(target_arch = "wasm32")'.dependencies]
 wasm-bindgen = "0.2"
 web-sys = { version = "0.3", features = [
     "Clipboard",
+    "CssStyleDeclaration",
     "Document",
+    "DomRect",
     "DomTokenList",
     "Element",
     "Event",
@@ -32,17 +58,24 @@ web-sys = { version = "0.3", features = [
     "HtmlElement",
     "HtmlHeadElement",
     "KeyboardEvent",
+    "Location",
     "MediaQueryList",
     "Navigator",
     "Node",
+    "ScrollBehavior",
+    "ScrollToOptions",
+    "Selection",
     "Storage",
     "Window",
 ] }
 
 [build-dependencies]
 pulldown-cmark = { version = "0.12", default-features = false, features = ["html"] }
+syntax-highlight = "0.1.0"
 
 [dev-dependencies]
+dioxus-ssr = "0.8.0-alpha.4"
+storybooxus = { version = "0.1.0", features = ["verify"] }
 syn = { version = "2", features = ["full"] }
 
 [profile.dev]
@@ -51,8 +84,172 @@ debug = "line-tables-only"
 [profile.dev.package."*"]
 debug = false
 
+# Hot-path opt-level = 3 whitelist (rendering, layout, text shaping, image/SVG, GPU)
+[profile.dev.package.vello]
+opt-level = 3
+[profile.dev.package.vello_cpu]
+opt-level = 3
+[profile.dev.package.vello_common]
+opt-level = 3
+[profile.dev.package.vello_encoding]
+opt-level = 3
+[profile.dev.package.vello_gpu]
+opt-level = 3
+[profile.dev.package.anyrender_vello_cpu]
+opt-level = 3
+[profile.dev.package.anyrender_vello_gpu]
+opt-level = 3
+[profile.dev.package.tiny-skia]
+opt-level = 3
+[profile.dev.package.tiny-skia-path]
+opt-level = 3
+[profile.dev.package.kurbo]
+opt-level = 3
+[profile.dev.package.peniko]
+opt-level = 3
+[profile.dev.package.parley]
+opt-level = 3
+[profile.dev.package.harfrust]
+opt-level = 3
+[profile.dev.package.skrifa]
+opt-level = 3
+[profile.dev.package.read-fonts]
+opt-level = 3
+[profile.dev.package.fontique]
+opt-level = 3
+[profile.dev.package.ab_glyph]
+opt-level = 3
+[profile.dev.package.ab_glyph_rasterizer]
+opt-level = 3
+[profile.dev.package.ttf-parser]
+opt-level = 3
+[profile.dev.package.taffy]
+opt-level = 3
+[profile.dev.package.stylo_taffy]
+opt-level = 3
+[profile.dev.package.stylo]
+opt-level = 3
+[profile.dev.package.selectors]
+opt-level = 3
+[profile.dev.package.cssparser]
+opt-level = 3
+[profile.dev.package.usvg]
+opt-level = 3
+[profile.dev.package.anyrender_svg]
+opt-level = 3
+[profile.dev.package.blitz-dom]
+opt-level = 3
+[profile.dev.package.blitz-html]
+opt-level = 3
+[profile.dev.package.blitz-paint]
+opt-level = 3
+[profile.dev.package.blitz-shell]
+opt-level = 3
+[profile.dev.package.html5ever]
+opt-level = 3
+[profile.dev.package.accesskit]
+opt-level = 3
+[profile.dev.package.accesskit_consumer]
+opt-level = 3
+[profile.dev.package.accesskit_macos]
+opt-level = 3
+[profile.dev.package.image]
+opt-level = 3
+[profile.dev.package.png]
+opt-level = 3
+[profile.dev.package.zune-jpeg]
+opt-level = 3
+[profile.dev.package.image-webp]
+opt-level = 3
+[profile.dev.package.gif]
+opt-level = 3
+[profile.dev.package.flate2]
+opt-level = 3
+[profile.dev.package.miniz_oxide]
+opt-level = 3
+[profile.dev.package.fdeflate]
+opt-level = 3
+[profile.dev.package.simd-adler32]
+opt-level = 3
+[profile.dev.package.wgpu-core]
+opt-level = 3
+[profile.dev.package.wgpu-hal]
+opt-level = 3
+[profile.dev.package.naga]
+opt-level = 3
+[profile.dev.package.roxmltree]
+opt-level = 3
+[profile.dev.package.svgtypes]
+opt-level = 3
+[profile.dev.package.simplecss]
+opt-level = 3
+[profile.dev.package.html-escape]
+opt-level = 3
+[profile.dev.package.unicode-bidi]
+opt-level = 3
+[profile.dev.package.unicode-script]
+opt-level = 3
+[profile.dev.package.unicode-vo]
+opt-level = 3
+[profile.dev.package.icu_properties]
+opt-level = 3
+[profile.dev.package.dioxus-vdom]
+opt-level = 3
+[profile.dev.package.dioxus-core]
+opt-level = 3
+[profile.dev.package.dioxus-native-dom]
+opt-level = 3
+
 [profile.release]
 opt-level = "z"
 lto = true
 codegen-units = 1
 panic = "abort"
+
+# GoCoder7/dioxus#1 (cherry-pick of upstream DioxusLabs/dioxus#6087, fixes #6086) + U8 (hidden="until-found")
+[patch.crates-io]
+const-array-vec = { git = "https://github.com/GoCoder7/dioxus.git", rev = "c6af04866" }
+const-serialize = { git = "https://github.com/GoCoder7/dioxus.git", rev = "c6af04866" }
+const-serialize-macro = { git = "https://github.com/GoCoder7/dioxus.git", rev = "c6af04866" }
+dioxus = { git = "https://github.com/GoCoder7/dioxus.git", rev = "c6af04866" }
+dioxus-asset-resolver = { git = "https://github.com/GoCoder7/dioxus.git", rev = "c6af04866" }
+dioxus-cli-config = { git = "https://github.com/GoCoder7/dioxus.git", rev = "c6af04866" }
+dioxus-config-macro = { git = "https://github.com/GoCoder7/dioxus.git", rev = "c6af04866" }
+dioxus-config-macros = { git = "https://github.com/GoCoder7/dioxus.git", rev = "c6af04866" }
+dioxus-core = { git = "https://github.com/GoCoder7/dioxus.git", rev = "c6af04866" }
+dioxus-devtools = { git = "https://github.com/GoCoder7/dioxus.git", rev = "c6af04866" }
+dioxus-devtools-types = { git = "https://github.com/GoCoder7/dioxus.git", rev = "c6af04866" }
+dioxus-document = { git = "https://github.com/GoCoder7/dioxus.git", rev = "c6af04866" }
+dioxus-fullstack = { git = "https://github.com/GoCoder7/dioxus.git", rev = "c6af04866" }
+dioxus-fullstack-core = { git = "https://github.com/GoCoder7/dioxus.git", rev = "c6af04866" }
+dioxus-fullstack-macro = { git = "https://github.com/GoCoder7/dioxus.git", rev = "c6af04866" }
+dioxus-history = { git = "https://github.com/GoCoder7/dioxus.git", rev = "c6af04866" }
+dioxus-hooks = { git = "https://github.com/GoCoder7/dioxus.git", rev = "c6af04866" }
+dioxus-html = { git = "https://github.com/GoCoder7/dioxus.git", rev = "c6af04866" }
+dioxus-html-internal-macro = { git = "https://github.com/GoCoder7/dioxus.git", rev = "c6af04866" }
+dioxus-interpreter-js = { git = "https://github.com/GoCoder7/dioxus.git", rev = "c6af04866" }
+dioxus-liveview = { git = "https://github.com/GoCoder7/dioxus.git", rev = "c6af04866" }
+dioxus-logger = { git = "https://github.com/GoCoder7/dioxus.git", rev = "c6af04866" }
+dioxus-router = { git = "https://github.com/GoCoder7/dioxus.git", rev = "c6af04866" }
+dioxus-router-macro = { git = "https://github.com/GoCoder7/dioxus.git", rev = "c6af04866" }
+dioxus-rsx = { git = "https://github.com/GoCoder7/dioxus.git", rev = "c6af04866" }
+dioxus-server = { git = "https://github.com/GoCoder7/dioxus.git", rev = "c6af04866" }
+dioxus-signals = { git = "https://github.com/GoCoder7/dioxus.git", rev = "c6af04866" }
+dioxus-ssr = { git = "https://github.com/GoCoder7/dioxus.git", rev = "c6af04866" }
+dioxus-stores = { git = "https://github.com/GoCoder7/dioxus.git", rev = "c6af04866" }
+dioxus-stores-macro = { git = "https://github.com/GoCoder7/dioxus.git", rev = "c6af04866" }
+dioxus-vdom = { git = "https://github.com/GoCoder7/dioxus.git", rev = "c6af04866" }
+dioxus-vdom-macro = { git = "https://github.com/GoCoder7/dioxus.git", rev = "c6af04866" }
+dioxus-vdom-template = { git = "https://github.com/GoCoder7/dioxus.git", rev = "c6af04866" }
+dioxus-web = { git = "https://github.com/GoCoder7/dioxus.git", rev = "c6af04866" }
+dx-env = { git = "https://github.com/GoCoder7/dioxus.git", rev = "c6af04866" }
+generational-box = { git = "https://github.com/GoCoder7/dioxus.git", rev = "c6af04866" }
+lazy-js-bundle = { git = "https://github.com/GoCoder7/dioxus.git", rev = "c6af04866" }
+manganis = { git = "https://github.com/GoCoder7/dioxus.git", rev = "c6af04866" }
+manganis-core = { git = "https://github.com/GoCoder7/dioxus.git", rev = "c6af04866" }
+manganis-macro = { git = "https://github.com/GoCoder7/dioxus.git", rev = "c6af04866" }
+subsecond = { git = "https://github.com/GoCoder7/dioxus.git", rev = "c6af04866" }
+subsecond-types = { git = "https://github.com/GoCoder7/dioxus.git", rev = "c6af04866" }
+blitz-dom = { git = "https://github.com/spanlane/blitz.git", tag = "spanlane-main-v0.3.20" }
+blitz-traits = { git = "https://github.com/spanlane/blitz.git", tag = "spanlane-main-v0.3.20" }
+dioxus-native = { git = "https://github.com/spanlane/blitz.git", tag = "spanlane-main-v0.3.20" }

@@ -1,14 +1,4 @@
-use dioxus::prelude::*;
-use ui_sdk::kernel::ChangeEvent;
-
 pub use monoxus_dom_foundation::foundation::browser::local_today;
-
-use monoxus_dom_foundation::foundation::{
-    date_time::{CalendarConfig, CalendarDate},
-    host::dom_host,
-};
-
-use super::{relationships::CalendarRelationships, types::CalendarKind};
 
 pub use monoxus_core::calendar::{
     CalendarBaseRuntime, CalendarContext, CalendarRuntime, CalendarSharedContext,
@@ -103,42 +93,10 @@ pub(crate) fn range_snapshot_value(
     SnapshotValue::Map(map)
 }
 
-#[allow(clippy::too_many_arguments)]
-pub(crate) fn use_calendar_base_runtime(
-    kind: CalendarKind,
-    rels: CalendarRelationships,
-    dom_root_id: String,
-    config: CalendarConfig,
-    placeholder_prop: Option<CalendarDate>,
-    default_placeholder: Option<CalendarDate>,
-    initial_default_from_value: Option<CalendarDate>,
-    pinned_today: Option<CalendarDate>,
-    initial_focus: bool,
-    is_date_disabled: Option<Callback<CalendarDate, bool>>,
-    is_date_unavailable: Option<Callback<CalendarDate, bool>>,
-    on_placeholder_change: Option<EventHandler<CalendarDate>>,
-    on_placeholder_change_details: Option<EventHandler<ChangeEvent<CalendarDate>>>,
-) -> CalendarBaseRuntime {
-    use_calendar_base_runtime_with_host(
-        kind,
-        rels,
-        dom_root_id,
-        config,
-        placeholder_prop,
-        default_placeholder,
-        initial_default_from_value,
-        pinned_today,
-        initial_focus,
-        is_date_disabled,
-        is_date_unavailable,
-        on_placeholder_change,
-        on_placeholder_change_details,
-        dom_host(),
-    )
-}
-
 #[cfg(test)]
 mod tests {
+    use dioxus::prelude::*;
+    use monoxus_dom_foundation::foundation::date_time::CalendarDate;
     use std::{
         cell::RefCell,
         future::Future,

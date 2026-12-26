@@ -7,6 +7,5 @@
 
 pub(crate) mod command;
 pub(crate) mod context_menu;
-pub(crate) mod dropdown_menu;
 pub(crate) mod menu;
 pub(crate) mod menubar;

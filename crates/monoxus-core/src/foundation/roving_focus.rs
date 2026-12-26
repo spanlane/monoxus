@@ -308,19 +308,22 @@ impl RovingFocusRuntime {
     ) -> Option<String> {
         let current = self.current_tab_stop.read();
         let reg = self.registry.read();
-        let candidates: Vec<RovingCandidate> = reg
+        let candidates: Vec<ui_sdk::foundation::roving_focus::RovingStopCandidate> = reg
             .iter()
             .map(|entry| {
                 let meta = entry.value();
-                RovingCandidate {
+                ui_sdk::foundation::roving_focus::RovingStopCandidate {
                     key: entry.key().clone(),
-                    dom_id: meta.dom_id.clone(),
+                    enabled: meta.enabled,
                     focusable: meta.focusable,
-                    active: is_active(entry.key(), meta),
+                    preferred: is_active(entry.key(), meta),
                 }
             })
             .collect();
-        resolve_tab_stop(current.as_deref(), &candidates)
+        ui_sdk::foundation::roving_focus::roving_stop_preserving_focusable(
+            current.as_deref(),
+            &candidates,
+        )
     }
 
     pub fn tab_index_for(&self, key: &str, focusable: bool) -> i32 {

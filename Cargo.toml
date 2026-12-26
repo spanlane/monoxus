@@ -30,36 +30,36 @@ exclude = ["site"]
 edition = "2024"
 license = "MIT"
 repository = "https://github.com/spanlane/monoxus"
-homepage = "https://github.com/spanlane/monoxus"
+homepage = "https://monoxus.com"
 
 [workspace.dependencies]
-monoxus-core = { path = "crates/monoxus-core", version = "0.2.1" }
-monoxus-dom-foundation = { path = "crates/monoxus-dom-foundation", version = "0.1.2" }
-monoxus-dom-overlays-core = { path = "crates/monoxus-dom-overlays-core", version = "0.1.1" }
-monoxus-dom-overlays = { path = "crates/monoxus-dom-overlays", version = "0.1.2" }
-monoxus-dom-menus = { path = "crates/monoxus-dom-menus", version = "0.1.1" }
-monoxus-dom-select = { path = "crates/monoxus-dom-select", version = "0.1.1" }
-monoxus-dom-forms = { path = "crates/monoxus-dom-forms", version = "0.1.1" }
-monoxus-dom-navigation = { path = "crates/monoxus-dom-navigation", version = "0.1.2" }
-monoxus-dom-datetime = { path = "crates/monoxus-dom-datetime", version = "0.1.1" }
-ui-sdk = { version = "0.4.1", default-features = false, features = ["std", "serde", "full"] }
+monoxus-core = { path = "crates/monoxus-core", version = "0.3.0" }
+monoxus-dom-foundation = { path = "crates/monoxus-dom-foundation", version = "0.2.0" }
+monoxus-dom-overlays-core = { path = "crates/monoxus-dom-overlays-core", version = "0.2.0" }
+monoxus-dom-overlays = { path = "crates/monoxus-dom-overlays", version = "0.2.0" }
+monoxus-dom-menus = { path = "crates/monoxus-dom-menus", version = "0.2.0" }
+monoxus-dom-select = { path = "crates/monoxus-dom-select", version = "0.2.0" }
+monoxus-dom-forms = { path = "crates/monoxus-dom-forms", version = "0.2.0" }
+monoxus-dom-navigation = { path = "crates/monoxus-dom-navigation", version = "0.2.0" }
+monoxus-dom-datetime = { path = "crates/monoxus-dom-datetime", version = "0.2.0" }
+ui-sdk = { version = "0.5.0", default-features = false, features = ["std", "serde", "full"] }
 dioxus = { version = "0.8.0-alpha.4", default-features = false, features = ["devtools", "document", "hooks", "html", "mounted", "signals", "macro", "asset"] }
 # Upstream FFI / host abstraction engine.
-oxidase = "0.4.16"
-oxidase-floating-ui = "0.4.16"
+oxidase = "0.4.18"
+floating-rs = { version = "0.1.0", default-features = false }
 serde = { version = "1.0", features = ["derive"] }
 futures-timer = { version = "3.0", features = ["wasm-bindgen"] }
 futures-util = { version = "0.3", default-features = false, features = ["alloc"] }
 
 [package]
 name = "monoxus"
-version = "0.4.3"
+version = "0.5.0"
 edition = "2024"
 description = "Headless Dioxus primitives and shared foundations for accessible, composable component systems."
 readme = "README.md"
 license = "MIT"
 repository = "https://github.com/spanlane/monoxus"
-homepage = "https://github.com/spanlane/monoxus"
+homepage = "https://monoxus.com"
 documentation = "https://docs.rs/monoxus"
 keywords = ["dioxus", "ui", "headless", "accessibility", "components"]
 categories = ["gui", "accessibility", "web-programming"]
@@ -68,7 +68,6 @@ exclude = [
     "site/**",
     "assets/**",
     "artifacts/**",
-    "examples/**",
     "test-results/**",
     "scripts/**",
 ]
@@ -104,27 +103,27 @@ manganis-embedded = []
 
 [[test]]
 name = "foundation_core"
-path = "tests/foundation_core.rs"
+path = "tests/foundation_core/main.rs"
 
 [[test]]
 name = "overlays"
-path = "tests/overlays.rs"
+path = "tests/overlays/main.rs"
 
 [[test]]
 name = "menus_select"
-path = "tests/menus_select.rs"
+path = "tests/menus_select/main.rs"
 
 [[test]]
 name = "forms_inputs"
-path = "tests/forms_inputs.rs"
+path = "tests/forms_inputs/main.rs"
 
 [[test]]
 name = "navigation_disclosure"
-path = "tests/navigation_disclosure.rs"
+path = "tests/navigation_disclosure/main.rs"
 
 [[test]]
 name = "datetime"
-path = "tests/datetime.rs"
+path = "tests/datetime/main.rs"
 
 [[test]]
 name = "standalone_asset_test"
@@ -133,18 +132,17 @@ required-features = ["manganis-embedded"]
 
 [dev-dependencies]
 dioxus = { workspace = true }
-oxidase-floating-ui = { workspace = true }
+floating-rs = { workspace = true }
 futures-timer = { workspace = true }
 serde_json = "1.0"
 manganis = "0.8.0-alpha.4"
 
 [target.'cfg(not(target_arch = "wasm32"))'.dev-dependencies]
-blitz-host = { git = "https://github.com/spanlane/blitz-host.git", tag = "blitz-host-v0.3.15", features = ["dioxus-native"] }
-blitz-dom = { git = "https://github.com/spanlane/blitz.git", tag = "spanlane-main-v0.3.15" }
-blitz-test-harness = { git = "https://github.com/spanlane/blitz.git", tag = "spanlane-main-v0.3.15" }
-dioxus-native-dom = { git = "https://github.com/spanlane/blitz.git", tag = "spanlane-main-v0.3.15" }
-dioxus-native = { git = "https://github.com/spanlane/blitz.git", tag = "spanlane-main-v0.3.15" }
-blitz-traits = { git = "https://github.com/spanlane/blitz.git", tag = "spanlane-main-v0.3.15" }
+blitz-dom = { git = "https://github.com/spanlane/blitz.git", tag = "spanlane-main-v0.3.20" }
+blitz-test-harness = { git = "https://github.com/spanlane/blitz.git", tag = "spanlane-main-v0.3.20" }
+dioxus-native-dom = { git = "https://github.com/spanlane/blitz.git", tag = "spanlane-main-v0.3.20" }
+dioxus-native = { git = "https://github.com/spanlane/blitz.git", tag = "spanlane-main-v0.3.20" }
+blitz-traits = { git = "https://github.com/spanlane/blitz.git", tag = "spanlane-main-v0.3.20" }
 keyboard-types = "0.8"
 
 [profile.dev]
@@ -236,7 +234,7 @@ opt-level = 3
 opt-level = 3
 
 [patch.crates-io]
-blitz-dom = { git = "https://github.com/spanlane/blitz.git", tag = "spanlane-main-v0.3.15" }
-blitz-traits = { git = "https://github.com/spanlane/blitz.git", tag = "spanlane-main-v0.3.15" }
-dioxus-native = { git = "https://github.com/spanlane/blitz.git", tag = "spanlane-main-v0.3.15" }
+blitz-dom = { git = "https://github.com/spanlane/blitz.git", tag = "spanlane-main-v0.3.20" }
+blitz-traits = { git = "https://github.com/spanlane/blitz.git", tag = "spanlane-main-v0.3.20" }
+dioxus-native = { git = "https://github.com/spanlane/blitz.git", tag = "spanlane-main-v0.3.20" }
 

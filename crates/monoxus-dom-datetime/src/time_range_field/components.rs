@@ -7,8 +7,8 @@ use monoxus_dom_foundation::{
     foundation::{
         config::use_locale_context,
         date_time::{
-            CalendarLocale, EditableSegmentKind, FieldInvalidEvent, HourCycle, TimeGranularity,
-            TimeRange, TimeValue,
+            CalendarLocale, EditableSegmentKind, FieldInvalidEvent, HourCycle, OptionalTimeValue,
+            TimeGranularity, TimeRange, TimeValue,
         },
         shared::Direction,
     },
@@ -56,10 +56,10 @@ pub struct TimeRangeFieldRootProps {
     pub on_end_value_change: Option<EventHandler<Option<TimeValue>>>,
     #[props(default)]
     pub on_end_value_change_details: Option<EventHandler<ChangeEvent<Option<TimeValue>>>>,
-    #[props(default)]
-    pub placeholder: Option<TimeValue>,
-    #[props(default)]
-    pub default_placeholder: Option<TimeValue>,
+    #[props(default, into)]
+    pub placeholder: OptionalTimeValue,
+    #[props(default, into)]
+    pub default_placeholder: OptionalTimeValue,
     #[props(default)]
     pub on_placeholder_change: Option<EventHandler<TimeValue>>,
     #[props(default)]
@@ -72,10 +72,10 @@ pub struct TimeRangeFieldRootProps {
     pub hour_cycle: Option<HourCycle>,
     #[props(default)]
     pub locale: Option<CalendarLocale>,
-    #[props(default)]
-    pub min_value: Option<TimeValue>,
-    #[props(default)]
-    pub max_value: Option<TimeValue>,
+    #[props(default, into)]
+    pub min_value: OptionalTimeValue,
+    #[props(default, into)]
+    pub max_value: OptionalTimeValue,
     #[props(default = false)]
     pub disabled: bool,
     #[props(default = false)]
@@ -107,6 +107,11 @@ pub struct TimeRangeFieldRootProps {
 /// Root group container (`<div role="group">`) for segmented time range fields.
 #[component]
 pub fn TimeRangeFieldRoot(props: TimeRangeFieldRootProps) -> Element {
+    let placeholder = props.placeholder.into_option();
+    let default_placeholder = props.default_placeholder.into_option();
+    let min_value = props.min_value.into_option();
+    let max_value = props.max_value.into_option();
+
     let resolved_locale = use_locale_context(props.locale);
     let default_range = props.default_value.unwrap_or_default();
     let initial_start = props
@@ -115,17 +120,10 @@ pub fn TimeRangeFieldRoot(props: TimeRangeFieldRootProps) -> Element {
     let initial_end = props
         .end_value
         .unwrap_or_else(|| props.value.map_or(default_range.end, |v| v.end));
-    let has_explicit_default_placeholder = props.default_placeholder.is_some();
-    let initial_placeholder = props
-        .placeholder
-        .or(props.default_placeholder)
-        .unwrap_or_else(|| {
-            default_time_field_placeholder(
-                initial_start.or(initial_end),
-                props.min_value,
-                props.max_value,
-            )
-        });
+    let has_explicit_default_placeholder = default_placeholder.is_some();
+    let initial_placeholder = placeholder.or(default_placeholder).unwrap_or_else(|| {
+        default_time_field_placeholder(initial_start.or(initial_end), min_value, max_value)
+    });
 
     render_range_field_root::<TimeFieldPolicy>(
         RangeFieldRootSpec {
@@ -142,7 +140,7 @@ pub fn TimeRangeFieldRoot(props: TimeRangeFieldRootProps) -> Element {
             end_value: props.end_value,
             on_end_value_change: props.on_end_value_change,
             on_end_value_change_details: props.on_end_value_change_details,
-            placeholder: props.placeholder,
+            placeholder,
             has_explicit_default_placeholder,
             on_placeholder_change: props.on_placeholder_change,
             on_placeholder_change_details: props.on_placeholder_change_details,
@@ -151,8 +149,8 @@ pub fn TimeRangeFieldRoot(props: TimeRangeFieldRootProps) -> Element {
             hour_cycle: props.hour_cycle,
             locale: resolved_locale,
             hide_time_zone: false,
-            min_value: props.min_value,
-            max_value: props.max_value,
+            min_value,
+            max_value,
             disabled: props.disabled,
             read_only: props.read_only,
             required: props.required,

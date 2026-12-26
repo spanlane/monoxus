@@ -23,14 +23,17 @@ use super::{
     super::{
         attrs::ScrollAreaScrollbarAttributes,
         runtime::{
-            ScrollAreaRuntime, forward_wheel_to_viewport_with_dir, try_release_pointer_capture,
-            try_set_pointer_capture,
+            ScrollAreaRuntime, forward_wheel_to_viewport_with_dir, measure_scrollbar_padding,
+            try_release_pointer_capture, try_set_pointer_capture,
         },
         state::{
-            get_scroll_position_from_pointer_for_orientation, get_thumb_size, is_overflowing,
-            is_scrollbar_visible, transition_scroll_state,
+            format_scroll_area_thumb_css_vars, get_scroll_position_from_pointer_for_orientation,
+            get_thumb_size, is_overflowing, is_scrollbar_visible, transition_scroll_state,
         },
-        types::{ScrollAreaSizes, ScrollAreaStateEvent, ScrollAreaType, ScrollbarPadding},
+        types::{
+            DEFAULT_SCROLLING_TIMEOUT_MS, OverflowEdgeThreshold, ScrollAreaSizes,
+            ScrollAreaStateEvent, ScrollAreaType, ScrollbarPadding,
+        },
     },
     ScrollAreaContext, ScrollbarContext,
 };
@@ -39,9 +42,12 @@ use super::{
 pub struct ScrollAreaScrollbarProps {
     #[props(default, into)]
     pub id: Option<String>,
+    #[props(default = Orientation::Vertical)]
     pub orientation: Orientation,
     #[props(default = false)]
     pub force_mount: bool,
+    #[props(default = false)]
+    pub keep_mounted: bool,
     #[props(default)]
     pub children: Element,
     #[props(default, into)]
@@ -63,6 +69,7 @@ fn apply_pointer_scroll(
     offset: f64,
     orientation: Orientation,
     dir: Direction,
+    threshold: OverflowEdgeThreshold,
     sizes: Signal<ScrollAreaSizes>,
     mut runtime: ScrollAreaRuntime,
 ) -> bool {
@@ -94,7 +101,8 @@ fn apply_pointer_scroll(
         orientation,
         dir,
     );
-    let metrics_peek = runtime.viewport_metrics.try_peek().ok().and_then(|m| *m);
+    let metrics_peek = get_element_scroll_metrics(viewport_id)
+        .or_else(|| runtime.viewport_metrics.try_peek().ok().and_then(|m| *m));
     let scrolled = match orientation {
         Orientation::Horizontal => {
             let cur_top = metrics_peek.map(|m| m.scroll_top).unwrap_or(0.0);
@@ -110,6 +118,12 @@ fn apply_pointer_scroll(
     }
     if let Some(m) = get_element_scroll_metrics(viewport_id) {
         runtime.viewport_metrics.set(Some(m));
+        runtime.sync_overflow_from_metrics(viewport_id, m, dir, threshold);
+        runtime.trigger_scrolling(
+            orientation == Orientation::Horizontal,
+            orientation != Orientation::Horizontal,
+            DEFAULT_SCROLLING_TIMEOUT_MS,
+        );
         true
     } else {
         false
@@ -178,11 +192,12 @@ fn finish_pointer_drag(
             && py >= root_rect.y
             && py <= root_rect.y + root_rect.height;
         runtime.set_pointer_inside(inside);
+        runtime.set_hovering(inside);
     }
     let scroll_type = type_sig
         .try_peek()
         .map(|t| *t)
-        .unwrap_or(ScrollAreaType::Hover);
+        .unwrap_or(ScrollAreaType::Auto);
     let delay = scroll_hide_delay_sig.try_peek().map(|d| *d).unwrap_or(600);
     runtime.end_drag(scroll_type, delay);
 }
@@ -285,14 +300,17 @@ pub fn ScrollAreaScrollbar(props: ScrollAreaScrollbarProps) -> Element {
     let is_visible = is_dragging_val
         || is_scrollbar_visible(scroll_type, scroll_state, hover_visible, overflowing);
     let presence = use_presence(is_visible, &scrollbar_id, true, None);
-    let should_render = props.force_mount || presence.should_render();
-    let keep_corner_active = props.force_mount || is_visible;
+    let keep_mounted = props.force_mount || props.keep_mounted;
+    let should_render = keep_mounted || presence.should_render();
+    let keep_corner_active = keep_mounted || is_visible;
 
     let mut should_render_sig = use_signal(|| should_render);
     sync_signal(&mut should_render_sig, should_render);
     let mut keep_corner_active_sig = use_signal(|| keep_corner_active);
     sync_signal(&mut keep_corner_active_sig, keep_corner_active);
     let alive = use_hook(|| CopyValue::new(true));
+    let thumb_id_sig = use_signal(|| thumb_id_resolved.clone());
+    let thumb_mount_rev = use_signal(|| 0u64);
 
     let resize_guard_cell = use_hook(|| Rc::new(RefCell::new(WatcherGuard::noop())));
 
@@ -304,15 +322,29 @@ pub fn ScrollAreaScrollbar(props: ScrollAreaScrollbarProps) -> Element {
             let mut runtime = ctx.runtime;
             move |(rendered, sid, vid)| {
                 if rendered {
+                    let tid = thumb_id_sig
+                        .try_peek()
+                        .map(|g| g.clone())
+                        .unwrap_or_default();
+                    let padding = measure_scrollbar_padding(&sid, &tid, orientation);
                     if let Some(rect) = get_element_client_rect(&sid) {
                         let track_size = match orientation {
                             Orientation::Horizontal => rect.width,
                             Orientation::Vertical | Orientation::Both => rect.height,
                         };
-                        if track_size > 0.0 && sizes.peek().scrollbar_size != track_size {
-                            sizes.write().scrollbar_size = track_size;
+                        let cur = *sizes.peek();
+                        let next_track = if track_size > 0.0 {
+                            track_size
+                        } else {
+                            cur.scrollbar_size
+                        };
+                        if cur.scrollbar_size != next_track || cur.padding != padding {
+                            sizes.set(cur.with_scrollbar_size(next_track).with_padding(padding));
                         }
                         runtime.sync_corner_size(orientation, rect.width, rect.height);
+                    } else if sizes.peek().padding != padding {
+                        let cur = *sizes.peek();
+                        sizes.set(cur.with_padding(padding));
                     }
 
                     {
@@ -328,19 +360,37 @@ pub fn ScrollAreaScrollbar(props: ScrollAreaScrollbarProps) -> Element {
                             {
                                 return;
                             }
+                            let tid_shot = thumb_id_sig
+                                .try_peek()
+                                .map(|g| g.clone())
+                                .unwrap_or_default();
+                            let padding =
+                                measure_scrollbar_padding(&sid_shot, &tid_shot, orientation);
                             if let Some(rect) = get_element_client_rect(&sid_shot) {
                                 let track_size = match orientation {
                                     Orientation::Horizontal => rect.width,
                                     Orientation::Vertical | Orientation::Both => rect.height,
                                 };
-                                if track_size > 0.0
-                                    && s.try_peek()
-                                        .is_ok_and(|cur| cur.scrollbar_size != track_size)
-                                    && let Ok(mut guard) = s.try_write()
-                                {
-                                    guard.scrollbar_size = track_size;
+                                if let Ok(cur) = s.try_peek().map(|g| *g) {
+                                    let next_track = if track_size > 0.0 {
+                                        track_size
+                                    } else {
+                                        cur.scrollbar_size
+                                    };
+                                    if (cur.scrollbar_size != next_track || cur.padding != padding)
+                                        && let Ok(mut guard) = s.try_write()
+                                    {
+                                        *guard = cur
+                                            .with_scrollbar_size(next_track)
+                                            .with_padding(padding);
+                                    }
                                 }
                                 rt.sync_corner_size(orientation, rect.width, rect.height);
+                            } else if let Ok(cur) = s.try_peek().map(|g| *g)
+                                && cur.padding != padding
+                                && let Ok(mut guard) = s.try_write()
+                            {
+                                *guard = cur.with_padding(padding);
                             }
                             if let Some(m) = get_element_scroll_metrics(&vid_shot) {
                                 let (content, viewport) = match orientation {
@@ -359,6 +409,7 @@ pub fn ScrollAreaScrollbar(props: ScrollAreaScrollbarProps) -> Element {
                         });
                     }
 
+                    let sid_resize = sid.clone();
                     let mut s = sizes;
                     let mut rt = runtime;
                     let next_guard = start_resize_monitor(
@@ -375,11 +426,19 @@ pub fn ScrollAreaScrollbar(props: ScrollAreaScrollbarProps) -> Element {
                                 Orientation::Horizontal => size.width,
                                 Orientation::Vertical | Orientation::Both => size.height,
                             };
-                            if s.try_peek()
-                                .is_ok_and(|cur| cur.scrollbar_size != track_size)
+                            let tid_resize = thumb_id_sig
+                                .try_peek()
+                                .map(|g| g.clone())
+                                .unwrap_or_default();
+                            let padding =
+                                measure_scrollbar_padding(&sid_resize, &tid_resize, orientation);
+                            if let Ok(cur) = s.try_peek().map(|g| *g)
+                                && (cur.scrollbar_size != track_size || cur.padding != padding)
                                 && let Ok(mut guard) = s.try_write()
                             {
-                                guard.scrollbar_size = track_size;
+                                *guard = cur
+                                    .with_scrollbar_size(track_size)
+                                    .with_padding(padding);
                             }
                             rt.sync_corner_size(orientation, size.width, size.height);
                         },
@@ -390,6 +449,30 @@ pub fn ScrollAreaScrollbar(props: ScrollAreaScrollbarProps) -> Element {
                     std::mem::replace(&mut *resize_guard_cell.borrow_mut(), WatcherGuard::noop())
                         .stop();
                     runtime.sync_corner_size(orientation, 0.0, 0.0);
+                }
+            }
+        },
+    ));
+
+    use_effect(use_reactive(
+        (
+            &should_render,
+            &scrollbar_id,
+            &thumb_id_sig(),
+            &thumb_mount_rev(),
+        ),
+        {
+            let mut sizes = sizes;
+            move |(rendered, sid, tid, _rev)| {
+                if !rendered {
+                    return;
+                }
+                let padding = measure_scrollbar_padding(&sid, &tid, orientation);
+                if let Ok(cur) = sizes.try_peek().map(|g| *g)
+                    && cur.padding != padding
+                    && let Ok(mut guard) = sizes.try_write()
+                {
+                    *guard = cur.with_padding(padding);
                 }
             }
         },
@@ -420,7 +503,7 @@ pub fn ScrollAreaScrollbar(props: ScrollAreaScrollbarProps) -> Element {
                 let scroll_type = type_sig
                     .try_peek()
                     .map(|t| *t)
-                    .unwrap_or(ScrollAreaType::Hover);
+                    .unwrap_or(ScrollAreaType::Auto);
                 let delay = scroll_hide_delay_sig.try_peek().map(|d| *d).unwrap_or(600);
                 runtime.end_drag(scroll_type, delay);
             }
@@ -443,12 +526,13 @@ pub fn ScrollAreaScrollbar(props: ScrollAreaScrollbarProps) -> Element {
     let scrollbar_ctx = ScrollbarContext {
         orientation,
         scrollbar_id: use_signal(|| scrollbar_id.clone()),
-        thumb_id: use_signal(|| thumb_id_resolved.clone()),
+        thumb_id: thumb_id_sig,
+        thumb_mount_rev,
         sizes,
         pointer_offset,
         is_dragging,
         thumb_pointer_active,
-        force_mount: props.force_mount,
+        force_mount: keep_mounted,
     };
     use_context_provider(|| scrollbar_ctx);
 
@@ -472,6 +556,7 @@ pub fn ScrollAreaScrollbar(props: ScrollAreaScrollbarProps) -> Element {
         let rels = ctx.relationships;
         let runtime = ctx.runtime;
         let dir_sig = ctx.dir;
+        let threshold_sig = ctx.overflow_edge_threshold;
         let last_drag_coords = Rc::clone(&last_drag_coords);
         move || {
             let Some((x, y)) = pending_drag_point() else {
@@ -487,6 +572,7 @@ pub fn ScrollAreaScrollbar(props: ScrollAreaScrollbarProps) -> Element {
             let vid = rels.peek().viewport_id().to_string();
             let offset = *pointer_offset.peek();
             let dir = dir_sig.try_peek().map(|d| *d).unwrap_or(Direction::Ltr);
+            let threshold = threshold_sig.try_peek().map(|t| *t).unwrap_or_default();
             if apply_pointer_scroll(
                 &vid,
                 &sid,
@@ -495,6 +581,7 @@ pub fn ScrollAreaScrollbar(props: ScrollAreaScrollbarProps) -> Element {
                 offset,
                 orientation,
                 dir,
+                threshold,
                 sizes,
                 runtime,
             ) {
@@ -508,31 +595,42 @@ pub fn ScrollAreaScrollbar(props: ScrollAreaScrollbarProps) -> Element {
     }
 
     let thumb_size = get_thumb_size(current_sizes);
+    let thumb_vars = format_scroll_area_thumb_css_vars(orientation, thumb_size);
     let base_style = match orientation {
         Orientation::Vertical | Orientation::Both => format!(
-            "position: absolute; top: 0; bottom: var(--monoxus-scroll-area-corner-height, var(--radix-scroll-area-corner-height, 0px)); right: {}; left: {}; pointer-events: auto; --monoxus-scroll-area-thumb-height: {thumb_size}px; --radix-scroll-area-thumb-height: {thumb_size}px;",
+            "position: absolute; top: 0; bottom: var(--scroll-area-corner-height, var(--monoxus-scroll-area-corner-height, var(--radix-scroll-area-corner-height, 0px))); right: {}; left: {}; touch-action: none; user-select: none; {thumb_vars} --monoxus-scroll-area-thumb-height: {thumb_size}px; --radix-scroll-area-thumb-height: {thumb_size}px;",
             if dir == Direction::Ltr { "0" } else { "auto" },
             if dir == Direction::Rtl { "0" } else { "auto" },
         ),
         Orientation::Horizontal => format!(
-            "position: absolute; bottom: 0; left: {}; right: {}; pointer-events: auto; --monoxus-scroll-area-thumb-width: {thumb_size}px; --radix-scroll-area-thumb-width: {thumb_size}px;",
+            "position: absolute; bottom: 0; left: {}; right: {}; touch-action: none; user-select: none; {thumb_vars} --monoxus-scroll-area-thumb-width: {thumb_size}px; --radix-scroll-area-thumb-width: {thumb_size}px;",
             if dir == Direction::Rtl {
-                "var(--monoxus-scroll-area-corner-width, var(--radix-scroll-area-corner-width, 0px))"
+                "var(--scroll-area-corner-width, var(--monoxus-scroll-area-corner-width, var(--radix-scroll-area-corner-width, 0px)))"
             } else {
                 "0"
             },
             if dir == Direction::Ltr {
-                "var(--monoxus-scroll-area-corner-width, var(--radix-scroll-area-corner-width, 0px))"
+                "var(--scroll-area-corner-width, var(--monoxus-scroll-area-corner-width, var(--radix-scroll-area-corner-width, 0px)))"
             } else {
                 "0"
             },
         ),
     };
+    let hovering = ctx.runtime.hovering();
+    let axis_scrolling = match orientation {
+        Orientation::Horizontal => ctx.runtime.scrolling_x(),
+        Orientation::Vertical => ctx.runtime.scrolling_y(),
+        Orientation::Both => ctx.runtime.is_scrolling(),
+    };
+    let overflow_edges = ctx.runtime.overflow_edges();
     let scrollbar_attrs =
         ScrollAreaScrollbarAttributes::new(&scrollbar_id, orientation, &viewport_id)
-            .with_visible(is_visible);
+            .with_visible(is_visible)
+            .with_hovering(hovering)
+            .with_scrolling(axis_scrolling)
+            .with_overflow_edges(overflow_edges);
 
-    let mut base = Vec::with_capacity(18);
+    let mut base = Vec::with_capacity(28);
     base.push(Attribute::new(
         "id",
         scrollbar_attrs.id().to_string(),
@@ -568,6 +666,41 @@ pub fn ScrollAreaScrollbar(props: ScrollAreaScrollbarProps) -> Element {
     base.push(Attribute::new(
         "data-monoxus-scroll-area-scrollbar",
         "",
+        None,
+        false,
+    ));
+    if let Some(val) = scrollbar_attrs.data_hovering() {
+        base.push(Attribute::new("data-hovering", val, None, false));
+    }
+    if let Some(val) = scrollbar_attrs.data_scrolling() {
+        base.push(Attribute::new("data-scrolling", val, None, false));
+    }
+    if let Some(val) = scrollbar_attrs.data_has_overflow_x() {
+        base.push(Attribute::new("data-has-overflow-x", val, None, false));
+    }
+    if let Some(val) = scrollbar_attrs.data_has_overflow_y() {
+        base.push(Attribute::new("data-has-overflow-y", val, None, false));
+    }
+    if let Some(val) = scrollbar_attrs.data_overflow_x_start() {
+        base.push(Attribute::new("data-overflow-x-start", val, None, false));
+    }
+    if let Some(val) = scrollbar_attrs.data_overflow_x_end() {
+        base.push(Attribute::new("data-overflow-x-end", val, None, false));
+    }
+    if let Some(val) = scrollbar_attrs.data_overflow_y_start() {
+        base.push(Attribute::new("data-overflow-y-start", val, None, false));
+    }
+    if let Some(val) = scrollbar_attrs.data_overflow_y_end() {
+        base.push(Attribute::new("data-overflow-y-end", val, None, false));
+    }
+    base.push(Attribute::new(
+        "onmousedown",
+        AttributeValue::Listener(
+            ListenerCallback::<PlatformEventData>::new(move |evt: Event<PlatformEventData>| {
+                evt.prevent_default();
+            })
+            .erase(),
+        ),
         None,
         false,
     ));
@@ -636,6 +769,7 @@ pub fn ScrollAreaScrollbar(props: ScrollAreaScrollbarProps) -> Element {
                 let sid = scrollbar_id.clone();
                 let rels = ctx.relationships;
                 let dir_sig = ctx.dir;
+                let threshold_sig = ctx.overflow_edge_threshold;
                 let type_sig = ctx.r#type;
                 let scroll_hide_delay_sig = ctx.scroll_hide_delay;
 
@@ -678,6 +812,7 @@ pub fn ScrollAreaScrollbar(props: ScrollAreaScrollbarProps) -> Element {
                         let vid = rels.peek().viewport_id().to_string();
                         let offset = *pointer_offset.peek();
                         let dir = dir_sig.try_peek().map(|d| *d).unwrap_or(Direction::Ltr);
+                        let threshold = threshold_sig.try_peek().map(|t| *t).unwrap_or_default();
                         if apply_pointer_scroll(
                             &vid,
                             &sid_move,
@@ -686,6 +821,7 @@ pub fn ScrollAreaScrollbar(props: ScrollAreaScrollbarProps) -> Element {
                             offset,
                             orientation,
                             dir,
+                            threshold,
                             sizes,
                             runtime,
                         ) {
@@ -730,6 +866,7 @@ pub fn ScrollAreaScrollbar(props: ScrollAreaScrollbarProps) -> Element {
                     let coords = evt.client_coordinates();
                     let vid = rels.peek().viewport_id().to_string();
                     let dir = dir_sig.try_peek().map(|d| *d).unwrap_or(Direction::Ltr);
+                    let threshold = threshold_sig.try_peek().map(|t| *t).unwrap_or_default();
                     if apply_pointer_scroll(
                         &vid,
                         &sid,
@@ -738,6 +875,7 @@ pub fn ScrollAreaScrollbar(props: ScrollAreaScrollbarProps) -> Element {
                         0.0,
                         orientation,
                         dir,
+                        threshold,
                         sizes,
                         runtime,
                     ) {
@@ -754,10 +892,11 @@ pub fn ScrollAreaScrollbar(props: ScrollAreaScrollbarProps) -> Element {
         "onpointermove",
         AttributeValue::Listener(
             ListenerCallback::<PlatformEventData>::new({
-                let sid = scrollbar_id;
+                let sid = scrollbar_id.clone();
                 let rels = ctx.relationships;
                 let runtime = ctx.runtime;
                 let dir_sig = ctx.dir;
+                let threshold_sig = ctx.overflow_edge_threshold;
                 let last_drag_coords = Rc::clone(&last_drag_coords);
 
                 move |evt: Event<PlatformEventData>| {
@@ -772,6 +911,7 @@ pub fn ScrollAreaScrollbar(props: ScrollAreaScrollbarProps) -> Element {
                     let vid = rels.peek().viewport_id().to_string();
                     let offset = *pointer_offset.peek();
                     let dir = dir_sig.try_peek().map(|d| *d).unwrap_or(Direction::Ltr);
+                    let threshold = threshold_sig.try_peek().map(|t| *t).unwrap_or_default();
                     if apply_pointer_scroll(
                         &vid,
                         &sid,
@@ -780,6 +920,7 @@ pub fn ScrollAreaScrollbar(props: ScrollAreaScrollbarProps) -> Element {
                         offset,
                         orientation,
                         dir,
+                        threshold,
                         sizes,
                         runtime,
                     ) {
@@ -867,12 +1008,50 @@ pub fn ScrollAreaScrollbar(props: ScrollAreaScrollbarProps) -> Element {
         false,
     ));
     base.push(Attribute::new(
+        "onpointercancel",
+        AttributeValue::Listener(
+            ListenerCallback::<PlatformEventData>::new({
+                let mounted_el = Rc::clone(&mounted_el);
+                let captured_pid = Rc::clone(&captured_pid);
+                let doc_move_guard = Rc::clone(&doc_move_guard);
+                let doc_up_guard = Rc::clone(&doc_up_guard);
+                let last_drag_coords = Rc::clone(&last_drag_coords);
+                let runtime = ctx.runtime;
+                let rels = ctx.relationships;
+                let type_sig = ctx.r#type;
+                let scroll_hide_delay_sig = ctx.scroll_hide_delay;
+                move |evt: Event<PlatformEventData>| {
+                    let evt: PointerEvent = evt.map(|d| PointerData::from(d));
+                    finish_pointer_drag(
+                        Some(&evt),
+                        &mounted_el,
+                        &captured_pid,
+                        &doc_move_guard,
+                        &doc_up_guard,
+                        &last_drag_coords,
+                        pending_drag_point,
+                        is_dragging,
+                        thumb_pointer_active,
+                        runtime,
+                        rels,
+                        type_sig,
+                        scroll_hide_delay_sig,
+                    );
+                }
+            })
+            .erase(),
+        ),
+        None,
+        false,
+    ));
+    base.push(Attribute::new(
         "onwheel",
         AttributeValue::Listener(
             ListenerCallback::<PlatformEventData>::new({
                 let rels = ctx.relationships;
                 let mut runtime = ctx.runtime;
                 let dir_sig = ctx.dir;
+                let threshold_sig = ctx.overflow_edge_threshold;
                 move |evt: Event<PlatformEventData>| {
                     let evt: WheelEvent = evt.map(|d| WheelData::from(d));
                     let vid = rels.peek().viewport_id().to_string();
@@ -882,15 +1061,20 @@ pub fn ScrollAreaScrollbar(props: ScrollAreaScrollbarProps) -> Element {
                         WheelDelta::Lines(l) => (l.x * 16.0, l.y * 16.0),
                         WheelDelta::Pages(pg) => (pg.x * 100.0, pg.y * 100.0),
                     };
-                    let within_bounds = forward_wheel_to_viewport_with_dir(
-                        &vid,
-                        dx,
-                        dy,
-                        orientation,
-                        *dir_sig.peek(),
-                    );
+                    let dir_val = dir_sig.try_peek().map(|d| *d).unwrap_or(Direction::Ltr);
+                    let threshold_val = threshold_sig.try_peek().map(|t| *t).unwrap_or_default();
+                    let within_bounds =
+                        forward_wheel_to_viewport_with_dir(&vid, dx, dy, orientation, dir_val);
                     if let Some(m) = get_element_scroll_metrics(&vid) {
                         runtime.viewport_metrics.set(Some(m));
+                        runtime.sync_overflow_from_metrics(&vid, m, dir_val, threshold_val);
+                        if within_bounds {
+                            runtime.trigger_scrolling(
+                                orientation == Orientation::Horizontal,
+                                orientation != Orientation::Horizontal,
+                                DEFAULT_SCROLLING_TIMEOUT_MS,
+                            );
+                        }
                     }
                     if within_bounds {
                         evt.prevent_default();
@@ -907,9 +1091,23 @@ pub fn ScrollAreaScrollbar(props: ScrollAreaScrollbarProps) -> Element {
         AttributeValue::Listener(
             ListenerCallback::<PlatformEventData>::new({
                 let mounted_el = Rc::clone(&mounted_el);
+                let sid = scrollbar_id;
+                let tid_sig = thumb_id_sig;
+                let mut sizes = sizes;
                 move |evt: Event<PlatformEventData>| {
                     let evt: MountedEvent = evt.map(|d| MountedData::from(d));
                     *mounted_el.borrow_mut() = Some(oxidase::Element::from_mounted(evt.data()));
+                    let tid = tid_sig
+                        .try_peek()
+                        .map(|g| g.clone())
+                        .unwrap_or_default();
+                    let padding = measure_scrollbar_padding(&sid, &tid, orientation);
+                    if let Ok(cur) = sizes.try_peek().map(|g| *g)
+                        && cur.padding != padding
+                        && let Ok(mut guard) = sizes.try_write()
+                    {
+                        *guard = cur.with_padding(padding);
+                    }
                 }
             })
             .erase(),

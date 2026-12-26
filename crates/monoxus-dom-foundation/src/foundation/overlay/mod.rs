@@ -1,4 +1,6 @@
 #[doc(hidden)]
+pub mod animating;
+#[doc(hidden)]
 pub mod arrow;
 pub mod dismiss;
 pub mod floating;
@@ -12,6 +14,9 @@ pub mod watcher;
 
 #[doc(hidden)]
 #[allow(unused_imports)]
+pub use self::animating::*;
+#[doc(hidden)]
+#[allow(unused_imports)]
 pub use self::arrow::*;
 pub use self::dismiss::*;
 pub use self::floating::*;
@@ -23,6 +28,12 @@ pub use self::presence::*;
 #[doc(hidden)]
 #[allow(unused_imports)]
 pub use self::watcher::*;
+pub use monoxus_core::foundation::overlay::{
+    OverlayBranchChangeCallback, OverlayBranchContext, OverlayEscapeGuardContext,
+    OverlayEscapeGuardFn, OverlayEscapeGuardRegistry, try_use_overlay_escape_guard,
+    use_overlay_branch_provider, use_overlay_branch_registration,
+    use_overlay_branches_registration,
+};
 pub use ui_sdk::foundation::overlay::coordinator::*;
 
 #[doc(hidden)]
@@ -39,7 +50,7 @@ use std::{
     task::{Context, Poll},
 };
 
-use crate::foundation::browser::WatcherGuard;
+use crate::foundation::browser::{LiveScopeHandle, WatcherGuard, WeakLiveScopeHandle};
 
 pub type OverlayEscapeHandler = Rc<RefCell<dyn FnMut()>>;
 pub type OverlayEscapeResultHandler = Rc<RefCell<dyn FnMut() -> EscapeDispatchResult>>;
@@ -59,8 +70,7 @@ struct PropagatingOutsideState {
 
 struct RegisteredEscapeHandler {
     handler: OverlayEscapeResultHandler,
-    runtime: Option<Weak<dioxus::core::Runtime>>,
-    scope_id: Option<dioxus::core::ScopeId>,
+    scope: Option<WeakLiveScopeHandle>,
 }
 
 #[derive(Default)]
@@ -279,9 +289,9 @@ fn prune_expired_escape_handlers_locked(
         .iter()
         .filter(|(_, entry)| {
             entry
-                .runtime
+                .scope
                 .as_ref()
-                .is_some_and(|weak| weak.upgrade().is_none())
+                .is_some_and(WeakLiveScopeHandle::is_runtime_expired)
         })
         .map(|(key, _)| key.clone())
         .collect();
@@ -368,11 +378,8 @@ pub fn register_overlay_escape_handler_with_result(
     if layer_id.is_empty() {
         return;
     }
-    let current_runtime = dioxus::core::Runtime::try_current();
-    let scope_id = current_runtime
-        .as_ref()
-        .and_then(|rt| rt.try_current_scope_id());
-    let runtime_weak = current_runtime.as_ref().map(Rc::downgrade);
+    let live_scope = LiveScopeHandle::capture_current();
+    let runtime_weak = live_scope.as_ref().map(LiveScopeHandle::runtime_weak);
 
     OVERLAY_COORDINATOR.with(|coord| {
         coord.borrow_mut().ensure_open(spec);
@@ -380,8 +387,7 @@ pub fn register_overlay_escape_handler_with_result(
 
     let entry = RegisteredEscapeHandler {
         handler: Rc::new(RefCell::new(handler)),
-        runtime: runtime_weak.clone(),
-        scope_id,
+        scope: live_scope.as_ref().map(LiveScopeHandle::downgrade),
     };
 
     let (replaced, expired) = ESCAPE_HANDLERS.with(|reg| {
@@ -423,6 +429,7 @@ pub fn unregister_overlay_escape_handler(layer_id: &str) {
     }
 }
 
+#[allow(dead_code)]
 pub(crate) fn has_overlay_escape_handler(layer_id: &str) -> bool {
     ESCAPE_HANDLERS.with(|reg| reg.borrow().handlers.contains_key(layer_id))
 }
@@ -454,7 +461,7 @@ pub(crate) fn dispatch_central_escape_event() -> OverlayDismissOutcome {
 
     let mut outcome = OverlayDismissOutcome::default();
     let mut should_mark_consumed = false;
-    let mut mark_runtime: Option<(Rc<dioxus::core::Runtime>, dioxus::core::ScopeId)> = None;
+    let mut mark_runtime: Option<LiveScopeHandle> = None;
 
     for spec in layer_specs {
         if !spec.dismiss_on_escape {
@@ -475,11 +482,11 @@ pub(crate) fn dispatch_central_escape_event() -> OverlayDismissOutcome {
             let mut reg = reg.borrow_mut();
             expired_handlers = prune_expired_escape_handlers_locked(&mut reg);
             let found = reg.handlers.get(&spec.id).and_then(|entry| {
-                let rt = match &entry.runtime {
+                let scope = match &entry.scope {
                     Some(weak) => Some(weak.upgrade()?),
                     None => None,
                 };
-                Some((Rc::clone(&entry.handler), rt, entry.scope_id))
+                Some((Rc::clone(&entry.handler), scope))
             });
             if reg.handlers.is_empty() {
                 observer_to_drop = reg.observer.take();
@@ -491,7 +498,7 @@ pub(crate) fn dispatch_central_escape_event() -> OverlayDismissOutcome {
             guard.stop();
         }
 
-        let Some((handler, rt, scope_id)) = handler_entry else {
+        let Some((handler, live_scope)) = handler_entry else {
             outcome.dismissed_layers.push(spec.id.clone());
             outcome.consumed = true;
             if !spec.bubbles_escape {
@@ -507,10 +514,9 @@ pub(crate) fn dispatch_central_escape_event() -> OverlayDismissOutcome {
                 res = cb();
             }
         };
-        if let Some(ref runtime) = rt {
-            let scope = scope_id.unwrap_or(dioxus::core::ScopeId::ROOT);
-            runtime.in_scope(scope, invoke);
-            mark_runtime = Some((Rc::clone(runtime), scope));
+        if let Some(ref scope) = live_scope {
+            scope.run(invoke);
+            mark_runtime = Some(scope.clone());
         } else {
             invoke();
         }
@@ -528,8 +534,8 @@ pub(crate) fn dispatch_central_escape_event() -> OverlayDismissOutcome {
     if should_mark_consumed {
         if dioxus::core::Runtime::try_current().is_some() {
             mark_overlay_escape_consumed();
-        } else if let Some((rt, scope)) = mark_runtime {
-            rt.in_scope(scope, mark_overlay_escape_consumed);
+        } else if let Some(scope) = mark_runtime {
+            scope.run(mark_overlay_escape_consumed);
         } else {
             let fallback_runtime = ESCAPE_HANDLERS
                 .with(|reg| reg.borrow().last_runtime.as_ref().and_then(Weak::upgrade));
@@ -646,90 +652,59 @@ pub(crate) fn reset_overlay_coordinator_for_test() {
     }
 }
 
-pub type OverlayEscapeGuardFn = Rc<RefCell<dyn FnMut() -> bool>>;
+/// Subscribes `branch_ctx` snapshot updates to incremental `(on_register, on_unregister)`
+/// callbacks without disturbing manual branch registrations or triggering re-renders.
+pub fn bind_overlay_branch_callbacks(
+    branch_ctx: &OverlayBranchContext,
+    register: impl FnMut(String) + 'static,
+    unregister: impl FnMut(&str) + 'static,
+) {
+    use dioxus::prelude::use_hook;
 
-#[derive(Clone)]
-pub struct OverlayEscapeGuardContext {
-    register: Rc<RefCell<dyn FnMut(String, OverlayEscapeGuardFn)>>,
-    unregister: Rc<RefCell<dyn FnMut(String)>>,
-}
-
-impl PartialEq for OverlayEscapeGuardContext {
-    fn eq(&self, other: &Self) -> bool {
-        Rc::ptr_eq(&self.register, &other.register)
-            && Rc::ptr_eq(&self.unregister, &other.unregister)
-    }
-}
-
-impl OverlayEscapeGuardContext {
-    pub fn new(
-        register_guard: impl FnMut(String, OverlayEscapeGuardFn) + 'static,
-        unregister_guard: impl FnMut(String) + 'static,
-    ) -> Self {
-        Self {
-            register: Rc::new(RefCell::new(register_guard)),
-            unregister: Rc::new(RefCell::new(unregister_guard)),
+    let prev: Rc<RefCell<Vec<String>>> = use_hook(|| Rc::new(RefCell::new(Vec::new())));
+    let reg = Rc::new(RefCell::new(register));
+    let unreg = Rc::new(RefCell::new(unregister));
+    branch_ctx.set_on_change(Some(Rc::new(move |next: &[String]| {
+        let (removed, added) = {
+            let mut prev_list = prev.borrow_mut();
+            let removed: Vec<String> = prev_list
+                .iter()
+                .filter(|old| !next.contains(old))
+                .cloned()
+                .collect();
+            let added: Vec<String> = next
+                .iter()
+                .filter(|new_id| !prev_list.contains(new_id))
+                .cloned()
+                .collect();
+            *prev_list = next.to_vec();
+            (removed, added)
+        };
+        if let Ok(mut unreg_cb) = unreg.try_borrow_mut() {
+            for old in &removed {
+                unreg_cb(old);
+            }
         }
-    }
-
-    pub fn register_guard(&self, id: impl Into<String>, guard: impl FnMut() -> bool + 'static) {
-        if let Ok(mut cb) = self.register.try_borrow_mut() {
-            cb(id.into(), Rc::new(RefCell::new(guard)));
+        if let Ok(mut reg_cb) = reg.try_borrow_mut() {
+            for new_id in added {
+                reg_cb(new_id);
+            }
         }
-    }
-
-    pub fn unregister_guard(&self, id: impl Into<String>) {
-        if let Ok(mut cb) = self.unregister.try_borrow_mut() {
-            cb(id.into());
-        }
-    }
-}
-
-#[derive(Clone)]
-pub struct OverlayBranchContext {
-    register: Rc<RefCell<dyn FnMut(String)>>,
-    unregister: Rc<RefCell<dyn FnMut(String)>>,
-}
-
-impl PartialEq for OverlayBranchContext {
-    fn eq(&self, other: &Self) -> bool {
-        Rc::ptr_eq(&self.register, &other.register)
-            && Rc::ptr_eq(&self.unregister, &other.unregister)
-    }
-}
-
-impl OverlayBranchContext {
-    pub fn new(
-        register_branch: impl FnMut(String) + 'static,
-        unregister_branch: impl FnMut(String) + 'static,
-    ) -> Self {
-        Self {
-            register: Rc::new(RefCell::new(register_branch)),
-            unregister: Rc::new(RefCell::new(unregister_branch)),
-        }
-    }
-
-    pub fn register_branch(&self, branch: impl Into<String>) {
-        if let Ok(mut cb) = self.register.try_borrow_mut() {
-            cb(branch.into());
-        }
-    }
-
-    pub fn unregister_branch(&self, branch: impl Into<String>) {
-        if let Ok(mut cb) = self.unregister.try_borrow_mut() {
-            cb(branch.into());
-        }
-    }
+    })));
 }
 
 /// Shared portal teleportation & drop cleanup hook for all `*Portal` components (`PRT-1`..`PRT-7`).
+///
+/// Returns a reactive [`dioxus::prelude::Signal<bool>`] that is `true` when no teleport is pending
+/// (`!should_render || disabled || resolved_host.is_inline()`, or teleport has completed for the
+/// current `(pid, host)`), and `false` while awaiting `teleport_element_to_host` in `use_effect`.
 #[doc(hidden)]
 pub fn use_portal_teleport(
     pid: String,
     should_render: bool,
     disabled: bool,
     resolved_host: &PortalHost,
-) {
+) -> dioxus::prelude::Signal<bool> {
     use dioxus::prelude::*;
 
     struct PortalTeleportState {
@@ -747,26 +722,41 @@ pub fn use_portal_teleport(
             pending_ctx: None,
         }))
     });
-    let floating_recalc = try_use_context::<floating::PortalTeleportRecalcContext>();
+    let floating_recalc =
+        try_use_context::<monoxus_core::foundation::overlay::floating::PortalTeleportRecalcContext>(
+        );
     let modal_reshield = try_use_context::<focus::PortalTeleportReshieldContext>();
 
     // Coordinate with enclosing modal layers before their parent `use_effect` runs so
     // initial shielding defers until after `teleport_element_to_host` moves this portal
     // to its top-level host (`body` / `#main`).
     let will_teleport = should_render && !disabled && !resolved_host.is_inline();
+    let mut teleported_signal = use_signal(|| !will_teleport);
     {
         let mut tracked = state.borrow_mut();
         let needs_teleport_effect = will_teleport
             && (!tracked.teleported || tracked.pid != pid || tracked.host != *resolved_host);
         if needs_teleport_effect {
+            if teleported_signal.try_peek().is_ok_and(|v| *v)
+                && let Ok(mut w) = teleported_signal.try_write()
+            {
+                *w = false;
+            }
             if tracked.pending_ctx.is_none()
                 && let Some(ref ctx) = modal_reshield
             {
                 ctx.increment_pending_teleports();
                 tracked.pending_ctx = Some(ctx.clone());
             }
-        } else if let Some(prev_ctx) = tracked.pending_ctx.take() {
-            prev_ctx.decrement_pending_teleports();
+        } else {
+            if teleported_signal.try_peek().is_ok_and(|v| !*v)
+                && let Ok(mut w) = teleported_signal.try_write()
+            {
+                *w = true;
+            }
+            if let Some(prev_ctx) = tracked.pending_ctx.take() {
+                prev_ctx.decrement_pending_teleports();
+            }
         }
     }
 
@@ -801,16 +791,23 @@ pub fn use_portal_teleport(
                         ctx.release_all_sync();
                     }
                     crate::foundation::browser::teleport_element_to_host(&cur_pid, host_id);
+                    {
+                        let mut tracked = state_effect.borrow_mut();
+                        tracked.pid = cur_pid;
+                        tracked.host = host;
+                        tracked.teleported = true;
+                    }
+                    if teleported_signal.try_peek().is_ok_and(|v| !*v)
+                        && let Ok(mut w) = teleported_signal.try_write()
+                    {
+                        *w = true;
+                    }
                     if let Some(ref ctx) = modal_reshield {
                         ctx.reshield_all_sync();
                     }
                     if let Some(ctx) = floating_recalc {
                         let _ = ctx.0.recalculate_sync();
                     }
-                    let mut tracked = state_effect.borrow_mut();
-                    tracked.pid = cur_pid;
-                    tracked.host = host;
-                    tracked.teleported = true;
                 } else {
                     let prev_to_remove = {
                         let tracked = state_effect.borrow();
@@ -824,6 +821,11 @@ pub fn use_portal_teleport(
                         tracked.pid = cur_pid;
                         tracked.host = host;
                         tracked.teleported = false;
+                    }
+                    if teleported_signal.try_peek().is_ok_and(|v| !*v)
+                        && let Ok(mut w) = teleported_signal.try_write()
+                    {
+                        *w = true;
                     }
                     if let Some(ref ctx) = pending_ctx {
                         ctx.reshield_all_sync();
@@ -853,6 +855,8 @@ pub fn use_portal_teleport(
             }
         });
     }
+
+    teleported_signal
 }
 
 /// Registers a set of DOM element IDs (e.g. `[content_id, wrapper_id, portal_id]`) into an

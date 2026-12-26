@@ -15,6 +15,7 @@ const DRAWER_FORM_CONTROL_SELECTOR: &str =
     "input, textarea, select, [contenteditable]:not([contenteditable=\"false\"])";
 const DRAWER_INTERACTIVE_SELECTOR: &str =
     "a[href], button, label, summary, [role=\"button\"], [role=\"link\"], [role=\"slider\"], [tabindex]:not([tabindex=\"-1\"])";
+const DRAWER_PREVENT_DEFAULT_EXCLUDED_SELECTOR: &str = "button, a, input, textarea, select";
 
 /// Returns `true` for composite navigation keys whose bubble propagation is stopped at
 /// `DrawerPopup` so inner interactions do not leak to ancestor composite widgets.
@@ -190,10 +191,17 @@ pub(crate) fn should_ignore_swipe_for_text_selection(popup_id: &str) -> bool {
 pub(crate) fn find_scrollable_ancestor(
     start: &Element,
     boundary_id: &str,
+    stop_before_id: Option<&str>,
     is_vertical: bool,
 ) -> Option<Element> {
     let mut current = Some(start.clone());
     while let Some(el) = current {
+        if let Some(stop_id) = stop_before_id
+            && !stop_id.is_empty()
+            && el.id().as_deref() == Some(stop_id)
+        {
+            break;
+        }
         if let Some(overflow) = el.computed_overflow() {
             let axis_scrollable = if is_vertical {
                 overflow.is_scrollable_y()
@@ -273,6 +281,8 @@ pub(crate) enum GestureArbitrationOutcome {
 pub(crate) struct GestureArbitrationState {
     pub pointer_id: Option<i32>,
     pub is_touch: bool,
+    pub is_interactive_target: bool,
+    pub saw_primary_buttons_on_move: bool,
     pub start_x: f64,
     pub start_y: f64,
     pub last_x: f64,
@@ -286,6 +296,7 @@ pub(crate) struct GestureArbitrationState {
 }
 
 impl GestureArbitrationState {
+    #[allow(clippy::too_many_arguments)]
     pub fn from_pointer_down(
         data: &PointerData,
         client_x: f64,
@@ -293,11 +304,13 @@ impl GestureArbitrationState {
         pointer_id: Option<i32>,
         is_touch: bool,
         boundary_id: &str,
+        popup_id: &str,
         swipe_dir: DrawerSwipeDirection,
     ) -> Option<Self> {
         let target = oxidase::dom::pointer_event_target(data);
         let mut has_cross_axis_target = false;
         let mut scroll_target = None;
+        let mut is_interactive_target = false;
 
         if let Some(ref target_el) = target {
             let (ignore, cross_ignore) =
@@ -305,12 +318,23 @@ impl GestureArbitrationState {
             if ignore {
                 return None;
             }
+            is_interactive_target = target_el
+                .closest(DRAWER_PREVENT_DEFAULT_EXCLUDED_SELECTOR)
+                .is_some();
             let is_handle = is_handle_target(target_el);
             if !is_handle {
                 let is_vertical = swipe_dir.is_vertical();
-                scroll_target = find_scrollable_ancestor(target_el, boundary_id, is_vertical);
+                let stop_before_id = (!is_touch && !popup_id.is_empty()).then_some(popup_id);
+                scroll_target =
+                    find_scrollable_ancestor(target_el, boundary_id, stop_before_id, is_vertical);
                 has_cross_axis_target = cross_ignore
-                    || find_scrollable_ancestor(target_el, boundary_id, !is_vertical).is_some();
+                    || find_scrollable_ancestor(
+                        target_el,
+                        boundary_id,
+                        stop_before_id,
+                        !is_vertical,
+                    )
+                    .is_some();
             } else {
                 has_cross_axis_target = cross_ignore;
             }
@@ -329,6 +353,8 @@ impl GestureArbitrationState {
         Some(Self {
             pointer_id,
             is_touch,
+            is_interactive_target,
+            saw_primary_buttons_on_move: false,
             start_x: client_x,
             start_y: client_y,
             last_x: client_x,
@@ -356,6 +382,11 @@ impl GestureArbitrationState {
             self.last_y = client_y;
             return GestureArbitrationOutcome::Yield;
         }
+        if self.allow_swipe == Some(true) {
+            self.last_x = client_x;
+            self.last_y = client_y;
+            return GestureArbitrationOutcome::AllowSwipe;
+        }
 
         let is_vertical = swipe_dir.is_vertical();
         let total_dx = client_x - self.start_x;
@@ -370,9 +401,10 @@ impl GestureArbitrationState {
         self.last_x = client_x;
         self.last_y = client_y;
 
-        // 1. Cross-axis lock arbitration when a cross-axis scrollable / swipe-ignore target exists.
-        if self.has_cross_axis_target && !self.drawer_axis_attributed && self.allow_swipe != Some(true)
-        {
+        // 1. Cross-axis lock arbitration.
+        // Non-touch mouse/pen drags skip cross-axis lock arbitration when no cross-axis target
+        // exists, matching Base UI `useSwipeDismiss.ts:513-546, 1203-1208`.
+        if self.has_cross_axis_target && !self.drawer_axis_attributed {
             if !cancelable {
                 self.preserve_cross_axis = true;
                 return GestureArbitrationOutcome::Yield;
@@ -392,22 +424,26 @@ impl GestureArbitrationState {
             } else {
                 return GestureArbitrationOutcome::Pending;
             }
-        } else if !self.drawer_axis_attributed
-            && should_yield_cross_axis_for_direction(
+        } else if self.is_touch && !self.drawer_axis_attributed {
+            if should_yield_cross_axis_for_direction(
                 total_dx,
                 total_dy,
                 swipe_dir,
                 AXIS_LOCK_SLOP,
                 AXIS_LOCK_BIAS,
-            )
-        {
-            self.preserve_cross_axis = true;
-            return GestureArbitrationOutcome::Yield;
+            ) {
+                self.preserve_cross_axis = true;
+                return GestureArbitrationOutcome::Yield;
+            }
+            if total_drawer_delta.abs() >= AXIS_LOCK_SLOP {
+                self.drawer_axis_attributed = true;
+            }
         }
 
         // 2. Scroll-edge handoff on the drawer axis.
         if let Some(ref scroll_el) = self.scroll_target {
             if !has_scrollable_overflow(scroll_el, is_vertical) {
+                self.drawer_axis_attributed = true;
                 self.allow_swipe = Some(true);
                 return GestureArbitrationOutcome::AllowSwipe;
             }
@@ -417,12 +453,15 @@ impl GestureArbitrationState {
                 total_drawer_delta
             };
             if effective_delta != 0.0 && self.allow_swipe.is_none() {
-                if cancelable && can_swipe_from_scroll_edge_on_move(scroll_el, swipe_dir, effective_delta)
-                {
-                    self.allow_swipe = Some(true);
-                } else {
+                if !cancelable {
                     self.allow_swipe = Some(false);
                     return GestureArbitrationOutcome::Yield;
+                }
+                if can_swipe_from_scroll_edge_on_move(scroll_el, swipe_dir, effective_delta) {
+                    self.drawer_axis_attributed = true;
+                    self.allow_swipe = Some(true);
+                } else {
+                    return GestureArbitrationOutcome::Pending;
                 }
             }
             return match self.allow_swipe {
@@ -432,6 +471,7 @@ impl GestureArbitrationState {
             };
         }
 
+        self.drawer_axis_attributed = true;
         self.allow_swipe = Some(true);
         GestureArbitrationOutcome::AllowSwipe
     }
@@ -445,12 +485,10 @@ impl GestureArbitrationState {
 pub(crate) fn start_non_passive_touch_move_observer(
     mut callback: impl FnMut(TouchMoveEvent) -> bool + 'static,
 ) -> WatcherGuard {
-    let runtime = dioxus::core::Runtime::try_current();
-    let scope_id = runtime.as_ref().and_then(|rt| rt.try_current_scope_id());
+    let live_scope = monoxus_dom_foundation::foundation::browser::LiveScopeHandle::capture_current();
     observe_touch_move_non_passive(None, move |evt: TouchMoveEvent| {
-        if let Some(rt) = &runtime {
-            let scope = scope_id.unwrap_or(dioxus::core::ScopeId::ROOT);
-            rt.in_scope(scope, || callback(evt))
+        if let Some(scope) = &live_scope {
+            scope.run(|| callback(evt))
         } else {
             callback(evt)
         }
@@ -468,12 +506,10 @@ pub(crate) fn start_element_non_passive_touch_move_observer(
     if element_id.is_empty() {
         return WatcherGuard::noop();
     }
-    let runtime = dioxus::core::Runtime::try_current();
-    let scope_id = runtime.as_ref().and_then(|rt| rt.try_current_scope_id());
+    let live_scope = monoxus_dom_foundation::foundation::browser::LiveScopeHandle::capture_current();
     observe_touch_move_non_passive(Some(element_id), move |evt: TouchMoveEvent| {
-        if let Some(rt) = &runtime {
-            let scope = scope_id.unwrap_or(dioxus::core::ScopeId::ROOT);
-            rt.in_scope(scope, || callback(evt))
+        if let Some(scope) = &live_scope {
+            scope.run(|| callback(evt))
         } else {
             callback(evt)
         }

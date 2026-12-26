@@ -22,7 +22,7 @@ impl ThemeMode {
         }
     }
 
-    #[cfg(target_arch = "wasm32")]
+    #[cfg(any(target_arch = "wasm32", feature = "native"))]
     pub const fn as_str(self) -> &'static str {
         match self {
             Self::Light => "light",
@@ -69,7 +69,7 @@ pub fn ThemeProvider(children: Element) -> Element {
     let mut theme_signal: Signal<Option<ThemeMode>> = use_signal(|| None);
 
     use_effect(move || {
-        #[cfg(target_arch = "wasm32")]
+        #[cfg(any(target_arch = "wasm32", feature = "native"))]
         {
             match theme_signal() {
                 None => {
@@ -134,6 +134,8 @@ fn read_initial_theme() -> ThemeMode {
 fn apply_theme_class_to_dom(mode: ThemeMode) {
     #[cfg(target_arch = "wasm32")]
     {
+        use wasm_bindgen::JsCast;
+
         if let Some(window) = web_sys::window() {
             if let Some(document) = window.document() {
                 if let Some(root) = document.document_element() {
@@ -143,11 +145,35 @@ fn apply_theme_class_to_dom(mode: ThemeMode) {
                     } else {
                         let _ = class_list.remove_1("dark");
                     }
+                    if let Ok(html) = root.dyn_into::<web_sys::HtmlElement>() {
+                        let _ = html.style().set_property("color-scheme", mode.as_str());
+                    }
                 }
             }
         }
     }
-    #[cfg(not(target_arch = "wasm32"))]
+    #[cfg(all(not(target_arch = "wasm32"), feature = "native"))]
+    {
+        if let Some(doc) = oxidase::dom::Document::current()
+            && let Some(html) = doc.query_selector("html")
+        {
+            let existing = html.get_attribute("class").unwrap_or_default();
+            let mut classes: Vec<&str> = existing
+                .split_whitespace()
+                .filter(|c| *c != "dark")
+                .collect();
+            if mode.is_dark() {
+                classes.push("dark");
+            }
+            if classes.is_empty() {
+                html.remove_attribute("class");
+            } else {
+                html.set_attribute("class", &classes.join(" "));
+            }
+            let _ = html.set_style_property("color-scheme", mode.as_str());
+        }
+    }
+    #[cfg(not(any(target_arch = "wasm32", feature = "native")))]
     {
         let _ = mode;
     }

@@ -8,11 +8,12 @@ use monoxus_dom_foundation::foundation::{
         extract_aria_label_and_labelledby, merge_props_with_config, push_attr_opt,
         push_event_handler, resolve_invalid_and_describedby,
     },
+    keyboard::is_ime_composing_key,
     roving_focus::key_to_roving_str,
 };
 
 use crate::slider::{
-    runtime::{try_use_slider_field_state, use_slider_context},
+    runtime::{start_dom_drag, try_use_slider_field_state, use_slider_context},
     types::Orientation,
 };
 
@@ -166,7 +167,7 @@ pub fn SliderThumb(props: SliderThumbProps) -> Element {
     });
 
     let base_style = super::format_slider_positioning_style(attrs.style(), false);
-    let mut base = Vec::with_capacity(26);
+    let mut base = Vec::with_capacity(30);
     base.push(Attribute::new("id", thumb_id, None, false));
     base.push(Attribute::new("role", attrs.role(), None, false));
     base.push(Attribute::new("tabindex", attrs.tabindex(), None, false));
@@ -196,6 +197,7 @@ pub fn SliderThumb(props: SliderThumbProps) -> Element {
         false,
     ));
     push_attr_opt(&mut base, "aria-disabled", attrs.aria_disabled);
+    push_attr_opt(&mut base, "aria-readonly", attrs.aria_readonly);
     push_attr_opt(&mut base, "aria-invalid", attrs.aria_invalid());
     push_attr_opt(&mut base, "aria-describedby", attrs.aria_describedby());
     push_attr_opt(&mut base, "aria-label", attrs.aria_label.as_deref());
@@ -216,6 +218,14 @@ pub fn SliderThumb(props: SliderThumbProps) -> Element {
     push_attr_opt(&mut base, "data-disabled", attrs.data_disabled());
     push_attr_opt(&mut base, "data-required", attrs.data_required());
     push_attr_opt(&mut base, "data-invalid", attrs.data_invalid());
+    push_attr_opt(&mut base, "data-dragging", attrs.data_dragging);
+    push_attr_opt(&mut base, "data-readonly", attrs.data_readonly);
+    base.push(Attribute::new(
+        "data-index",
+        attrs.data_index.to_string(),
+        None,
+        false,
+    ));
     base.push(Attribute::new(
         "data-value",
         attrs.data_value().to_string(),
@@ -232,9 +242,11 @@ pub fn SliderThumb(props: SliderThumbProps) -> Element {
             &mut base,
             "onpointerdown",
             Some(EventHandler::new(move |evt: PointerEvent| {
-                if runtime.def.peek().disabled {
+                let def = runtime.def.peek();
+                if def.disabled || def.read_only {
                     return;
                 }
+                drop(def);
                 if evt
                     .trigger_button()
                     .is_some_and(|b| b != dioxus::html::input_data::MouseButton::Primary)
@@ -243,7 +255,7 @@ pub fn SliderThumb(props: SliderThumbProps) -> Element {
                 }
                 evt.prevent_default();
                 runtime.thumb_drag_claimed.set(true);
-                runtime.start_drag(index);
+                start_dom_drag(&mut runtime, index);
             })),
         );
     }
@@ -254,16 +266,24 @@ pub fn SliderThumb(props: SliderThumbProps) -> Element {
             &mut base,
             "onkeydown",
             Some(EventHandler::new(move |evt: KeyboardEvent| {
-                if runtime.def.peek().disabled {
-                    return;
-                }
                 let event_key = evt.key();
                 let Some(key_name) = key_to_roving_str(&event_key) else {
                     return;
                 };
-                evt.prevent_default();
-                let shift = evt.modifiers().contains(Modifiers::SHIFT);
-                runtime.handle_keydown(index, key_name, shift);
+                let mods = evt.modifiers();
+                let handled = runtime.handle_keydown_guarded(
+                    index,
+                    key_name,
+                    mods.contains(Modifiers::SHIFT),
+                    mods.contains(Modifiers::ALT),
+                    mods.contains(Modifiers::CONTROL),
+                    mods.contains(Modifiers::META),
+                    is_ime_composing_key(&evt),
+                    evt.default_action_enabled(),
+                );
+                if handled {
+                    evt.prevent_default();
+                }
             })),
         );
     }

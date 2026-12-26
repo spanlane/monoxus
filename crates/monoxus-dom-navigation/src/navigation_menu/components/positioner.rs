@@ -95,9 +95,11 @@ pub fn NavigationMenuPositioner(props: NavigationMenuPositionerProps) -> Element
     {
         let reg_ctx = ctx.clone();
         let unreg_ctx = ctx.clone();
-        use_overlay_branch_provider(
+        let branch_ctx = use_overlay_branch_provider();
+        monoxus_dom_foundation::foundation::overlay::bind_overlay_branch_callbacks(
+            &branch_ctx,
             move |branch: String| reg_ctx.register_branch(branch),
-            move |branch: String| unreg_ctx.unregister_branch(&branch),
+            move |branch: &str| unreg_ctx.unregister_branch(branch),
         );
     }
 
@@ -324,8 +326,8 @@ pub fn NavigationMenuPositioner(props: NavigationMenuPositionerProps) -> Element
             update_signal_if_changed(resize_instant, false);
             return;
         }
-        let runtime = dioxus::core::Runtime::try_current();
-        let scope_id = runtime.as_ref().and_then(|rt| rt.try_current_scope_id());
+        let live_scope =
+            monoxus_dom_foundation::foundation::browser::LiveScopeHandle::capture_current();
         let ctx_cb = ctx_for_resize.clone();
         resize_watcher.arm_with(move |expected_gen| {
             oxidase::dom::observer::observe_window_resize(move || {
@@ -344,9 +346,8 @@ pub fn NavigationMenuPositioner(props: NavigationMenuPositionerProps) -> Element
                         update_signal_if_changed(resize_instant, false);
                     });
                 };
-                if let Some(rt) = &runtime {
-                    let scope = scope_id.unwrap_or(dioxus::core::ScopeId::ROOT);
-                    rt.in_scope(scope, run);
+                if let Some(scope) = &live_scope {
+                    scope.run(run);
                 } else {
                     run();
                 }
@@ -373,7 +374,7 @@ pub fn NavigationMenuPositioner(props: NavigationMenuPositionerProps) -> Element
     let arrow_pos = placement.as_ref().map(|p| *p.arrow());
     let arrow_x_val = arrow_pos.and_then(|a| a.x());
     let arrow_y_val = arrow_pos.and_then(|a| a.y());
-    let arrow_uncentered_val = arrow_pos.is_some_and(|a| a.hidden());
+    let arrow_uncentered_val = arrow_pos.is_some_and(|a| a.uncentered());
 
     let side_sig = use_signal(|| resolved_side);
     let align_sig = use_signal(|| resolved_align);
@@ -404,7 +405,7 @@ pub fn NavigationMenuPositioner(props: NavigationMenuPositionerProps) -> Element
 
     let is_instant = !is_ready || (open && *initial_instant.read()) || *resize_instant.read();
 
-    let mut wrapper_style = floating.wrapper_style();
+    let mut wrapper_style = floating.wrapper_style_adaptive(Some(effective_position_method));
     if !open {
         wrapper_style = wrapper_style.replace("pointer-events: auto;", "pointer-events: none;");
     }

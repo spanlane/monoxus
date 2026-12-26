@@ -1,25 +1,30 @@
-use std::{cell::RefCell, rc::Rc};
+use std::{borrow::Cow, cell::RefCell, rc::Rc};
 
 use dioxus::prelude::*;
 use ui_sdk::foundation::date_time::field_policy::{
-    DateFieldPolicy, FieldRangeEndpoint, RangeFieldPolicy, RangeFieldRelationships,
-    RangeFieldSnapshot, RangeFieldState,
+    DateFieldPolicy, FieldRangeEndpoint, RangeFieldDefinition, RangeFieldPolicy,
+    RangeFieldRelationships, RangeFieldSnapshot, RangeFieldState,
 };
 use ui_sdk::kernel::{ChangeContext, ChangeEvent, ChangeReason, ChangeSource};
 
 use crate::{
-    date_field::{SegmentFieldRuntime, SegmentFieldUiPolicy},
-    field::RegistrationToken,
+    date_field::{SegmentFieldRuntime, SegmentFieldUiPolicy, resolve_field_labelledby},
+    field::{RegistrationToken, try_use_field_context, try_use_field_control_context},
     foundation::{
         agent_dispatch::{cancel_current_agent_action, current_change_context},
-        state::{ControllableSignal, sync_signal},
+        shared::{Direction, ScopeHandle, use_direction_context, use_stable_id},
+        state::{
+            ControllableConfig, ControllableSignal, sync_signal,
+            use_controllable_signal_config_with_host,
+        },
     },
     host::{FocusRequest, HostHandle},
 };
 use ui_sdk::{
     date_range_field::attrs::{RangeFieldLabelAttrs, RangeFieldRootAttrs},
     foundation::date_time::{
-        CalendarDate, ChronoRange, FieldInvalidEvent, FieldInvalidReason,
+        CalendarDate, CalendarLocale, ChronoRange, EditableSegmentKind, FieldInvalidEvent,
+        FieldInvalidReason, HourCycle,
     },
 };
 
@@ -35,6 +40,7 @@ pub struct RangeFieldRuntime<P: RangeFieldPolicy + SegmentFieldUiPolicy> {
     pub field_label_id: Signal<Option<String>>,
     pub mounted_internal_labels: Signal<Vec<RegistrationToken>>,
     pub last_invalid_reason: Signal<Option<FieldInvalidReason>>,
+    pub last_validated_value: Signal<Option<ChronoRange<P::Value>>>,
     pub trailing_trigger_id: Signal<Option<String>>,
     pub start_runtime: Rc<RefCell<Option<SegmentFieldRuntime<P>>>>,
     pub end_runtime: Rc<RefCell<Option<SegmentFieldRuntime<P>>>>,
@@ -76,6 +82,7 @@ impl<P: RangeFieldPolicy + SegmentFieldUiPolicy> Clone for RangeFieldRuntime<P> 
             field_label_id: self.field_label_id,
             mounted_internal_labels: self.mounted_internal_labels,
             last_invalid_reason: self.last_invalid_reason,
+            last_validated_value: self.last_validated_value,
             trailing_trigger_id: self.trailing_trigger_id,
             start_runtime: Rc::clone(&self.start_runtime),
             end_runtime: Rc::clone(&self.end_runtime),
@@ -450,16 +457,24 @@ impl<P: RangeFieldPolicy + SegmentFieldUiPolicy> RangeFieldRuntime<P> {
             st.set_local_invalid_reason(next_reason.clone());
         }
         let prev_reason = self.last_invalid_reason.peek().clone();
-        if next_reason != prev_reason {
+        let prev_value = *self.last_validated_value.peek();
+        let reason_changed = next_reason != prev_reason;
+        let value_changed = prev_value != Some(range);
+        if reason_changed {
             self.last_invalid_reason.set(next_reason.clone());
-            if let Some(reason) = next_reason {
-                let messages = match &reason {
-                    FieldInvalidReason::Custom(msgs) => msgs.clone(),
-                    _ => Vec::new(),
-                };
-                if let Some(handler) = self.on_invalid.try_read().ok().and_then(|slot| *slot) {
-                    handler.call(FieldInvalidEvent { reason, messages });
-                }
+        }
+        if value_changed {
+            self.last_validated_value.set(Some(range));
+        }
+        if (reason_changed || value_changed)
+            && let Some(reason) = next_reason
+        {
+            let messages = match &reason {
+                FieldInvalidReason::Custom(msgs) => msgs.clone(),
+                _ => Vec::new(),
+            };
+            if let Some(handler) = self.on_invalid.try_read().ok().and_then(|slot| *slot) {
+                handler.call(FieldInvalidEvent { reason, messages });
             }
         }
     }
@@ -739,4 +754,346 @@ pub fn use_date_range_field_context() -> DateRangeFieldRuntime {
 /// Attempts to consume the nearest ancestor [`DateRangeFieldRuntime`] context.
 pub fn try_use_date_range_field_context() -> Option<DateRangeFieldRuntime> {
     try_use_range_field_context::<DateFieldPolicy>()
+}
+
+/// Host-neutral initialization specification for [`use_range_field_runtime_with_host`].
+pub struct RangeFieldRuntimeInit<P: RangeFieldPolicy + SegmentFieldUiPolicy> {
+    pub id: Option<String>,
+    pub value: Option<ChronoRange<P::Value>>,
+    pub default_value: Option<ChronoRange<P::Value>>,
+    pub on_value_change: Option<EventHandler<ChronoRange<P::Value>>>,
+    #[allow(clippy::type_complexity)]
+    pub on_value_change_details: Option<EventHandler<ChangeEvent<ChronoRange<P::Value>>>>,
+    pub start_value: Option<Option<P::Value>>,
+    pub on_start_value_change: Option<EventHandler<Option<P::Value>>>,
+    #[allow(clippy::type_complexity)]
+    pub on_start_value_change_details: Option<EventHandler<ChangeEvent<Option<P::Value>>>>,
+    pub end_value: Option<Option<P::Value>>,
+    pub on_end_value_change: Option<EventHandler<Option<P::Value>>>,
+    #[allow(clippy::type_complexity)]
+    pub on_end_value_change_details: Option<EventHandler<ChangeEvent<Option<P::Value>>>>,
+    pub placeholder: Option<P::Value>,
+    pub has_explicit_default_placeholder: bool,
+    pub on_placeholder_change: Option<EventHandler<P::Value>>,
+    pub on_placeholder_change_details: Option<EventHandler<ChangeEvent<P::Value>>>,
+    pub granularity: P::GranularityProp,
+    pub hour_cycle: Option<HourCycle>,
+    pub locale: CalendarLocale,
+    pub hide_time_zone: bool,
+    pub min_value: Option<P::Value>,
+    pub max_value: Option<P::Value>,
+    pub disabled: bool,
+    pub read_only: bool,
+    pub required: bool,
+    pub read_only_segments: Vec<EditableSegmentKind>,
+    pub is_date_unavailable: Option<Callback<CalendarDate, bool>>,
+    #[allow(clippy::type_complexity)]
+    pub validate: Option<Callback<ChronoRange<P::Value>, Option<Vec<String>>>>,
+    pub on_invalid: Option<EventHandler<FieldInvalidEvent>>,
+    pub error_message_id: Option<String>,
+    pub dir: Option<Direction>,
+    pub is_invalid_override: Option<bool>,
+}
+
+/// Initializes a [`RangeFieldRuntime<P>`], wires `FieldContext` inheritance & `aria-labelledby`,
+/// `B5`-compliant reactive prop/validate effects, and provides [`RangeFieldContext<P>`].
+pub fn use_range_field_runtime_with_host<P>(
+    init: &RangeFieldRuntimeInit<P>,
+    initial_placeholder: P::Value,
+    host: HostHandle,
+) -> RangeFieldRuntime<P>
+where
+    P: RangeFieldPolicy + SegmentFieldUiPolicy,
+{
+    let field_ctx = try_use_field_context();
+    let control_ctx = try_use_field_control_context();
+    let effective_disabled = init.disabled || field_ctx.is_some_and(|f| f.is_disabled());
+    let effective_read_only = init.read_only || field_ctx.is_some_and(|f| f.is_read_only());
+    let effective_required = init.required || field_ctx.is_some_and(|f| f.is_required());
+    let effective_invalid_override = init
+        .is_invalid_override
+        .or_else(|| field_ctx.map(|f| f.is_invalid()));
+    let field_labelledby = resolve_field_labelledby(field_ctx, control_ctx);
+
+    let resolved_dir = use_direction_context(init.dir);
+    let stable_id = use_stable_id(init.id.clone().map(Cow::Owned)).into_owned();
+    let scope = use_hook(|| ScopeHandle::root(P::RANGE_SCOPE_PREFIX).child(stable_id.clone()));
+    let rels = use_hook(|| RangeFieldRelationships::new(scope.clone()));
+
+    let default_range = init.default_value.unwrap_or_default();
+    let initial_start = init
+        .start_value
+        .unwrap_or_else(|| init.value.map_or(default_range.start, |v| v.start));
+    let initial_end = init
+        .end_value
+        .unwrap_or_else(|| init.value.map_or(default_range.end, |v| v.end));
+    let initial_value = ChronoRange {
+        start: initial_start,
+        end: initial_end,
+    };
+
+    let value_ctl = use_controllable_signal_config_with_host(
+        ControllableConfig::new(init.value, initial_value)
+            .with_explicit_default(init.default_value.is_some())
+            .with_on_change(init.on_value_change)
+            .with_on_change_details(init.on_value_change_details)
+            .with_component(P::RANGE_COMPONENT_NAME)
+            .with_prop("value"),
+        host,
+    );
+    let start_ctl = use_controllable_signal_config_with_host(
+        ControllableConfig::new(init.start_value, initial_start)
+            .with_on_change(init.on_start_value_change)
+            .with_on_change_details(init.on_start_value_change_details)
+            .with_component(P::RANGE_COMPONENT_NAME)
+            .with_prop("start_value"),
+        host,
+    );
+    let end_ctl = use_controllable_signal_config_with_host(
+        ControllableConfig::new(init.end_value, initial_end)
+            .with_on_change(init.on_end_value_change)
+            .with_on_change_details(init.on_end_value_change_details)
+            .with_component(P::RANGE_COMPONENT_NAME)
+            .with_prop("end_value"),
+        host,
+    );
+    let placeholder_ctl = use_controllable_signal_config_with_host(
+        ControllableConfig::new(init.placeholder, initial_placeholder)
+            .with_explicit_default(init.has_explicit_default_placeholder)
+            .with_on_change(init.on_placeholder_change)
+            .with_on_change_details(init.on_placeholder_change_details)
+            .with_component(P::RANGE_COMPONENT_NAME)
+            .with_prop("placeholder"),
+        host,
+    );
+
+    let mut start_value = start_ctl.signal();
+    let mut end_value = end_ctl.signal();
+    let placeholder = placeholder_ctl.signal();
+
+    let def = RangeFieldDefinition::<P>::new()
+        .with_locale(init.locale.clone())
+        .with_granularity(init.granularity)
+        .with_hour_cycle(init.hour_cycle)
+        .with_hide_time_zone(init.hide_time_zone)
+        .with_min_value(init.min_value)
+        .with_max_value(init.max_value)
+        .with_disabled(effective_disabled)
+        .with_read_only(effective_read_only)
+        .with_required(effective_required)
+        .with_readonly_segments(init.read_only_segments.clone())
+        .with_error_message_id(init.error_message_id.clone())
+        .with_dir(resolved_dir);
+
+    let state = use_signal(|| {
+        let mut st = RangeFieldState::<P>::new(def.clone(), initial_value, initial_placeholder);
+        if let Some(inv) = effective_invalid_override {
+            st.set_external_invalid(inv);
+        }
+        st
+    });
+
+    let root_dom_id = use_signal(|| rels.root_id().to_string());
+    let custom_label_id = use_signal(|| None::<String>);
+    let mut field_label_id = use_signal(|| field_labelledby.clone());
+    sync_signal(&mut field_label_id, field_labelledby);
+    let mounted_internal_labels = use_signal(Vec::<RegistrationToken>::new);
+    let last_invalid_reason = use_signal(|| None);
+    let last_validated_value = use_signal(|| None);
+    let trailing_trigger_id = use_signal(|| None::<String>);
+
+    let start_runtime = use_hook(|| Rc::new(RefCell::new(None)));
+    let end_runtime = use_hook(|| Rc::new(RefCell::new(None)));
+
+    // Freeze mount-time reset baseline (`use_hook`) from controlled-or-default.
+    let default_value = use_hook(|| CopyValue::new(initial_value));
+
+    let mut on_value_change = use_hook(|| CopyValue::new(init.on_value_change));
+    on_value_change.set(init.on_value_change);
+    let mut on_value_change_details = use_hook(|| CopyValue::new(init.on_value_change_details));
+    on_value_change_details.set(init.on_value_change_details);
+
+    let mut on_start_value_change = use_hook(|| CopyValue::new(init.on_start_value_change));
+    on_start_value_change.set(init.on_start_value_change);
+    let mut on_start_value_change_details =
+        use_hook(|| CopyValue::new(init.on_start_value_change_details));
+    on_start_value_change_details.set(init.on_start_value_change_details);
+
+    let mut on_end_value_change = use_hook(|| CopyValue::new(init.on_end_value_change));
+    on_end_value_change.set(init.on_end_value_change);
+    let mut on_end_value_change_details =
+        use_hook(|| CopyValue::new(init.on_end_value_change_details));
+    on_end_value_change_details.set(init.on_end_value_change_details);
+
+    let mut is_date_unavailable = use_hook(|| CopyValue::new(init.is_date_unavailable));
+    is_date_unavailable.set(init.is_date_unavailable);
+
+    let mut validate = use_hook(|| CopyValue::new(init.validate));
+    validate.set(init.validate);
+
+    let mut on_invalid = use_hook(|| CopyValue::new(init.on_invalid));
+    on_invalid.set(init.on_invalid);
+
+    let parent_focus_in = use_hook(|| CopyValue::new(None::<EventHandler<FocusEvent>>));
+    let parent_focus_out = use_hook(|| CopyValue::new(None::<EventHandler<FocusEvent>>));
+
+    let mut runtime = RangeFieldRuntime::<P> {
+        state,
+        rels,
+        root_dom_id,
+        start_value,
+        end_value,
+        placeholder,
+        custom_label_id,
+        field_label_id,
+        mounted_internal_labels,
+        last_invalid_reason,
+        last_validated_value,
+        trailing_trigger_id,
+        start_runtime,
+        end_runtime,
+        default_value,
+        value_ctl,
+        start_ctl,
+        end_ctl,
+        placeholder_ctl,
+        on_value_change,
+        on_value_change_details,
+        on_start_value_change,
+        on_start_value_change_details,
+        on_end_value_change,
+        on_end_value_change_details,
+        is_date_unavailable,
+        validate,
+        on_invalid,
+        parent_focus_in,
+        parent_focus_out,
+        host,
+    };
+
+    // Synchronous render-time reconciliation for external controlled props & invalid override.
+    {
+        let mut target_val = init.value.unwrap_or_else(|| runtime.state.peek().value());
+        if let Some(s) = init.start_value {
+            target_val.start = s;
+        }
+        if let Some(e) = init.end_value {
+            target_val.end = e;
+        }
+        if runtime.state.peek().value() != target_val {
+            runtime.state.write().set_value(target_val);
+        }
+        if !start_ctl.is_controlled() && *start_value.peek() != target_val.start {
+            sync_signal(&mut start_value, target_val.start);
+        }
+        if !end_ctl.is_controlled() && *end_value.peek() != target_val.end {
+            sync_signal(&mut end_value, target_val.end);
+        }
+        if let Some(ph) = init.placeholder
+            && runtime.state.peek().placeholder() != ph
+        {
+            runtime.state.write().set_placeholder(ph);
+        }
+        let ext_inv_now = effective_invalid_override.unwrap_or(false);
+        if runtime.state.peek().external_invalid() != ext_inv_now {
+            runtime.state.write().set_external_invalid(ext_inv_now);
+        }
+    }
+
+    let mut predicate_rev = use_signal(|| 0_u64);
+    let has_pred = init.is_date_unavailable.is_some() || init.validate.is_some();
+    let mut pred_initialized = use_hook(|| CopyValue::new(false));
+    let mut prev_had_pred = use_hook(|| CopyValue::new(has_pred));
+    if pred_initialized.try_read().is_ok_and(|init| *init) {
+        let had_pred = prev_had_pred.try_read().is_ok_and(|had| *had);
+        prev_had_pred.set(has_pred);
+        if has_pred || had_pred {
+            let next_rev = predicate_rev.try_peek().ok().map(|cur| cur.wrapping_add(1));
+            if let Some(next_rev) = next_rev {
+                sync_signal(&mut predicate_rev, next_rev);
+            }
+        }
+    } else {
+        pred_initialized.set(true);
+    }
+
+    use_effect(use_reactive(
+        (&def, &init.is_date_unavailable, &init.validate),
+        {
+            let mut rt = runtime.clone();
+            move |(next_def, _next_unavailable, _next_validate)| {
+                let _ = *predicate_rev.read();
+                if *rt.state.peek().def() != next_def {
+                    rt.state.write().sync_definition(next_def);
+                }
+                rt.sync_validation_and_notify();
+            }
+        },
+    ));
+
+    let eff_inv_bool = effective_invalid_override.unwrap_or(false);
+    use_effect(use_reactive(
+        (
+            &init.value,
+            &init.start_value,
+            &init.end_value,
+            &init.placeholder,
+            &eff_inv_bool,
+        ),
+        {
+            let mut rt = runtime.clone();
+            move |(ext_val, ext_start, ext_end, ext_ph, inv_override)| {
+                rt.reconcile_external_state(
+                    ext_val,
+                    ext_start,
+                    ext_end,
+                    ext_ph,
+                    Some(inv_override),
+                );
+            }
+        },
+    ));
+
+    use_context_provider(|| RangeFieldContext::<P>(runtime.clone()));
+    runtime
+}
+
+/// Registers an internal label mount token and optional custom label ID on a [`RangeFieldRuntime<P>`],
+/// with equality-guarded drop cleanup preventing keyed-swap clobber.
+pub fn use_range_field_label_registration<P>(
+    runtime: &mut RangeFieldRuntime<P>,
+    custom_id: &Option<String>,
+) where
+    P: RangeFieldPolicy + SegmentFieldUiPolicy,
+{
+    let label_token = use_hook(RegistrationToken::next);
+    runtime.register_internal_label(label_token);
+
+    let normalized_id = custom_id.clone().filter(|s| !s.is_empty());
+    let latest_label_id = use_hook(|| Rc::new(RefCell::new(normalized_id.clone())));
+    {
+        let mut prev = latest_label_id.borrow_mut();
+        if *prev != normalized_id {
+            if let Some(old) = prev.as_deref() {
+                runtime.unregister_custom_label_id(old);
+            }
+            *prev = normalized_id;
+        }
+    }
+    use_effect(use_reactive((custom_id,), {
+        let mut rt = runtime.clone();
+        move |(next_id,)| {
+            rt.register_custom_label_id(next_id);
+        }
+    }));
+    {
+        let mut rt_drop = runtime.clone();
+        let latest_drop = Rc::clone(&latest_label_id);
+        use_drop(move || {
+            rt_drop.unregister_internal_label(label_token);
+            if let Some(id) = latest_drop.borrow().as_deref() {
+                rt_drop.unregister_custom_label_id(id);
+            }
+        });
+    }
 }

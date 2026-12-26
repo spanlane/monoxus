@@ -10,23 +10,29 @@ use monoxus_dom_foundation::{
         SurfaceMetaDefaults, use_agent_surface,
     },
     foundation::{
+        browser::{FocusOptions, focus_element_sync_or_defer},
         compose::{ChildProps, collect_user_attrs, merge_props, push_attr_opt, push_event_handler},
+        keyboard::is_enter_key,
         shared::use_stable_id,
-        state::sync_signal,
+        state::{ControllableConfig, sync_signal, use_controllable_signal_config},
     },
 };
 
 use super::{
     attrs::{
-        FieldControlAttrs, FieldDescriptionAttrs, FieldErrorAttrs, FieldLabelAttrs,
+        FieldControlAttrs, FieldDescriptionAttrs, FieldErrorAttrs, FieldItemAttrs, FieldLabelAttrs,
         FieldLegendAttrs, FieldRootAttrs, FieldSetAttrs,
     },
     runtime::{
-        FieldControlContext, RegistrationToken, try_use_field_context,
-        try_use_field_control_context, use_field_control, use_field_provider,
+        FieldControlContext, RegistrationToken, inherit_fieldset_disabled, try_use_field_context,
+        try_use_field_control_context, try_use_field_item_context, use_field_control,
+        use_field_item_provider, use_field_provider,
     },
-    state::dedupe_error_messages,
-    types::{FieldErrorLiveMode, FieldLegendVariant, FieldOrientation},
+    state::{FieldValidityData, dedupe_error_messages},
+    types::{
+        FieldErrorLiveMode, FieldErrorMatch, FieldLegendVariant, FieldOrientation,
+        FieldValidationMode,
+    },
 };
 
 /// Runtime state exposed alongside merged DOM `props` when [`FieldError`] uses `child`.
@@ -97,6 +103,12 @@ pub struct FieldRootProps {
     #[props(default = false)]
     pub read_only: bool,
     #[props(default)]
+    pub touched: Option<bool>,
+    #[props(default)]
+    pub dirty: Option<bool>,
+    #[props(default)]
+    pub validation_mode: FieldValidationMode,
+    #[props(default)]
     pub orientation: FieldOrientation,
     #[props(default = Some("group"))]
     pub role: Option<&'static str>,
@@ -116,18 +128,30 @@ pub struct FieldRootProps {
 /// `aria-describedby` wiring, and `invalid`/`disabled`/`required`/`read_only`/`orientation` state.
 #[component]
 pub fn FieldRoot(props: FieldRootProps) -> Element {
+    // Capture any enclosing parent FieldContext once on mount BEFORE `use_field_provider`
+    // registers this FieldRoot's own FieldContext into the current scope (prevents self-latch).
+    let parent_ctx = use_hook(try_use_field_context);
+    let effective_disabled = inherit_fieldset_disabled(parent_ctx, props.disabled);
+
     let ctx = use_field_provider(
         props.id.clone(),
         props.name.clone(),
         props.invalid,
-        props.disabled,
+        effective_disabled,
         props.required,
         props.read_only,
         props.orientation,
         false,
     );
+    if let Some(touched) = props.touched {
+        ctx.set_touched(touched);
+    }
+    if let Some(dirty) = props.dirty {
+        ctx.set_dirty(dirty);
+    }
+    ctx.set_validation_mode(props.validation_mode);
 
-    let field_invalid = ctx.is_invalid();
+    let field_invalid = ctx.effective_invalid_for_display();
     let field_errors = ctx.active_error_messages();
     let has_active_error = field_invalid || !field_errors.is_empty();
     let effective_agent_hints = if !has_active_error {
@@ -198,7 +222,7 @@ pub fn FieldRoot(props: FieldRootProps) -> Element {
         ctx.aria_describedby(None),
     );
 
-    let mut base = Vec::with_capacity(10);
+    let mut base = Vec::with_capacity(16);
     base.push(Attribute::new("id", attrs.id, None, false));
     push_attr_opt(&mut base, "role", attrs.role);
     push_attr_opt(&mut base, "aria-labelledby", attrs.aria_labelledby);
@@ -209,10 +233,15 @@ pub fn FieldRoot(props: FieldRootProps) -> Element {
         None,
         false,
     ));
+    push_attr_opt(&mut base, "data-valid", attrs.data_valid);
     push_attr_opt(&mut base, "data-invalid", attrs.data_invalid);
     push_attr_opt(&mut base, "data-disabled", attrs.data_disabled);
     push_attr_opt(&mut base, "data-required", attrs.data_required);
     push_attr_opt(&mut base, "data-readonly", attrs.data_readonly);
+    push_attr_opt(&mut base, "data-touched", attrs.data_touched);
+    push_attr_opt(&mut base, "data-dirty", attrs.data_dirty);
+    push_attr_opt(&mut base, "data-filled", attrs.data_filled);
+    push_attr_opt(&mut base, "data-focused", attrs.data_focused);
     base.push(Attribute::new(
         "data-monoxus-field-root",
         attrs.data_monoxus_field_root,
@@ -295,14 +324,16 @@ pub fn FieldSet(props: FieldSetProps) -> Element {
     );
 
     let def = ctx.definition();
-    let attrs = FieldSetAttrs::from_definition(&def, ctx.aria_describedby(None));
+    let attrs = FieldSetAttrs::from_definition(&def, ctx.aria_describedby(None))
+        .with_aria_labelledby(ctx.aria_labelledby());
 
-    let mut base = Vec::with_capacity(10);
+    let mut base = Vec::with_capacity(12);
     base.push(Attribute::new("id", attrs.id, None, false));
     if attrs.disabled {
         base.push(Attribute::new("disabled", true, None, false));
     }
     push_attr_opt(&mut base, "aria-invalid", attrs.aria_invalid);
+    push_attr_opt(&mut base, "aria-labelledby", attrs.aria_labelledby);
     push_attr_opt(&mut base, "aria-describedby", attrs.aria_describedby);
     base.push(Attribute::new(
         "data-orientation",
@@ -439,6 +470,8 @@ pub struct FieldLabelProps {
     pub style: Option<String>,
     #[props(default, into)]
     pub r#for: Option<String>,
+    #[props(default = true)]
+    pub native_label: bool,
     #[props(default)]
     pub child: Option<Callback<Vec<Attribute>, Element>>,
     #[props(default)]
@@ -459,6 +492,7 @@ pub struct FieldLabelProps {
 pub fn FieldLabel(props: FieldLabelProps) -> Element {
     let field_ctx = try_use_field_context();
     let control_ctx = try_use_field_control_context();
+    let field_item_ctx = try_use_field_item_context();
     let fallback_id = use_stable_id(None);
     let token = use_hook(RegistrationToken::next);
 
@@ -470,12 +504,17 @@ pub fn FieldLabel(props: FieldLabelProps) -> Element {
         .or_else(|| field_ctx.map(|c| c.relationships().label_id().to_owned()))
         .unwrap_or_else(|| fallback_id.into_owned());
 
-    let html_for = props
+    let target_control_id = props
         .r#for
         .clone()
         .filter(|v| !v.trim().is_empty())
         .or_else(|| control_ctx.map(|c| c.control_id()))
         .or_else(|| field_ctx.and_then(|c| (!c.is_fieldset()).then(|| c.resolved_control_id())));
+    let html_for = if props.native_label {
+        target_control_id.clone()
+    } else {
+        None
+    };
 
     if let Some(ctrl_ctx) = control_ctx {
         ctrl_ctx.register_label(token, label_id.clone());
@@ -491,22 +530,36 @@ pub fn FieldLabel(props: FieldLabelProps) -> Element {
         }
     });
 
+    let effective_disabled = field_ctx.is_some_and(|c| c.is_disabled())
+        || field_item_ctx.is_some_and(|fi| fi.is_disabled());
     let attrs = FieldLabelAttrs::new(
         label_id,
         html_for,
-        field_ctx.is_some_and(|c| c.is_invalid()),
-        field_ctx.is_some_and(|c| c.is_disabled()),
+        field_ctx.is_some_and(|c| c.effective_invalid_for_display()),
+        effective_disabled,
         field_ctx.is_some_and(|c| c.is_required()),
         field_ctx.is_some_and(|c| c.is_read_only()),
+    )
+    .with_interaction_state(
+        field_ctx.and_then(|c| c.is_valid_attr()),
+        field_ctx.is_some_and(|c| c.is_touched()),
+        field_ctx.is_some_and(|c| c.is_dirty()),
+        field_ctx.is_some_and(|c| c.is_filled()),
+        field_ctx.is_some_and(|c| c.is_focused()),
     );
 
-    let mut base = Vec::with_capacity(9);
+    let mut base = Vec::with_capacity(14);
     base.push(Attribute::new("id", attrs.id, None, false));
     push_attr_opt(&mut base, "for", attrs.r#for);
+    push_attr_opt(&mut base, "data-valid", attrs.data_valid);
     push_attr_opt(&mut base, "data-invalid", attrs.data_invalid);
     push_attr_opt(&mut base, "data-disabled", attrs.data_disabled);
     push_attr_opt(&mut base, "data-required", attrs.data_required);
     push_attr_opt(&mut base, "data-readonly", attrs.data_readonly);
+    push_attr_opt(&mut base, "data-touched", attrs.data_touched);
+    push_attr_opt(&mut base, "data-dirty", attrs.data_dirty);
+    push_attr_opt(&mut base, "data-filled", attrs.data_filled);
+    push_attr_opt(&mut base, "data-focused", attrs.data_focused);
     base.push(Attribute::new(
         "data-monoxus-field-label",
         attrs.data_monoxus_field_label,
@@ -520,6 +573,18 @@ pub fn FieldLabel(props: FieldLabelProps) -> Element {
             "onmousedown",
             Some(EventHandler::new(move |evt: MouseEvent| {
                 handle_field_label_mouse_down(evt, on_mouse_down);
+            })),
+        );
+    }
+    if !props.native_label {
+        let target_id = target_control_id;
+        push_event_handler(
+            &mut base,
+            "onclick",
+            Some(EventHandler::new(move |_evt: MouseEvent| {
+                if !effective_disabled && let Some(ref id) = target_id {
+                    focus_element_sync_or_defer(id, FocusOptions::new(true));
+                }
             })),
         );
     }
@@ -547,17 +612,92 @@ pub fn FieldLabel(props: FieldLabelProps) -> Element {
 pub struct FieldControlProps {
     #[props(default, into)]
     pub id: Option<String>,
+    #[props(default, into)]
+    pub class: Option<String>,
+    #[props(default, into)]
+    pub style: Option<String>,
+    #[props(default, into)]
+    pub r#type: Option<String>,
+    #[props(default, into)]
+    pub placeholder: Option<String>,
+    #[props(default, into)]
+    pub name: Option<String>,
+    #[props(default = false)]
+    pub disabled: bool,
+    #[props(default = false)]
+    pub required: bool,
+    #[props(default = false)]
+    pub read_only: bool,
+    #[props(default, into)]
+    pub value: Option<String>,
+    #[props(default, into)]
+    pub default_value: Option<String>,
+    #[props(default)]
+    pub on_value_change: Option<EventHandler<String>>,
+    #[props(default)]
+    pub on_input: Option<EventHandler<FormEvent>>,
+    #[props(default)]
+    pub on_change: Option<EventHandler<FormEvent>>,
+    #[props(default)]
+    pub on_focus: Option<EventHandler<FocusEvent>>,
+    #[props(default)]
+    pub on_blur: Option<EventHandler<FocusEvent>>,
+    #[props(default)]
+    pub on_key_down: Option<EventHandler<KeyboardEvent>>,
+    #[props(default)]
+    pub on_mounted: Option<EventHandler<MountedEvent>>,
     #[props(default)]
     pub child: Option<Callback<ChildProps<FieldControlAttrs>, Element>>,
+    #[props(extends = GlobalAttributes)]
+    pub attributes: Vec<Attribute>,
     #[props(default)]
     pub children: Element,
 }
 
-/// Renderless control-scoping context provider enabling 1:N control/label pairing inside
-/// [`FieldSet`] or [`FieldRoot`], with optional `child: Callback<ChildProps<FieldControlAttrs>, Element>`.
+fn push_field_control_attrs(out: &mut Vec<Attribute>, attrs: &FieldControlAttrs) {
+    out.push(Attribute::new("id", attrs.id.clone(), None, false));
+    push_attr_opt(out, "name", attrs.name.clone());
+    push_attr_opt(out, "aria-labelledby", attrs.aria_labelledby.clone());
+    push_attr_opt(out, "aria-describedby", attrs.aria_describedby.clone());
+    push_attr_opt(out, "aria-invalid", attrs.aria_invalid);
+    push_attr_opt(out, "aria-required", attrs.aria_required);
+    push_attr_opt(out, "aria-disabled", attrs.aria_disabled);
+    push_attr_opt(out, "aria-readonly", attrs.aria_readonly);
+    if attrs.disabled {
+        out.push(Attribute::new("disabled", true, None, false));
+    }
+    if attrs.required {
+        out.push(Attribute::new("required", true, None, false));
+    }
+    if attrs.read_only {
+        out.push(Attribute::new("readonly", true, None, false));
+    }
+    push_attr_opt(out, "data-valid", attrs.data_valid);
+    push_attr_opt(out, "data-invalid", attrs.data_invalid);
+    push_attr_opt(out, "data-disabled", attrs.data_disabled);
+    push_attr_opt(out, "data-required", attrs.data_required);
+    push_attr_opt(out, "data-readonly", attrs.data_readonly);
+    push_attr_opt(out, "data-touched", attrs.data_touched);
+    push_attr_opt(out, "data-dirty", attrs.data_dirty);
+    push_attr_opt(out, "data-filled", attrs.data_filled);
+    push_attr_opt(out, "data-focused", attrs.data_focused);
+    out.push(Attribute::new(
+        "data-monoxus-field-control",
+        attrs.data_monoxus_field_control,
+        None,
+        false,
+    ));
+}
+
+/// Hybrid control-scoping context provider & native `<input>` leaf control:
+/// - When `child` is provided, passes merged control attributes & [`FieldControlAttrs`] to `child`.
+/// - When `children` has content, acts as a renderless 1:N control/label pairing wrapper.
+/// - When both `child` is `None` and `children` is empty, renders a native `<input>` wired to
+///   [`FieldContext`] interaction & validation state.
 #[component]
 pub fn FieldControl(props: FieldControlProps) -> Element {
     let field_ctx = try_use_field_context();
+    let field_item_ctx = try_use_field_item_context();
     let fallback_id = use_stable_id(props.id.clone().map(Cow::Owned));
 
     let slot_index = use_hook(|| field_ctx.map_or(0_usize, |ctx| ctx.allocate_control_index()));
@@ -593,6 +733,22 @@ pub fn FieldControl(props: FieldControlProps) -> Element {
     );
     use_context_provider(|| control_ctx);
 
+    let default_val_str = props.default_value.clone().unwrap_or_default();
+    let value_ctl = use_controllable_signal_config(
+        ControllableConfig::new(props.value.clone(), default_val_str.clone())
+            .with_explicit_default(props.default_value.is_some())
+            .with_on_change(props.on_value_change)
+            .with_component("FieldControl")
+            .with_prop("value"),
+    );
+    let initial_value = use_hook(|| {
+        props
+            .value
+            .clone()
+            .or_else(|| props.default_value.clone())
+            .unwrap_or_default()
+    });
+
     if slot_index == 0
         && let Some(f_ctx) = field_ctx
         && !f_ctx.is_fieldset()
@@ -600,9 +756,21 @@ pub fn FieldControl(props: FieldControlProps) -> Element {
         f_ctx.set_primary_control_id(Some(control_ctx.control_id()));
     }
 
+    let has_children = element_has_content(&props.children);
+    let is_leaf_input = props.child.is_none() && !has_children;
+
+    use_hook(|| {
+        if is_leaf_input
+            && !initial_value.is_empty()
+            && let Some(ctx) = field_ctx
+        {
+            ctx.set_filled(true);
+        }
+    });
+
     if let Some(child) = props.child {
         let attrs = use_field_control()
-            .map(|handle| handle.into_attrs())
+            .map(|handle| handle.into_attrs().into())
             .unwrap_or_else(|| {
                 FieldControlAttrs::new(
                     control_ctx.control_id(),
@@ -615,46 +783,138 @@ pub fn FieldControl(props: FieldControlProps) -> Element {
                     false,
                 )
             });
-        let mut merged = Vec::with_capacity(16);
-        merged.push(Attribute::new("id", attrs.id.clone(), None, false));
-        push_attr_opt(&mut merged, "name", attrs.name.clone());
-        push_attr_opt(
-            &mut merged,
-            "aria-labelledby",
-            attrs.aria_labelledby.clone(),
-        );
-        push_attr_opt(
-            &mut merged,
-            "aria-describedby",
-            attrs.aria_describedby.clone(),
-        );
-        push_attr_opt(&mut merged, "aria-invalid", attrs.aria_invalid);
-        push_attr_opt(&mut merged, "aria-required", attrs.aria_required);
-        push_attr_opt(&mut merged, "aria-disabled", attrs.aria_disabled);
-        push_attr_opt(&mut merged, "aria-readonly", attrs.aria_readonly);
-        if attrs.disabled {
-            merged.push(Attribute::new("disabled", true, None, false));
-        }
-        if attrs.required {
-            merged.push(Attribute::new("required", true, None, false));
-        }
-        if attrs.read_only {
-            merged.push(Attribute::new("readonly", true, None, false));
-        }
-        push_attr_opt(&mut merged, "data-invalid", attrs.data_invalid);
-        push_attr_opt(&mut merged, "data-disabled", attrs.data_disabled);
-        push_attr_opt(&mut merged, "data-required", attrs.data_required);
-        push_attr_opt(&mut merged, "data-readonly", attrs.data_readonly);
-        merged.push(Attribute::new(
-            "data-monoxus-field-control",
-            attrs.data_monoxus_field_control,
-            None,
-            false,
-        ));
+        let mut merged = Vec::with_capacity(22);
+        push_field_control_attrs(&mut merged, &attrs);
         return child.call(ChildProps::new(merged, attrs));
     }
 
-    props.children
+    if has_children {
+        return props.children;
+    }
+
+    let effective_name = props
+        .name
+        .clone()
+        .or_else(|| field_ctx.and_then(|c| c.name()));
+    let effective_disabled = props.disabled
+        || field_ctx.is_some_and(|c| c.is_disabled())
+        || field_item_ctx.is_some_and(|fi| fi.is_disabled());
+    let effective_required = props.required || field_ctx.is_some_and(|c| c.is_required());
+    let effective_read_only = props.read_only || field_ctx.is_some_and(|c| c.is_read_only());
+    let effective_invalid = field_ctx.is_some_and(|c| c.effective_invalid_for_display());
+    let aria_labelledby = control_ctx.mounted_label_id().or_else(|| {
+        field_ctx.and_then(|f| (!f.is_fieldset()).then(|| f.aria_labelledby()).flatten())
+    });
+    let aria_describedby = field_ctx.and_then(|f| f.aria_describedby(None));
+
+    let attrs = FieldControlAttrs::new(
+        control_ctx.control_id(),
+        effective_name,
+        aria_labelledby,
+        aria_describedby,
+        effective_invalid,
+        effective_disabled,
+        effective_required,
+        effective_read_only,
+    )
+    .with_interaction_state(
+        field_ctx.and_then(|c| c.is_valid_attr()),
+        field_ctx.is_some_and(|c| c.is_touched()),
+        field_ctx.is_some_and(|c| c.is_dirty()),
+        field_ctx.is_some_and(|c| c.is_filled()),
+        field_ctx.is_some_and(|c| c.is_focused()),
+    );
+
+    let current_val = value_ctl.get();
+    let input_type = props.r#type.as_deref().unwrap_or("text");
+
+    let mut base = Vec::with_capacity(28);
+    push_field_control_attrs(&mut base, &attrs);
+    base.push(Attribute::new("type", input_type, None, false));
+    base.push(Attribute::new("value", current_val, None, false));
+    push_attr_opt(&mut base, "placeholder", props.placeholder);
+
+    {
+        let init_val = initial_value.clone();
+        push_event_handler(
+            &mut base,
+            "oninput",
+            Some(EventHandler::new(move |evt: FormEvent| {
+                let next = evt.value();
+                value_ctl.set(next.clone());
+                if let Some(ctx) = field_ctx {
+                    ctx.set_value_and_sync(next, Some(init_val.clone()), effective_required);
+                }
+            })),
+        );
+    }
+    {
+        let init_val = initial_value;
+        push_event_handler(
+            &mut base,
+            "onchange",
+            Some(EventHandler::new(move |evt: FormEvent| {
+                let next = evt.value();
+                value_ctl.set(next.clone());
+                if let Some(ctx) = field_ctx {
+                    ctx.set_value_and_sync(next, Some(init_val.clone()), effective_required);
+                }
+            })),
+        );
+    }
+    push_event_handler(
+        &mut base,
+        "onfocus",
+        Some(EventHandler::new(move |_evt: FocusEvent| {
+            if let Some(ctx) = field_ctx {
+                ctx.set_focused(true);
+            }
+        })),
+    );
+    push_event_handler(
+        &mut base,
+        "onblur",
+        Some(EventHandler::new(move |_evt: FocusEvent| {
+            if let Some(ctx) = field_ctx {
+                ctx.set_focused(false);
+                ctx.set_touched(true);
+                if matches!(
+                    ctx.validation_mode(),
+                    FieldValidationMode::OnBlur | FieldValidationMode::OnChange
+                ) {
+                    ctx.commit_validation(&value_ctl.peek(), effective_required);
+                }
+            }
+        })),
+    );
+    push_event_handler(
+        &mut base,
+        "onkeydown",
+        Some(EventHandler::new(move |evt: KeyboardEvent| {
+            if is_enter_key(&evt.key())
+                && let Some(ctx) = field_ctx
+            {
+                ctx.set_touched(true);
+                ctx.commit_validation(&value_ctl.peek(), effective_required);
+            }
+        })),
+    );
+
+    let mut user = collect_user_attrs(props.class, props.style, props.attributes);
+    push_event_handler(&mut user, "oninput", props.on_input);
+    push_event_handler(&mut user, "onchange", props.on_change);
+    push_event_handler(&mut user, "onfocus", props.on_focus);
+    push_event_handler(&mut user, "onblur", props.on_blur);
+    push_event_handler(&mut user, "onkeydown", props.on_key_down);
+    push_event_handler(&mut user, "onmounted", props.on_mounted);
+
+    let merged = merge_props(base, user);
+
+    rsx! {
+        input {
+            ..merged,
+        }
+    }
 }
 
 /// Properties for [`FieldDescription`].
@@ -681,6 +941,7 @@ pub struct FieldDescriptionProps {
 #[component]
 pub fn FieldDescription(props: FieldDescriptionProps) -> Element {
     let field_ctx = try_use_field_context();
+    let field_item_ctx = try_use_field_item_context();
     let fallback_id = use_stable_id(None);
     let token = use_hook(RegistrationToken::next);
 
@@ -701,16 +962,30 @@ pub fn FieldDescription(props: FieldDescriptionProps) -> Element {
         }
     });
 
+    let effective_disabled = field_ctx.is_some_and(|c| c.is_disabled())
+        || field_item_ctx.is_some_and(|fi| fi.is_disabled());
     let attrs = FieldDescriptionAttrs::new(
         desc_id,
-        field_ctx.is_some_and(|c| c.is_invalid()),
-        field_ctx.is_some_and(|c| c.is_disabled()),
+        field_ctx.is_some_and(|c| c.effective_invalid_for_display()),
+        effective_disabled,
+    )
+    .with_interaction_state(
+        field_ctx.and_then(|c| c.is_valid_attr()),
+        field_ctx.is_some_and(|c| c.is_touched()),
+        field_ctx.is_some_and(|c| c.is_dirty()),
+        field_ctx.is_some_and(|c| c.is_filled()),
+        field_ctx.is_some_and(|c| c.is_focused()),
     );
 
-    let mut base = Vec::with_capacity(5);
+    let mut base = Vec::with_capacity(10);
     base.push(Attribute::new("id", attrs.id, None, false));
+    push_attr_opt(&mut base, "data-valid", attrs.data_valid);
     push_attr_opt(&mut base, "data-invalid", attrs.data_invalid);
     push_attr_opt(&mut base, "data-disabled", attrs.data_disabled);
+    push_attr_opt(&mut base, "data-touched", attrs.data_touched);
+    push_attr_opt(&mut base, "data-dirty", attrs.data_dirty);
+    push_attr_opt(&mut base, "data-filled", attrs.data_filled);
+    push_attr_opt(&mut base, "data-focused", attrs.data_focused);
     base.push(Attribute::new(
         "data-monoxus-field-description",
         attrs.data_monoxus_field_description,
@@ -746,6 +1021,8 @@ pub struct FieldErrorProps {
     pub style: Option<String>,
     #[props(default)]
     pub errors: Vec<String>,
+    #[props(default)]
+    pub r#match: Option<FieldErrorMatch>,
     #[props(default = false)]
     pub force_mount: bool,
     #[props(default)]
@@ -780,9 +1057,11 @@ pub fn FieldError(props: FieldErrorProps) -> Element {
     let unique_errors = dedupe_error_messages(&props.errors);
     let has_children = element_has_content(&props.children);
     let has_errors = !unique_errors.is_empty();
-    let field_invalid = field_ctx.is_some_and(|c| c.is_invalid());
-    let active = if field_ctx.is_some() {
-        has_errors || (has_children && field_invalid)
+    let field_invalid = field_ctx.is_some_and(|c| c.effective_invalid_for_display());
+    let active = if let Some(ctx) = field_ctx {
+        ctx.should_render_error(props.r#match, has_errors, has_children)
+    } else if let Some(matcher) = props.r#match {
+        matches!(matcher, FieldErrorMatch::Always)
     } else {
         has_errors || has_children
     };
@@ -820,14 +1099,26 @@ pub fn FieldError(props: FieldErrorProps) -> Element {
         props.live_mode,
         field_invalid,
         field_ctx.is_some_and(|c| c.is_disabled()),
+    )
+    .with_interaction_state(
+        field_ctx.and_then(|c| c.is_valid_attr()),
+        field_ctx.is_some_and(|c| c.is_touched()),
+        field_ctx.is_some_and(|c| c.is_dirty()),
+        field_ctx.is_some_and(|c| c.is_filled()),
+        field_ctx.is_some_and(|c| c.is_focused()),
     );
 
-    let mut base = Vec::with_capacity(7);
+    let mut base = Vec::with_capacity(12);
     base.push(Attribute::new("id", attrs.id, None, false));
     push_attr_opt(&mut base, "role", attrs.role);
     push_attr_opt(&mut base, "aria-live", attrs.aria_live);
+    push_attr_opt(&mut base, "data-valid", attrs.data_valid);
     push_attr_opt(&mut base, "data-invalid", attrs.data_invalid);
     push_attr_opt(&mut base, "data-disabled", attrs.data_disabled);
+    push_attr_opt(&mut base, "data-touched", attrs.data_touched);
+    push_attr_opt(&mut base, "data-dirty", attrs.data_dirty);
+    push_attr_opt(&mut base, "data-filled", attrs.data_filled);
+    push_attr_opt(&mut base, "data-focused", attrs.data_focused);
     base.push(Attribute::new(
         "data-monoxus-field-error",
         attrs.data_monoxus_field_error,
@@ -866,4 +1157,85 @@ pub fn FieldError(props: FieldErrorProps) -> Element {
             }
         }
     }
+}
+
+/// Properties for [`FieldItem`].
+#[derive(Props, Clone, PartialEq)]
+pub struct FieldItemProps {
+    #[props(default, into)]
+    pub id: Option<String>,
+    #[props(default, into)]
+    pub class: Option<String>,
+    #[props(default, into)]
+    pub style: Option<String>,
+    #[props(default = false)]
+    pub disabled: bool,
+    #[props(default)]
+    pub child: Option<Callback<Vec<Attribute>, Element>>,
+    #[props(default)]
+    pub on_mounted: Option<EventHandler<MountedEvent>>,
+    #[props(extends = GlobalAttributes)]
+    pub attributes: Vec<Attribute>,
+    #[props(default)]
+    pub children: Element,
+}
+
+/// Scoped item container (`<div>`) inside [`FieldRoot`] for per-item `disabled` inheritance.
+#[component]
+pub fn FieldItem(props: FieldItemProps) -> Element {
+    let field_ctx = try_use_field_context();
+    let effective_disabled = props.disabled || field_ctx.is_some_and(|c| c.is_disabled());
+    let _item_ctx = use_field_item_provider(effective_disabled);
+
+    let attrs = if let Some(ctx) = field_ctx {
+        FieldItemAttrs::from_definition(&ctx.definition(), props.id.clone(), props.disabled)
+    } else {
+        FieldItemAttrs::new(props.id.clone(), false, effective_disabled)
+    };
+
+    let mut base = Vec::with_capacity(10);
+    push_attr_opt(&mut base, "id", attrs.id);
+    push_attr_opt(&mut base, "data-valid", attrs.data_valid);
+    push_attr_opt(&mut base, "data-invalid", attrs.data_invalid);
+    push_attr_opt(&mut base, "data-disabled", attrs.data_disabled);
+    push_attr_opt(&mut base, "data-touched", attrs.data_touched);
+    push_attr_opt(&mut base, "data-dirty", attrs.data_dirty);
+    push_attr_opt(&mut base, "data-filled", attrs.data_filled);
+    push_attr_opt(&mut base, "data-focused", attrs.data_focused);
+    base.push(Attribute::new(
+        "data-monoxus-field-item",
+        attrs.data_monoxus_field_item,
+        None,
+        false,
+    ));
+
+    let mut user = collect_user_attrs(props.class, props.style, props.attributes);
+    push_event_handler(&mut user, "onmounted", props.on_mounted);
+
+    let merged = merge_props(base, user);
+
+    if let Some(child) = props.child {
+        return child.call(merged);
+    }
+
+    rsx! {
+        div {
+            ..merged,
+            {props.children}
+        }
+    }
+}
+
+/// Properties for [`FieldValidity`].
+#[derive(Props, Clone, PartialEq)]
+pub struct FieldValidityProps {
+    pub render: Callback<FieldValidityData, Element>,
+}
+
+/// Renderless fragment exposing live [`FieldValidityData`] from the enclosing [`FieldRoot`].
+#[component]
+pub fn FieldValidity(props: FieldValidityProps) -> Element {
+    let field_ctx = try_use_field_context();
+    let data = field_ctx.map(|c| c.validity()).unwrap_or_default();
+    props.render.call(data)
 }

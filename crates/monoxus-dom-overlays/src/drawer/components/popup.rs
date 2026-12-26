@@ -15,7 +15,7 @@ use crate::compat::drawer::{
     push_drawer_dim_var, push_drawer_progress_var, push_vaul_drawer_direction_attr,
 };
 use monoxus_dom_foundation::foundation::{
-    browser::{ResizeObserverBox, WatcherGuard, get_viewport_size, start_resize_monitor},
+    browser::{ResizeObserverBox, WatcherGuard, start_resize_monitor},
     compose::{collect_user_attrs, merge_props, push_attr_opt, push_event_handler},
     keyboard::is_ime_composing_key,
     overlay::{DismissEvent, OverlayBranchContext, use_register_parent_overlay_branches},
@@ -166,6 +166,7 @@ pub fn DrawerPopup(props: DrawerPopupProps) -> Element {
                 if !rendered || pid.is_empty() {
                     let mut ph_sig = ctx.popup_height;
                     sync_signal(&mut ph_sig, 0.0);
+                    ctx.runtime.peek().clear_measured_extent_px();
                     return;
                 }
                 if let Some(doc) = oxidase::dom::Document::current()
@@ -250,27 +251,14 @@ pub fn DrawerPopup(props: DrawerPopupProps) -> Element {
         runtime_for_drop.set_popup_keep_mounted(false);
     });
 
-    let runtime_for_branch = runtime.clone();
-    let parent_for_reg = parent_branch.clone();
-    let parent_for_unreg = parent_branch;
-    use_context_provider(|| {
-        let rt_reg = runtime_for_branch.clone();
-        let rt_unreg = runtime_for_branch.clone();
-        OverlayBranchContext::new(
-            move |branch: String| {
-                rt_reg.register_branch(branch.clone());
-                if let Some(ref pb) = parent_for_reg {
-                    pb.register_branch(branch);
-                }
-            },
-            move |branch: String| {
-                rt_unreg.unregister_branch(&branch);
-                if let Some(ref pb) = parent_for_unreg {
-                    pb.unregister_branch(branch);
-                }
-            },
-        )
-    });
+    let rt_reg_branch = runtime.clone();
+    let rt_unreg_branch = runtime.clone();
+    let branch_ctx = monoxus_dom_foundation::foundation::overlay::use_overlay_branch_provider();
+    monoxus_dom_foundation::foundation::overlay::bind_overlay_branch_callbacks(
+        &branch_ctx,
+        move |branch: String| rt_reg_branch.register_branch(branch),
+        move |branch: &str| rt_unreg_branch.unregister_branch(branch),
+    );
 
     if !should_render {
         return rsx! {};
@@ -322,6 +310,9 @@ pub fn DrawerPopup(props: DrawerPopupProps) -> Element {
         style_parts.push(String::from("pointer-events: none;"));
     } else if !has_pointer_events {
         style_parts.push(String::from("pointer-events: auto;"));
+    }
+    if is_dragging || swipe_open.is_some() {
+        style_parts.push(String::from("user-select: none; -webkit-user-select: none;"));
     }
     if swipe_open.is_some() {
         style_parts.push(String::from("transition: none;"));
@@ -428,17 +419,11 @@ pub fn DrawerPopup(props: DrawerPopupProps) -> Element {
             runtime_for_mount.trigger_swipe_open_reapply();
             let rt = runtime_for_mount.clone();
             spawn(async move {
-                if let Ok([width, height]) = get_viewport_size().await {
-                    let vp_extent = if rt.direction().is_vertical() {
-                        height
-                    } else {
-                        width
-                    };
-                    if vp_extent.is_finite() && vp_extent > 0.0 {
-                        rt.set_measured_viewport_extent_px(vp_extent);
-                    }
-                }
-                if let Ok(rect) = mounted.get_client_rect().await {
+                let has_nested = ctx.has_nested_drawer.try_peek().map(|v| *v).unwrap_or(false);
+                if rt.measured_extent_px().is_none()
+                    && !has_nested
+                    && let Ok(rect) = mounted.get_client_rect().await
+                {
                     record_popup_height(ctx, rect.size.height, rect.size.width);
                     rt.trigger_swipe_open_reapply();
                 }
@@ -583,8 +568,14 @@ pub fn DrawerSwipeHandle(props: DrawerSwipeHandleProps) -> Element {
     let handle_id = id.unwrap_or_else(|| handle.id().to_string());
     let is_dragging = runtime.is_dragging_reactive();
 
-    let mut base = Vec::with_capacity(14);
+    let mut base = Vec::with_capacity(15);
     base.push(Attribute::new("id", handle_id, None, false));
+    base.push(Attribute::new(
+        "style",
+        "user-select: none; -webkit-user-select: none; touch-action: none;",
+        None,
+        false,
+    ));
     base.push(Attribute::new("data-drawer-swipe-handle", "", None, false));
     base.push(Attribute::new("data-drawer-handle", "", None, false));
     base.push(Attribute::new(

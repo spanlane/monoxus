@@ -52,7 +52,7 @@ pub fn CollapsibleTrigger(props: CollapsibleTriggerProps) -> Element {
 
     let click_runtime = runtime.clone();
 
-    let mut base = Vec::with_capacity(9);
+    let mut base = Vec::with_capacity(10);
     base.push(Attribute::new("id", trigger_id, None, false));
     base.push(Attribute::new("type", "button", None, false));
     if is_disabled {
@@ -66,6 +66,7 @@ pub fn CollapsibleTrigger(props: CollapsibleTriggerProps) -> Element {
         None,
         false,
     ));
+    push_attr_opt(&mut base, "data-panel-open", trigger.data_panel_open());
     push_bool_data_attr(&mut base, "data-disabled", is_disabled);
     base.push(Attribute::new(
         "onclick",

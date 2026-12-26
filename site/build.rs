@@ -1,9 +1,13 @@
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::env;
 use std::fs;
+use std::io::ErrorKind;
 use std::path::{Path, PathBuf};
 
 use pulldown_cmark::{CodeBlockKind, CowStr, Event, HeadingLevel, Options, Parser, Tag, TagEnd};
+use syntax_highlight::{
+    BuiltinHighlighter, CodeHighlighter, Language, html_escape, render_html_spans,
+};
 
 #[allow(dead_code)]
 #[path = "src/api_schema/mod.rs"]
@@ -38,86 +42,51 @@ const CSS_TOKENS_SNIPPET: &str = r#"/* Monoxus primitives expose semantic state 
   --color-muted: var(--muted);
   --color-dark: var(--dark);
   --color-border-card: var(--border-card);
-
-  --animate-accordion-down: accordion-down 0.2s ease-out;
-  --animate-accordion-up: accordion-up 0.2s ease-out;
-  --animate-collapsible-down: collapsible-down 0.2s ease-out;
-  --animate-collapsible-up: collapsible-up 0.2s ease-out;
-
-  @keyframes accordion-down {
-    from {
-      height: 0;
-      opacity: 0;
-    }
-    to {
-      height: var(--monoxus-accordion-content-height);
-      opacity: 1;
-    }
-  }
-
-  @keyframes accordion-up {
-    from {
-      height: var(--monoxus-accordion-content-height);
-      opacity: 1;
-    }
-    to {
-      height: 0;
-      opacity: 0;
-    }
-  }
-
-  @keyframes collapsible-down {
-    from {
-      height: 0;
-      opacity: 0;
-    }
-    to {
-      height: var(--monoxus-collapsible-content-height);
-      opacity: 1;
-    }
-  }
-
-  @keyframes collapsible-up {
-    from {
-      height: var(--monoxus-collapsible-content-height);
-      opacity: 1;
-    }
-    to {
-      height: 0;
-      opacity: 0;
-    }
-  }
 }
 
-/* Sonner-style stacked toast viewport physics */
+/* 2-rAF height transitions for Accordion & Collapsible panels */
+/* Apply directly via Tailwind utilities:
+   overflow-hidden h-(--monoxus-accordion-content-height) transition-[height] duration-200 ease-out data-[starting-style]:h-0 data-[ending-style]:h-0
+   overflow-hidden h-(--monoxus-collapsible-content-height) transition-[height] duration-200 ease-out data-[starting-style]:h-0 data-[ending-style]:h-0
+*/
+
+/* Stacked toast viewport physics */
 .monoxus-toast-viewport {
   position: fixed;
   width: var(--width, 356px);
-  list-style: none;
   z-index: 60;
   pointer-events: none;
 }
 .monoxus-toast-viewport[data-x-position="right"] { right: var(--offset-right, 24px); }
-.monoxus-toast-viewport[data-y-position="bottom"] { bottom: var(--offset-bottom, 24px); }
-.monoxus-toast-viewport li[data-sonner-toast] {
+.monoxus-toast-viewport[data-y-position="bottom"] { bottom: var(--offset-bottom, 24px); --lift: -1; }
+.monoxus-toast-viewport > [role="dialog"],
+.monoxus-toast-viewport > [role="alertdialog"] {
+  --gap: 12px;
+  --peek: 12px;
+  --scale: calc(max(0, 1 - (var(--toast-index, 0) * 0.08)));
+  --shrink: calc(1 - var(--scale));
+  --height: var(--toast-frontmost-height, var(--toast-height, auto));
+  --offset-y: calc(var(--lift, -1) * (var(--toast-offset-y, 0px) + var(--toast-index, 0) * var(--gap)) + var(--toast-swipe-movement-y, 0px));
   position: absolute;
   bottom: 0;
   width: 100%;
+  height: var(--height);
   pointer-events: auto;
-  --lift: -1;
-  --y: translateY(calc(var(--lift) * var(--gap, 14px) * var(--toasts-before, 0))) scale(var(--scale, 1));
-  transform: var(--y);
-  transition: transform 350ms cubic-bezier(0.16, 1, 0.3, 1), opacity 300ms ease, height 350ms ease;
+  transform: translateX(var(--toast-swipe-movement-x, 0px))
+    translateY(calc(var(--toast-swipe-movement-y, 0px) + var(--lift, -1) * (var(--toast-index, 0) * var(--peek) + var(--shrink) * var(--toast-frontmost-height, 0px))))
+    scale(var(--scale));
+  transition: transform 350ms cubic-bezier(0.22, 1, 0.36, 1), opacity 300ms ease, height 200ms ease;
 }
-.monoxus-toast-viewport li[data-sonner-toast][data-expanded="true"] {
-  --y: translateY(calc(var(--lift) * var(--offset, 0px)));
-  height: var(--height, auto);
+.monoxus-toast-viewport > [role="dialog"][data-expanded],
+.monoxus-toast-viewport > [role="alertdialog"][data-expanded] {
+  transform: translateX(var(--toast-swipe-movement-x, 0px)) translateY(var(--offset-y));
+  height: var(--toast-height, auto);
 }"#;
 
 fn main() {
     println!("cargo:rerun-if-changed=content");
     println!("cargo:rerun-if-changed=src/api_schema");
-    println!("cargo:rerun-if-changed=src/demos");
+    println!("cargo:rerun-if-changed=src/stories/snippets");
     println!("cargo:rerun-if-changed=build.rs");
     println!("cargo:rerun-if-changed=../Cargo.toml");
 
@@ -173,8 +142,27 @@ fn main() {
         });
     }
 
+    docs.sort_by(|a, b| doc_sort_key(a).cmp(&doc_sort_key(b)));
+
     write_docs_gen(&out_dir.join("docs_gen.rs"), &manifest_dir, &docs);
     write_public_outputs(&manifest_dir, &public_dir, &docs);
+}
+
+fn doc_sort_key(doc: &CompiledDoc) -> (u8, &str, usize, &str) {
+    let section_rank = match doc.section.as_str() {
+        "overview" => 0,
+        "guides" => 1,
+        _ => 2,
+    };
+    let slug_rank = match (doc.section.as_str(), doc.slug.as_str()) {
+        ("overview", "introduction") => 0,
+        ("overview", "getting-started") => 1,
+        ("overview", "accessibility") => 2,
+        ("guides", "styling") => 0,
+        ("guides", "composition") => 1,
+        _ => usize::MAX,
+    };
+    (section_rank, doc.section.as_str(), slug_rank, doc.slug.as_str())
 }
 
 fn collect_markdown_files(dir: &Path, out: &mut Vec<PathBuf>) {
@@ -193,21 +181,21 @@ fn collect_markdown_files(dir: &Path, out: &mut Vec<PathBuf>) {
 
 fn parse_frontmatter(input: &str) -> (String, String, &str) {
     let trimmed = input.trim_start_matches('\u{feff}');
-    if let Some(rest) = trimmed.strip_prefix("---\n") {
-        if let Some(end_idx) = rest.find("\n---\n") {
-            let fm = &rest[..end_idx];
-            let body = &rest[end_idx + 5..];
-            let mut title = String::new();
-            let mut description = String::new();
-            for line in fm.lines() {
-                if let Some(val) = line.strip_prefix("title:") {
-                    title = val.trim().trim_matches('"').to_string();
-                } else if let Some(val) = line.strip_prefix("description:") {
-                    description = val.trim().trim_matches('"').to_string();
-                }
+    if let Some(rest) = trimmed.strip_prefix("---\n")
+        && let Some(end_idx) = rest.find("\n---\n")
+    {
+        let fm = &rest[..end_idx];
+        let body = &rest[end_idx + 5..];
+        let mut title = String::new();
+        let mut description = String::new();
+        for line in fm.lines() {
+            if let Some(val) = line.strip_prefix("title:") {
+                title = val.trim().trim_matches('"').to_string();
+            } else if let Some(val) = line.strip_prefix("description:") {
+                description = val.trim().trim_matches('"').to_string();
             }
-            return (title, description, body);
         }
+        return (title, description, body);
     }
     (String::new(), String::new(), input)
 }
@@ -234,6 +222,14 @@ fn slugify(text: &str) -> String {
     }
 }
 
+type HeadingAttr<'a> = (CowStr<'a>, Option<CowStr<'a>>);
+type OpenHeading<'a> = (
+    HeadingLevel,
+    Option<CowStr<'a>>,
+    Vec<CowStr<'a>>,
+    Vec<HeadingAttr<'a>>,
+);
+
 fn compile_markdown(body: &str, title: &str, description: &str) -> (String, Vec<TocEntry>, String) {
     let options = Options::ENABLE_TABLES
         | Options::ENABLE_STRIKETHROUGH
@@ -245,7 +241,7 @@ fn compile_markdown(body: &str, title: &str, description: &str) -> (String, Vec<
     let mut slug_counts: HashMap<String, usize> = HashMap::new();
     let mut heading_keywords: Vec<String> = Vec::new();
 
-    let mut in_heading: Option<(HeadingLevel, Option<CowStr<'_>>, Vec<CowStr<'_>>, Vec<(CowStr<'_>, Option<CowStr<'_>>)>)> = None;
+    let mut in_heading: Option<OpenHeading<'_>> = None;
     let mut heading_events: Vec<Event<'_>> = Vec::new();
     let mut heading_text = String::new();
 
@@ -306,7 +302,7 @@ fn compile_markdown(body: &str, title: &str, description: &str) -> (String, Vec<
                         classes,
                         attrs,
                     }));
-                    events_out.extend(heading_events.drain(..));
+                    events_out.append(&mut heading_events);
                     events_out.push(Event::End(TagEnd::Heading(level)));
                     heading_text.clear();
                 }
@@ -354,9 +350,17 @@ fn compile_markdown(body: &str, title: &str, description: &str) -> (String, Vec<
     (html_out, toc, keywords)
 }
 
+fn read_component_demo_source(manifest_dir: &Path, slug: &str) -> String {
+    let snippet_path = manifest_dir
+        .join("src")
+        .join("stories")
+        .join("snippets")
+        .join(format!("{slug}.rs"));
+    fs::read_to_string(&snippet_path).unwrap_or_default()
+}
+
 fn write_docs_gen(out_path: &Path, manifest_dir: &Path, docs: &[CompiledDoc]) {
     let component_docs = api_schema::all_component_docs();
-    let demos_dir = manifest_dir.join("src").join("demos");
 
     let mut out = String::new();
     out.push_str("pub static ALL_MARKDOWN_DOCS: &[MarkdownDoc] = &[\n");
@@ -419,7 +423,7 @@ fn write_docs_gen(out_path: &Path, manifest_dir: &Path, docs: &[CompiledDoc]) {
     }
     out.push_str("];\n\n");
 
-    let monoxus_version = read_parent_crate_version(&manifest_dir);
+    let monoxus_version = read_parent_crate_version(manifest_dir);
     let monoxus_version_tag = format!("v{monoxus_version}");
     out.push_str(&format!(
         "pub const MONOXUS_VERSION: &str = {:?};\n",
@@ -436,13 +440,13 @@ fn write_docs_gen(out_path: &Path, manifest_dir: &Path, docs: &[CompiledDoc]) {
     ));
     out.push_str(&format!(
         "pub const HIGHLIGHTED_CSS_TOKENS: &str = {:?};\n\n",
-        highlight_css(CSS_TOKENS_SNIPPET)
+        highlight_language(Language::Css, CSS_TOKENS_SNIPPET)
     ));
 
     out.push_str("pub fn highlighted_anatomy(slug: &str) -> &'static str {\n");
     out.push_str("    match slug {\n");
     for comp in component_docs {
-        let highlighted = highlight_rust(comp.anatomy);
+        let highlighted = highlight_language(Language::Rust, comp.anatomy);
         out.push_str(&format!("        {:?} => {:?},\n", comp.slug, highlighted));
     }
     out.push_str("        _ => \"\",\n");
@@ -452,10 +456,8 @@ fn write_docs_gen(out_path: &Path, manifest_dir: &Path, docs: &[CompiledDoc]) {
     out.push_str("pub fn highlighted_demo(slug: &str) -> &'static str {\n");
     out.push_str("    match slug {\n");
     for comp in component_docs {
-        let demo_stem = comp.slug.replace('-', "_");
-        let demo_path = demos_dir.join(format!("{demo_stem}_demo.rs"));
-        let demo_src = fs::read_to_string(&demo_path).unwrap_or_default();
-        let highlighted = highlight_rust(&demo_src);
+        let demo_src = read_component_demo_source(manifest_dir, comp.slug);
+        let highlighted = highlight_language(Language::Rust, &demo_src);
         out.push_str(&format!("        {:?} => {:?},\n", comp.slug, highlighted));
     }
     out.push_str("        _ => \"\",\n");
@@ -476,20 +478,20 @@ fn read_parent_crate_version(manifest_dir: &Path) -> String {
             in_package = trimmed == "[package]";
             continue;
         }
-        if in_package {
-            if let Some(rest) = trimmed.strip_prefix("version") {
-                let rest = rest.trim_start();
-                if let Some(val) = rest.strip_prefix('=') {
-                    let version = val
-                        .split('#')
-                        .next()
-                        .unwrap_or("")
-                        .trim()
-                        .trim_matches('"')
-                        .to_string();
-                    if !version.is_empty() {
-                        return version;
-                    }
+        if in_package
+            && let Some(rest) = trimmed.strip_prefix("version")
+        {
+            let rest = rest.trim_start();
+            if let Some(val) = rest.strip_prefix('=') {
+                let version = val
+                    .split('#')
+                    .next()
+                    .unwrap_or("")
+                    .trim()
+                    .trim_matches('"')
+                    .to_string();
+                if !version.is_empty() {
+                    return version;
                 }
             }
         }
@@ -500,26 +502,78 @@ fn read_parent_crate_version(manifest_dir: &Path) -> String {
     );
 }
 
+fn write_if_changed(path: &Path, content: &str) {
+    if fs::read_to_string(path).ok().as_deref() == Some(content) {
+        return;
+    }
+    if let Some(parent) = path.parent() {
+        let _ = fs::create_dir_all(parent);
+    }
+    let tmp_name = format!(
+        ".{}.tmp-{}",
+        path.file_name().and_then(|n| n.to_str()).unwrap_or("out"),
+        std::process::id()
+    );
+    let tmp_path = path.with_file_name(tmp_name);
+    fs::write(&tmp_path, content)
+        .unwrap_or_else(|e| panic!("write temp {}: {e}", tmp_path.display()));
+    fs::rename(&tmp_path, path)
+        .unwrap_or_else(|e| panic!("rename {} -> {}: {e}", tmp_path.display(), path.display()));
+}
+
+fn prune_unexpected_markdown_files(dir: &Path, expected: &HashSet<PathBuf>) {
+    let Ok(entries) = fs::read_dir(dir) else {
+        return;
+    };
+    for entry in entries.flatten() {
+        let path = entry.path();
+        let is_dotfile = path
+            .file_name()
+            .and_then(|n| n.to_str())
+            .is_some_and(|n| n.starts_with('.'));
+        if is_dotfile || path.extension().and_then(|e| e.to_str()) != Some("md") {
+            continue;
+        }
+        if !expected.contains(&path)
+            && let Err(err) = fs::remove_file(&path)
+            && err.kind() != ErrorKind::NotFound
+        {
+            panic!("prune stale markdown {}: {err}", path.display());
+        }
+    }
+}
+
 fn write_public_outputs(manifest_dir: &Path, public_dir: &Path, docs: &[CompiledDoc]) {
     let _ = fs::create_dir_all(public_dir);
+
+    let mut expected_md_files: HashSet<PathBuf> = HashSet::new();
+    let mut managed_dirs: HashSet<PathBuf> = HashSet::from([
+        public_dir.join("docs").join("overview"),
+        public_dir.join("docs").join("guides"),
+        public_dir.join("docs").join("components"),
+    ]);
 
     for doc in docs {
         let target_dir = public_dir.join("docs").join(&doc.section);
         let _ = fs::create_dir_all(&target_dir);
         let target_file = target_dir.join(format!("{}.md", doc.slug));
-        fs::write(target_file, &doc.raw_md).expect("write static markdown");
+        write_if_changed(&target_file, &doc.raw_md);
+        expected_md_files.insert(target_file);
+        managed_dirs.insert(target_dir);
     }
 
     let components_dir = public_dir.join("docs").join("components");
     let _ = fs::create_dir_all(&components_dir);
-    let demos_dir = manifest_dir.join("src").join("demos");
     for comp in api_schema::all_component_docs() {
-        let demo_stem = comp.slug.replace('-', "_");
-        let demo_path = demos_dir.join(format!("{demo_stem}_demo.rs"));
-        let demo_src = fs::read_to_string(&demo_path).unwrap_or_default();
+        let demo_src = read_component_demo_source(manifest_dir, comp.slug);
         let comp_md = api_schema::component_to_markdown(comp, &demo_src);
         let target_file = components_dir.join(format!("{}.md", comp.slug));
-        fs::write(target_file, comp_md).expect("write component static markdown");
+        write_if_changed(&target_file, &comp_md);
+        expected_md_files.insert(target_file);
+    }
+
+    for dir in &managed_dirs {
+        prune_unexpected_markdown_files(dir, &expected_md_files);
     }
 
     let mut llms = String::new();
@@ -550,7 +604,7 @@ fn write_public_outputs(manifest_dir: &Path, public_dir: &Path, docs: &[Compiled
         ));
     }
 
-    fs::write(public_dir.join("llms.txt"), llms).expect("write public/llms.txt");
+    write_if_changed(&public_dir.join("llms.txt"), &llms);
 
     let mut json = String::from("[\n");
     let mut first = true;
@@ -592,7 +646,7 @@ fn write_public_outputs(manifest_dir: &Path, public_dir: &Path, docs: &[Compiled
     }
     json.push_str("\n]\n");
 
-    fs::write(public_dir.join("search-index.json"), json).expect("write public/search-index.json");
+    write_if_changed(&public_dir.join("search-index.json"), &json);
 
     let mut sitemap = String::from(
         "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n<urlset xmlns=\"http://www.sitemaps.org/schemas/sitemap/0.9\">\n",
@@ -612,10 +666,10 @@ fn write_public_outputs(manifest_dir: &Path, public_dir: &Path, docs: &[Compiled
         push_url(&format!("/docs/components/{}", comp.slug));
     }
     sitemap.push_str("</urlset>\n");
-    fs::write(public_dir.join("sitemap.xml"), sitemap).expect("write public/sitemap.xml");
+    write_if_changed(&public_dir.join("sitemap.xml"), &sitemap);
 
     let robots = "User-agent: *\nAllow: /\n\nSitemap: https://monoxus.com/sitemap.xml\n";
-    fs::write(public_dir.join("robots.txt"), robots).expect("write public/robots.txt");
+    write_if_changed(&public_dir.join("robots.txt"), robots);
 }
 
 fn json_escape(s: &str) -> String {
@@ -638,324 +692,22 @@ fn json_escape(s: &str) -> String {
     out
 }
 
-fn html_escape(s: &str) -> String {
-    let mut out = String::with_capacity(s.len());
-    for ch in s.chars() {
-        match ch {
-            '&' => out.push_str("&amp;"),
-            '<' => out.push_str("&lt;"),
-            '>' => out.push_str("&gt;"),
-            '"' => out.push_str("&quot;"),
-            '\'' => out.push_str("&#39;"),
-            c => out.push(c),
+fn highlight_language(lang: Language, code: &str) -> String {
+    let lines = BuiltinHighlighter.highlight_code(lang, code);
+    let mut out = String::with_capacity(code.len() * 2);
+    for (idx, spans) in lines.iter().enumerate() {
+        if idx > 0 {
+            out.push('\n');
         }
+        out.push_str(&render_html_spans(spans));
     }
     out
-}
-
-fn push_span(out: &mut String, cls: &str, text: &str) {
-    out.push_str("<span class=\"");
-    out.push_str(cls);
-    out.push_str("\">");
-    out.push_str(&html_escape(text));
-    out.push_str("</span>");
 }
 
 fn highlight_code(lang: &str, code: &str) -> String {
-    match lang.to_ascii_lowercase().as_str() {
-        "rust" | "rs" => highlight_rust(code),
-        "toml" => highlight_toml(code),
-        "css" => highlight_css(code),
-        "bash" | "sh" | "zsh" | "shell" => highlight_bash(code),
-        _ => html_escape(code),
-    }
-}
-
-fn highlight_rust(code: &str) -> String {
-    const KEYWORDS: &[&str] = &[
-        "as", "async", "await", "break", "const", "continue", "crate", "dyn", "else", "enum",
-        "extern", "false", "fn", "for", "if", "impl", "in", "let", "loop", "match", "mod", "move",
-        "mut", "pub", "ref", "return", "self", "Self", "static", "struct", "super", "trait",
-        "true", "type", "unsafe", "use", "where", "while",
-    ];
-    let bytes = code.as_bytes();
-    let len = bytes.len();
-    let mut out = String::with_capacity(len * 2);
-    let mut i = 0;
-
-    while i < len {
-        // Line comment
-        if i + 1 < len && bytes[i] == b'/' && bytes[i + 1] == b'/' {
-            let start = i;
-            while i < len && bytes[i] != b'\n' {
-                i += 1;
-            }
-            push_span(&mut out, "hl-cm", &code[start..i]);
-            continue;
-        }
-        // Block comment
-        if i + 1 < len && bytes[i] == b'/' && bytes[i + 1] == b'*' {
-            let start = i;
-            i += 2;
-            while i + 1 < len && !(bytes[i] == b'*' && bytes[i + 1] == b'/') {
-                i += 1;
-            }
-            i = (i + 2).min(len);
-            push_span(&mut out, "hl-cm", &code[start..i]);
-            continue;
-        }
-        // Attribute #[...] or #![...]
-        if bytes[i] == b'#' && (i + 1 < len && (bytes[i + 1] == b'[' || (bytes[i + 1] == b'!' && i + 2 < len && bytes[i + 2] == b'['))) {
-            let start = i;
-            let mut depth = 0usize;
-            while i < len {
-                if bytes[i] == b'[' {
-                    depth += 1;
-                } else if bytes[i] == b']' {
-                    depth = depth.saturating_sub(1);
-                    i += 1;
-                    if depth == 0 {
-                        break;
-                    }
-                    continue;
-                }
-                i += 1;
-            }
-            push_span(&mut out, "hl-attr", &code[start..i]);
-            continue;
-        }
-        // String literal
-        if bytes[i] == b'"' {
-            let start = i;
-            i += 1;
-            while i < len {
-                if bytes[i] == b'\\' && i + 1 < len {
-                    i += 2;
-                    continue;
-                }
-                if bytes[i] == b'"' {
-                    i += 1;
-                    break;
-                }
-                i += 1;
-            }
-            push_span(&mut out, "hl-str", &code[start..i]);
-            continue;
-        }
-        // Number
-        if bytes[i].is_ascii_digit() {
-            let start = i;
-            while i < len && (bytes[i].is_ascii_alphanumeric() || bytes[i] == b'_' || bytes[i] == b'.') {
-                i += 1;
-            }
-            push_span(&mut out, "hl-num", &code[start..i]);
-            continue;
-        }
-        // Identifier / keyword / macro / type / fn
-        if bytes[i].is_ascii_alphabetic() || bytes[i] == b'_' {
-            let start = i;
-            while i < len && (bytes[i].is_ascii_alphanumeric() || bytes[i] == b'_') {
-                i += 1;
-            }
-            let ident = &code[start..i];
-            if i < len && bytes[i] == b'!' {
-                i += 1;
-                push_span(&mut out, "hl-mac", &code[start..i]);
-            } else if KEYWORDS.contains(&ident) {
-                push_span(&mut out, "hl-kw", ident);
-            } else if ident.chars().next().is_some_and(|c| c.is_ascii_uppercase()) {
-                push_span(&mut out, "hl-ty", ident);
-            } else if i < len && bytes[i] == b'(' {
-                push_span(&mut out, "hl-fn", ident);
-            } else {
-                out.push_str(&html_escape(ident));
-            }
-            continue;
-        }
-
-        // Single UTF-8 char
-        let ch = code[i..].chars().next().unwrap();
-        out.push_str(&html_escape(&code[i..i + ch.len_utf8()]));
-        i += ch.len_utf8();
-    }
-
-    out
-}
-
-fn highlight_toml(code: &str) -> String {
-    let mut out = String::with_capacity(code.len() * 2);
-    for (idx, line) in code.split('\n').enumerate() {
-        if idx > 0 {
-            out.push('\n');
-        }
-        let trimmed = line.trim_start();
-        if trimmed.starts_with('#') {
-            push_span(&mut out, "hl-cm", line);
-        } else if trimmed.starts_with('[') {
-            push_span(&mut out, "hl-ty", line);
-        } else if let Some(eq_pos) = line.find('=') {
-            let key = &line[..eq_pos];
-            let rest = &line[eq_pos..];
-            push_span(&mut out, "hl-attr", key);
-            out.push('=');
-            highlight_toml_value(&rest[1..], &mut out);
-        } else {
-            out.push_str(&html_escape(line));
-        }
-    }
-    out
-}
-
-fn highlight_toml_value(val: &str, out: &mut String) {
-    let bytes = val.as_bytes();
-    let mut i = 0;
-    while i < bytes.len() {
-        if bytes[i] == b'"' {
-            let start = i;
-            i += 1;
-            while i < bytes.len() {
-                if bytes[i] == b'\\' && i + 1 < bytes.len() {
-                    i += 2;
-                    continue;
-                }
-                if bytes[i] == b'"' {
-                    i += 1;
-                    break;
-                }
-                i += 1;
-            }
-            push_span(out, "hl-str", &val[start..i]);
-        } else if bytes[i] == b'#' {
-            push_span(out, "hl-cm", &val[i..]);
-            break;
-        } else if val[i..].starts_with("true") || val[i..].starts_with("false") {
-            let kw = if val[i..].starts_with("true") { "true" } else { "false" };
-            push_span(out, "hl-kw", kw);
-            i += kw.len();
-        } else if bytes[i].is_ascii_digit() {
-            let start = i;
-            while i < bytes.len() && (bytes[i].is_ascii_digit() || bytes[i] == b'.') {
-                i += 1;
-            }
-            push_span(out, "hl-num", &val[start..i]);
-        } else {
-            let ch = val[i..].chars().next().unwrap();
-            out.push_str(&html_escape(&val[i..i + ch.len_utf8()]));
-            i += ch.len_utf8();
-        }
-    }
-}
-
-fn highlight_css(code: &str) -> String {
-    let bytes = code.as_bytes();
-    let len = bytes.len();
-    let mut out = String::with_capacity(len * 2);
-    let mut i = 0;
-    while i < len {
-        if i + 1 < len && bytes[i] == b'/' && bytes[i + 1] == b'*' {
-            let start = i;
-            i += 2;
-            while i + 1 < len && !(bytes[i] == b'*' && bytes[i + 1] == b'/') {
-                i += 1;
-            }
-            i = (i + 2).min(len);
-            push_span(&mut out, "hl-cm", &code[start..i]);
-            continue;
-        }
-        if bytes[i] == b'"' || bytes[i] == b'\'' {
-            let q = bytes[i];
-            let start = i;
-            i += 1;
-            while i < len {
-                if bytes[i] == q {
-                    i += 1;
-                    break;
-                }
-                i += 1;
-            }
-            push_span(&mut out, "hl-str", &code[start..i]);
-            continue;
-        }
-        if bytes[i] == b'[' {
-            let start = i;
-            while i < len && bytes[i] != b']' {
-                i += 1;
-            }
-            if i < len {
-                i += 1;
-            }
-            push_span(&mut out, "hl-attr", &code[start..i]);
-            continue;
-        }
-        if bytes[i] == b'-' && i + 1 < len && bytes[i + 1] == b'-' {
-            let start = i;
-            while i < len && (bytes[i].is_ascii_alphanumeric() || bytes[i] == b'-' || bytes[i] == b'_') {
-                i += 1;
-            }
-            push_span(&mut out, "hl-ty", &code[start..i]);
-            continue;
-        }
-        if bytes[i].is_ascii_digit() {
-            let start = i;
-            while i < len && (bytes[i].is_ascii_alphanumeric() || bytes[i] == b'.' || bytes[i] == b'%') {
-                i += 1;
-            }
-            push_span(&mut out, "hl-num", &code[start..i]);
-            continue;
-        }
-        let ch = code[i..].chars().next().unwrap();
-        out.push_str(&html_escape(&code[i..i + ch.len_utf8()]));
-        i += ch.len_utf8();
-    }
-    out
-}
-
-fn highlight_bash(code: &str) -> String {
-    let mut out = String::with_capacity(code.len() * 2);
-    for (idx, line) in code.split('\n').enumerate() {
-        if idx > 0 {
-            out.push('\n');
-        }
-        if line.trim_start().starts_with('#') {
-            push_span(&mut out, "hl-cm", line);
-        } else {
-            let bytes = line.as_bytes();
-            let mut i = 0;
-            let mut first_word = true;
-            while i < bytes.len() {
-                if bytes[i] == b'"' || bytes[i] == b'\'' {
-                    let q = bytes[i];
-                    let start = i;
-                    i += 1;
-                    while i < bytes.len() && bytes[i] != q {
-                        i += 1;
-                    }
-                    if i < bytes.len() {
-                        i += 1;
-                    }
-                    push_span(&mut out, "hl-str", &line[start..i]);
-                    first_word = false;
-                } else if bytes[i] == b'-' && (i == 0 || bytes[i - 1].is_ascii_whitespace()) {
-                    let start = i;
-                    while i < bytes.len() && !bytes[i].is_ascii_whitespace() {
-                        i += 1;
-                    }
-                    push_span(&mut out, "hl-attr", &line[start..i]);
-                    first_word = false;
-                } else if first_word && !bytes[i].is_ascii_whitespace() {
-                    let start = i;
-                    while i < bytes.len() && !bytes[i].is_ascii_whitespace() {
-                        i += 1;
-                    }
-                    push_span(&mut out, "hl-fn", &line[start..i]);
-                    first_word = false;
-                } else {
-                    let ch = line[i..].chars().next().unwrap();
-                    out.push_str(&html_escape(&line[i..i + ch.len_utf8()]));
-                    i += ch.len_utf8();
-                }
-            }
-        }
-    }
-    out
+    let lang_token = lang
+        .split(|c: char| c.is_ascii_whitespace() || c == ',')
+        .next()
+        .unwrap_or("");
+    highlight_language(Language::parse(lang_token), code)
 }

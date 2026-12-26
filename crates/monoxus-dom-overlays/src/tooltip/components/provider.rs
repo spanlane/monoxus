@@ -12,6 +12,12 @@ use crate::tooltip::{
 pub struct TooltipProviderProps {
     #[props(default, into)]
     pub id: Option<String>,
+    #[props(default)]
+    pub delay: Option<u64>,
+    #[props(default)]
+    pub close_delay: Option<u64>,
+    #[props(default)]
+    pub timeout: Option<u64>,
     #[props(default = TooltipProviderDef::DEFAULT_DELAY_DURATION_MS)]
     pub delay_duration: u64,
     #[props(default = TooltipProviderDef::DEFAULT_SKIP_DELAY_DURATION_MS)]
@@ -30,9 +36,14 @@ pub fn TooltipProvider(props: TooltipProviderProps) -> Element {
     let scope_id = use_stable_id(props.id.clone().map(Cow::Owned));
     let scope = ScopeHandle::root("tooltip").child(scope_id);
 
+    let effective_delay = props.delay.unwrap_or(props.delay_duration);
+    let effective_close_delay = props.close_delay.unwrap_or(0);
+    let effective_timeout = props.timeout.unwrap_or(props.skip_delay_duration);
+
     let provider_def = TooltipProviderDef::new(scope)
-        .with_delay_duration_ms(props.delay_duration)
-        .with_skip_delay_duration_ms(props.skip_delay_duration)
+        .with_delay_duration_ms(effective_delay)
+        .with_close_delay_ms(effective_close_delay)
+        .with_skip_delay_duration_ms(effective_timeout)
         .with_disable_hoverable_content(props.disable_hoverable_content)
         .with_close_on_trigger_click(props.close_on_trigger_click)
         .with_ignore_non_keyboard_focus(props.ignore_non_keyboard_focus);

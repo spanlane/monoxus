@@ -1,3 +1,4 @@
+use super::time_field::TIME_FIELD_SEGMENT_PART;
 use super::{ComponentDoc, DataAttrDoc, KeyboardDoc, PartDoc, PropDoc};
 
 pub(super) const TIME_RANGE_FIELD_DOC: ComponentDoc = ComponentDoc {
@@ -5,14 +6,12 @@ pub(super) const TIME_RANGE_FIELD_DOC: ComponentDoc = ComponentDoc {
     title: "Time Range Field",
     description: "Dual-endpoint segmented wall-clock time range input supporting overnight windows by default, cross-boundary arrow navigation, and per-endpoint hidden form inputs.",
     keywords: "time range field start end clock schedule hours shift overnight spinbutton",
-    anatomy: "use monoxus::TimeRangeField;\nuse monoxus::time_range_field::RangeFieldInputKind;\n\nrsx! {\n    TimeRangeField::Root {\n        TimeRangeField::Label { \"Office hours\" }\n        TimeRangeField::Input {\n            kind: RangeFieldInputKind::Start,\n            render_children: move |segments| rsx! {\n                for seg in segments {\n                    TimeRangeField::Segment {\n                        key: \"s-{seg.index}\",\n                        part: seg.kind(),\n                        index: Some(seg.index),\n                    }\n                }\n            }\n        }\n        span { \"–\" }\n        TimeRangeField::Input {\n            kind: RangeFieldInputKind::End,\n            render_children: move |segments| rsx! {\n                for seg in segments {\n                    TimeRangeField::Segment {\n                        key: \"e-{seg.index}\",\n                        part: seg.kind(),\n                        index: Some(seg.index),\n                    }\n                }\n            }\n        }\n    }\n}",
+    anatomy: "use monoxus::TimeRangeField;\n\nrsx! {\n    TimeRangeField {\n        TimeRangeField::Label {}\n        TimeRangeField::Input {\n            TimeRangeField::Segment {}\n        }\n    }\n}",
     source_path: "crates/monoxus-dom-datetime/src/time_range_field/mod.rs",
-    aria_url: "https://www.w3.org/WAI/ARIA/apg/patterns/spinbutton/",
-    aria_label: "WAI-ARIA Spinbutton Pattern",
     parts: &[
         PartDoc {
             name: "TimeRangeFieldRoot",
-            description: "Group container (`<div role=\"group\">`) coordinating start/end time inputs, validation, and Field context. Renders segments via re-exported `TimeRangeFieldSegment`.",
+            description: "Group container (`<div role=\"group\">`) coordinating start/end time inputs, validation, and Field context. Renders segments via re-exported `TimeRangeField::Segment`.",
             props: &[
                 PropDoc { name: "value", type_simple: "TimeRange", type_full: "Option<TimeRange>", default: None, required: false, description: "Controlled aggregate time range `{ start, end }`." },
                 PropDoc { name: "default_value", type_simple: "TimeRange", type_full: "Option<TimeRange>", default: None, required: false, description: "Initial time range when uncontrolled." },
@@ -39,7 +38,7 @@ pub(super) const TIME_RANGE_FIELD_DOC: ComponentDoc = ComponentDoc {
                 PropDoc { name: "required", type_simple: "bool", type_full: "bool", default: Some("false"), required: false, description: "Marks both endpoint inputs as required." },
                 PropDoc { name: "read_only_segments", type_simple: "Vec<EditableSegmentKind>", type_full: "Vec<EditableSegmentKind>", default: Some("Vec::new()"), required: false, description: "Specific segments locked as read-only." },
                 PropDoc { name: "validate", type_simple: "Callback<TimeRange, Option<Vec<String>>>", type_full: "Option<Callback<TimeRange, Option<Vec<String>>>>", default: None, required: false, description: "Custom validator receiving the complete TimeRange." },
-                PropDoc { name: "on_invalid", type_simple: "EventHandler<FieldInvalidEvent>", type_full: "Option<EventHandler<FieldInvalidEvent>>", default: None, required: false, description: "Called when validation transitions to invalid." },
+                PropDoc { name: "on_invalid", type_simple: "EventHandler<TimeRangeField::InvalidEvent>", type_full: "Option<EventHandler<TimeRangeField::InvalidEvent>>", default: None, required: false, description: "Called when validation transitions to invalid." },
                 PropDoc { name: "error_message_id", type_simple: "String", type_full: "Option<String>", default: None, required: false, description: "External error message ID linked via aria-describedby when invalid." },
                 PropDoc { name: "dir", type_simple: "Direction", type_full: "Option<Direction>", default: None, required: false, description: "Reading direction override (Ltr or Rtl)." },
             ],
@@ -52,12 +51,12 @@ pub(super) const TIME_RANGE_FIELD_DOC: ComponentDoc = ComponentDoc {
         },
         PartDoc {
             name: "TimeRangeFieldInput",
-            description: "Endpoint container (`Start` or `End`) hosting TimeRangeFieldSegment items and optional hidden form `<input>`.",
+            description: "Endpoint container (`Start` or `End`) hosting TimeRangeField::Segment items and optional hidden form `<input>`.",
             props: &[
-                PropDoc { name: "kind", type_simple: "RangeFieldInputKind", type_full: "RangeFieldInputKind (Start | End)", default: None, required: true, description: "Which range endpoint this input edits (Start or End)." },
+                PropDoc { name: "kind", type_simple: "TimeRangeField::InputKind", type_full: "TimeRangeField::InputKind (Start | End)", default: None, required: true, description: "Which range endpoint this input edits (Start or End)." },
                 PropDoc { name: "name", type_simple: "String", type_full: "Option<String>", default: None, required: false, description: "Form field name for this endpoint's hidden `<input>`." },
                 PropDoc { name: "form", type_simple: "String", type_full: "Option<String>", default: None, required: false, description: "Associates the hidden input with a form ID." },
-                PropDoc { name: "render_children", type_simple: "Callback<Vec<TimeFieldSegmentItem>, Element>", type_full: "Option<Callback<Vec<TimeFieldSegmentItem>, Element>>", default: None, required: false, description: "Render callback receiving the ordered time segment items for this endpoint." },
+                PropDoc { name: "render_children", type_simple: "Callback<Vec<TimeRangeField::SegmentItem>, Element>", type_full: "Option<Callback<Vec<TimeRangeField::SegmentItem>, Element>>", default: None, required: false, description: "Render callback receiving the ordered time segment items for this endpoint." },
             ],
             data_attrs: &[
                 DataAttrDoc { name: "data-time-field-input", values: "\"\"", description: "Identifies the underlying time field input." },
@@ -68,6 +67,7 @@ pub(super) const TIME_RANGE_FIELD_DOC: ComponentDoc = ComponentDoc {
             ],
             css_vars: &[],
         },
+        TIME_FIELD_SEGMENT_PART,
         PartDoc {
             name: "TimeRangeFieldLabel",
             description: "Accessible label (`<span>`) linked to the time range group via `aria-labelledby`; clicking focuses the first start segment.",

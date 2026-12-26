@@ -1,18 +1,16 @@
 use dioxus::prelude::*;
-use monoxus::{
-    foundation::{
+use monoxus::foundation::{
         overlay::{
             FloatingLayer, FloatingPlacement, FloatingReadiness, PlacementAlign, PlacementSide,
             PortalHost,
         },
         shared::ScopeHandle,
         state::DataState,
-    },
-    popover::{
+    };
+use monoxus_dom_overlays_core::popover::{
         Popover, PopoverCloseFocusPolicy, PopoverOpenFocusPolicy, PopoverScrollLockPolicy,
         use_popover_runtime,
-    },
-};
+    };
 
 const CARD_STYLE: &str = "display: grid; gap: 1rem; padding: 1.25rem; border-radius: 0.75rem; border: 1px solid #d8b4fe; background-color: white; box-shadow: 0 10px 30px rgba(88, 28, 135, 0.08);";
 const MUTED_STYLE: &str = "margin: 0; color: #6b21a8;";
@@ -198,7 +196,7 @@ pub fn PopoverPlayground() -> Element {
                 p {
                     style: MUTED_STYLE,
                     "This example renders a positioned card from "
-                    code { "monoxus::popover" }
+                    code { "monoxus_dom_overlays_core::popover" }
                     " runtime data. Trigger toggling, focus management, scroll lock, dismiss decisions, and retained close continuity now come from "
                     code { "use_popover_runtime" }
                     "."

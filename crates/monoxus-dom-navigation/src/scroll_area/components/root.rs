@@ -15,7 +15,8 @@ use super::{
         attrs::ScrollAreaRootAttributes,
         relationships::ScrollAreaRelationships,
         runtime::use_scroll_area_runtime,
-        types::ScrollAreaType,
+        state::format_scroll_area_corner_css_vars,
+        types::{OptionalOverflowEdgeThreshold, ScrollAreaType},
     },
     ScrollAreaContext,
 };
@@ -30,6 +31,8 @@ pub struct ScrollAreaRootProps {
     pub dir: Option<Direction>,
     #[props(default = 600)]
     pub scroll_hide_delay: u64,
+    #[props(default, into)]
+    pub overflow_edge_threshold: OptionalOverflowEdgeThreshold,
     #[props(default)]
     pub children: Element,
     #[props(default, into)]
@@ -66,6 +69,12 @@ pub fn ScrollAreaRoot(props: ScrollAreaRootProps) -> Element {
     sync_signal(&mut dir_sig, dir);
     let mut scroll_hide_delay_sig = use_signal(|| props.scroll_hide_delay);
     sync_signal(&mut scroll_hide_delay_sig, props.scroll_hide_delay);
+    let threshold = props
+        .overflow_edge_threshold
+        .into_option()
+        .unwrap_or_default();
+    let mut overflow_edge_threshold_sig = use_signal(|| threshold);
+    sync_signal(&mut overflow_edge_threshold_sig, threshold);
 
     let context = ScrollAreaContext {
         runtime,
@@ -73,18 +82,24 @@ pub fn ScrollAreaRoot(props: ScrollAreaRootProps) -> Element {
         r#type: type_sig,
         dir: dir_sig,
         scroll_hide_delay: scroll_hide_delay_sig,
+        overflow_edge_threshold: overflow_edge_threshold_sig,
     };
     use_context_provider(|| context);
 
     let corner_w = runtime.corner_width();
     let corner_h = runtime.corner_height();
+    let corner_vars = format_scroll_area_corner_css_vars(corner_w, corner_h);
 
     let base_style = format!(
-        "position: relative; --monoxus-scroll-area-corner-width: {corner_w}px; --monoxus-scroll-area-corner-height: {corner_h}px; --radix-scroll-area-corner-width: {corner_w}px; --radix-scroll-area-corner-height: {corner_h}px;"
+        "position: relative; {corner_vars} --monoxus-scroll-area-corner-width: {corner_w}px; --monoxus-scroll-area-corner-height: {corner_h}px; --radix-scroll-area-corner-width: {corner_w}px; --radix-scroll-area-corner-height: {corner_h}px;"
     );
 
+    let is_scrolling = runtime.is_scrolling();
+    let overflow_edges = runtime.overflow_edges();
     let root_attrs = ScrollAreaRootAttributes::new(relationships_sig.read().root_id().to_string())
-        .with_dir(Some(dir));
+        .with_dir(Some(dir))
+        .with_scrolling(is_scrolling)
+        .with_overflow_edges(overflow_edges);
 
     let runtime_enter = runtime;
     let mut hover_visible_enter = runtime.hover_visible;
@@ -92,6 +107,7 @@ pub fn ScrollAreaRoot(props: ScrollAreaRootProps) -> Element {
 
     use_drop(move || {
         runtime.cancel_hover_hide();
+        runtime.cancel_scrolling_timers();
     });
 
     let dir_str = match dir {
@@ -99,7 +115,7 @@ pub fn ScrollAreaRoot(props: ScrollAreaRootProps) -> Element {
         Direction::Rtl => "rtl",
     };
 
-    let mut base = Vec::with_capacity(6);
+    let mut base = Vec::with_capacity(14);
     base.push(Attribute::new(
         "id",
         root_attrs.id().to_string(),
@@ -114,11 +130,37 @@ pub fn ScrollAreaRoot(props: ScrollAreaRootProps) -> Element {
         None,
         false,
     ));
+    if let Some(val) = root_attrs.data_scrolling() {
+        base.push(Attribute::new("data-scrolling", val, None, false));
+    }
+    if let Some(val) = root_attrs.data_has_overflow_x() {
+        base.push(Attribute::new("data-has-overflow-x", val, None, false));
+    }
+    if let Some(val) = root_attrs.data_has_overflow_y() {
+        base.push(Attribute::new("data-has-overflow-y", val, None, false));
+    }
+    if let Some(val) = root_attrs.data_overflow_x_start() {
+        base.push(Attribute::new("data-overflow-x-start", val, None, false));
+    }
+    if let Some(val) = root_attrs.data_overflow_x_end() {
+        base.push(Attribute::new("data-overflow-x-end", val, None, false));
+    }
+    if let Some(val) = root_attrs.data_overflow_y_start() {
+        base.push(Attribute::new("data-overflow-y-start", val, None, false));
+    }
+    if let Some(val) = root_attrs.data_overflow_y_end() {
+        base.push(Attribute::new("data-overflow-y-end", val, None, false));
+    }
     base.push(Attribute::new(
         "onpointerenter",
         AttributeValue::Listener(
-            ListenerCallback::<PlatformEventData>::new(move |_: Event<PlatformEventData>| {
+            ListenerCallback::<PlatformEventData>::new(move |evt: Event<PlatformEventData>| {
+                let evt: PointerEvent = evt.map(|d| PointerData::from(d));
+                if evt.pointer_type() == "touch" {
+                    return;
+                }
                 runtime_enter.set_pointer_inside(true);
+                runtime_enter.set_hovering(true);
                 if type_sig
                     .try_peek()
                     .is_ok_and(|t| *t == ScrollAreaType::Hover)
@@ -137,8 +179,13 @@ pub fn ScrollAreaRoot(props: ScrollAreaRootProps) -> Element {
     base.push(Attribute::new(
         "onpointerleave",
         AttributeValue::Listener(
-            ListenerCallback::<PlatformEventData>::new(move |_: Event<PlatformEventData>| {
+            ListenerCallback::<PlatformEventData>::new(move |evt: Event<PlatformEventData>| {
+                let evt: PointerEvent = evt.map(|d| PointerData::from(d));
+                if evt.pointer_type() == "touch" {
+                    return;
+                }
                 runtime_leave.set_pointer_inside(false);
+                runtime_leave.set_hovering(false);
                 if type_sig
                     .try_peek()
                     .is_ok_and(|t| *t == ScrollAreaType::Hover)

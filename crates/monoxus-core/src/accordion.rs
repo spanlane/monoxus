@@ -215,6 +215,15 @@ impl AccordionRuntime {
         self.state.active_values.read().iter().any(|v| v == value)
     }
 
+    pub fn item_index(&self, value: &str) -> Option<usize> {
+        self.state
+            .roving
+            .registry
+            .read()
+            .iter()
+            .position(|entry| entry.key() == value)
+    }
+
     pub fn resolve_tab_stop(&self) -> Option<String> {
         if self.accordion.read().is_disabled() {
             return None;
@@ -262,11 +271,15 @@ impl AccordionRuntime {
     }
 
     pub fn item(&self, value: &str, disabled: bool) -> AccordionItemAttributes {
-        self.accordion().item(value, disabled)
+        self.accordion()
+            .item(value, disabled)
+            .with_index(self.item_index(value))
     }
 
     pub fn header(&self, value: &str, disabled: bool) -> AccordionHeaderAttributes {
-        self.accordion().header(value, disabled)
+        self.accordion()
+            .header(value, disabled)
+            .with_index(self.item_index(value))
     }
 
     pub fn header_with_level(
@@ -275,12 +288,16 @@ impl AccordionRuntime {
         disabled: bool,
         level: u8,
     ) -> AccordionHeaderAttributes {
-        self.accordion().header_with_level(value, disabled, level)
+        self.accordion()
+            .header_with_level(value, disabled, level)
+            .with_index(self.item_index(value))
     }
 
     pub fn trigger(&self, value: &str, disabled: bool) -> AccordionTriggerAttributes {
         let accordion = self.accordion();
-        let mut attrs = accordion.trigger(value, disabled);
+        let mut attrs = accordion
+            .trigger(value, disabled)
+            .with_index(self.item_index(value));
         if !self.state.roving.registry.read().is_empty() {
             let active = self.state.active_values.read();
             attrs.tabindex = self.state.roving.tab_index_for_with(
@@ -382,10 +399,39 @@ impl AccordionRuntime {
     }
 
     pub fn content_with_disabled(&self, value: &str, disabled: bool) -> AccordionContentAttributes {
-        let mut attrs = self.accordion().content_with_disabled(value, disabled);
+        let mut attrs = self
+            .accordion()
+            .content_with_disabled(value, disabled)
+            .with_index(self.item_index(value));
         attrs.id = self.content_element_id(value);
         attrs.aria_labelledby = self.trigger_element_id(value);
         attrs
+    }
+
+    pub fn open_item_with_context(&self, value: &str, ctx: ChangeContext) -> ChangeOutcome {
+        if self.accordion.peek().is_disabled() {
+            return ChangeOutcome::Unchanged;
+        }
+        if self
+            .state
+            .roving
+            .registry
+            .peek()
+            .get(&value.to_string())
+            .is_some_and(|meta| !meta.focusable)
+        {
+            return ChangeOutcome::Unchanged;
+        }
+        if self
+            .state
+            .active_values
+            .peek()
+            .iter()
+            .any(|v| v == value)
+        {
+            return ChangeOutcome::Unchanged;
+        }
+        self.toggle_item_with_context(value, ctx)
     }
 
     pub fn toggle_item(&self, value: &str) {

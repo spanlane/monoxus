@@ -1,7 +1,7 @@
 use dioxus::prelude::*;
-use monoxus::select::{
-    SelectContent, SelectItem, SelectItemData, SelectRoot, SelectTrigger, SelectValue,
-    SelectViewport,
+use monoxus_dom_select::select::{
+    SelectList, SelectPopup, SelectPositioner, SelectItem, SelectItemData, SelectRoot, SelectTrigger, SelectValue,
+
 };
 
 use super::shared::{BADGE_STYLE, ItemRow};
@@ -46,6 +46,7 @@ pub fn BasicFruitSelectSection() -> Element {
                 style: "position: relative; width: 240px;",
                 SelectRoot {
                     id: "select-basic".to_string(),
+                    modal: false,
                     items: Some(items),
                     default_value: "apple".to_string(),
                     on_value_change: move |val: Option<String>| selected_val.set(val),
@@ -60,10 +61,13 @@ pub fn BasicFruitSelectSection() -> Element {
                         }
                         span { style: "color: #9333ea; font-size: 0.75rem;", "▼" }
                     }
-                    SelectContent {
+                    SelectPositioner {
+                        align_item_with_trigger: false,
+                        side_offset: 4.0,
+                        SelectPopup {
                         id: "select-content".to_string(),
                         style: "z-index: 50; background: white; border: 1px solid #d8b4fe; border-radius: 0.375rem; box-shadow: 0 10px 15px -3px rgba(0,0,0,0.1); padding: 0.25rem; outline: none;",
-                        SelectViewport {
+                        SelectList {
                             SelectItem {
                                 value: "".to_string(),
                                 text: "-- Clear Selection --".to_string(),
@@ -119,6 +123,7 @@ pub fn BasicFruitSelectSection() -> Element {
                                 ItemRow { text: "Pineapple", is_selected: selected_val().as_deref() == Some("pineapple") }
                             }
                         }
+                    }
                     }
                 }
             }

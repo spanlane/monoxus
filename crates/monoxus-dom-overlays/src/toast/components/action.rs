@@ -18,7 +18,7 @@ pub struct ToastActionProps {
     /// Optional accessible label (`aria-label`) describing the action for screen readers.
     #[props(default, into)]
     pub alt_text: Option<String>,
-    /// Target toast ID (`None` inherits from enclosing [`ToastRootContext`]).
+    /// Target toast ID (`None` inherits from enclosing `ToastRootContext`).
     #[props(default)]
     pub toast_id: Option<ToastId>,
     /// Optional toaster isolation identifier (`None` inherits from enclosing root/viewport/provider).
@@ -45,7 +45,7 @@ pub struct ToastActionProps {
 }
 
 /// Action button inside [`crate::toast::ToastRoot`] inheriting `toast_id` and `toast.action`
-/// metadata from [`ToastRootContext`].
+/// metadata from `ToastRootContext`.
 ///
 /// Suppresses DOM rendering when neither explicit `children` nor store action label exists.
 #[component]

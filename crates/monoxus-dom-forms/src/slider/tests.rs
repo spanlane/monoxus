@@ -2,7 +2,7 @@ use super::*;
 use monoxus_dom_foundation::foundation::shared::ScopeHandle;
 
 #[test]
-fn test_runtime_range_and_tick_contain_alignment() {
+fn test_runtime_range_and_mark_contain_alignment() {
     use dioxus::prelude::*;
 
     let mut dom = VirtualDom::new(|| rsx! {});
@@ -27,11 +27,14 @@ fn test_runtime_range_and_tick_contain_alignment() {
             focused_thumb: Signal::new(None),
             on_value_change: CopyValue::new(None),
             on_value_commit: CopyValue::new(None),
+            on_value_committed: CopyValue::new(None),
             track_size: Signal::new(Some(200.0)),
             thumb_sizes: Signal::new(vec![Some(20.0)]),
             track_id: Signal::new(rels.track_id().to_string()),
             thumb_ids: Signal::new(vec![None]),
             thumb_drag_claimed: Signal::new(false),
+            label_id: Signal::new(None),
+            host: monoxus_core::host::NOOP_HOST,
         };
 
         // Track 200px, thumb 20px => padding = 5%.
@@ -59,30 +62,31 @@ fn test_runtime_range_and_tick_contain_alignment() {
             "position: absolute; left: 0%; width: 100%;"
         );
 
-        // Ticks and tick labels use thumb 0's size in Contain mode (5%..95%).
-        let tick_0 = rt.tick_attrs(0.0);
-        let tick_100 = rt.tick_attrs(100.0);
+        // Marks and mark labels use thumb 0's size in Contain mode (5%..95%).
+        let mark_0 = rt.mark_attrs(0.0);
+        let mark_100 = rt.mark_attrs(100.0);
+        assert_eq!(mark_0.aria_hidden(), "true");
         assert!(
-            tick_0.style().contains("left: 5%;"),
-            "Tick 0 should align at 5%, got {}",
-            tick_0.style()
+            mark_0.style().contains("left: 5%;"),
+            "Mark 0 should align at 5%, got {}",
+            mark_0.style()
         );
         assert!(
-            tick_100.style().contains("left: 95%;"),
-            "Tick 100 should align at 95%, got {}",
-            tick_100.style()
+            mark_100.style().contains("left: 95%;"),
+            "Mark 100 should align at 95%, got {}",
+            mark_100.style()
         );
-        let tick_label_0 = rt.tick_label_attrs(0.0, None);
-        let tick_label_100 = rt.tick_label_attrs(100.0, None);
+        let mark_label_0 = rt.mark_label_attrs(0.0, None);
+        let mark_label_100 = rt.mark_label_attrs(100.0, None);
         assert!(
-            tick_label_0.style().contains("left: 5%;"),
-            "TickLabel 0 should align at 5%, got {}",
-            tick_label_0.style()
+            mark_label_0.style().contains("left: 5%;"),
+            "MarkLabel 0 should align at 5%, got {}",
+            mark_label_0.style()
         );
         assert!(
-            tick_label_100.style().contains("left: 95%;"),
-            "TickLabel 100 should align at 95%, got {}",
-            tick_label_100.style()
+            mark_label_100.style().contains("left: 95%;"),
+            "MarkLabel 100 should align at 95%, got {}",
+            mark_label_100.style()
         );
 
         // Multi-thumb range aligns both endpoints to their contained thumb centers.
@@ -99,15 +103,15 @@ fn test_runtime_range_and_tick_contain_alignment() {
             "position: absolute; left: 23%; width: 54%;"
         );
 
-        // Exact mode leaves range and ticks uncontained.
+        // Exact mode leaves range and marks uncontained.
         rt.def.write().thumb_alignment = SliderThumbAlignment::Exact;
         assert_eq!(
             rt.range_attrs().style(),
             "position: absolute; left: 20%; width: 60%;"
         );
-        assert!(rt.tick_attrs(0.0).style().contains("left: 0%;"));
+        assert!(rt.mark_attrs(0.0).style().contains("left: 0%;"));
         assert!(
-            rt.tick_label_attrs(100.0, None)
+            rt.mark_label_attrs(100.0, None)
                 .style()
                 .contains("left: 100%;")
         );

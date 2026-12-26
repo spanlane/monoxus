@@ -134,6 +134,22 @@ impl MenubarTriggerAttributes {
         )
     }
 
+    pub const fn data_popup_open(&self) -> Option<&'static str> {
+        if matches!(self.data_state, DataState::Open) {
+            Some("")
+        } else {
+            None
+        }
+    }
+
+    pub const fn data_pressed(&self) -> Option<&'static str> {
+        if matches!(self.data_state, DataState::Open) {
+            Some("")
+        } else {
+            None
+        }
+    }
+
     pub fn project_as_child<T, C>(&self, target: T, content: Slottable<C>) -> (T, Self, C) {
         let (target, content) = project_as_child(target, content);
         (target, self.clone(), content)

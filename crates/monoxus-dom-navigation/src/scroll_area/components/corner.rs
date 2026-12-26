@@ -68,7 +68,7 @@ pub fn ScrollAreaCorner(props: ScrollAreaCornerProps) -> Element {
     let ch = ctx.runtime.corner_height();
 
     let base_style = format!(
-        "position: absolute; bottom: 0; width: {cw}px; height: {ch}px; right: {}; left: {};",
+        "position: absolute; bottom: 0; width: var(--scroll-area-corner-width, var(--monoxus-scroll-area-corner-width, var(--radix-scroll-area-corner-width, {cw}px))); height: var(--scroll-area-corner-height, var(--monoxus-scroll-area-corner-height, var(--radix-scroll-area-corner-height, {ch}px))); right: {}; left: {};",
         if dir == Direction::Ltr { "0" } else { "auto" },
         if dir == Direction::Rtl { "0" } else { "auto" },
     );

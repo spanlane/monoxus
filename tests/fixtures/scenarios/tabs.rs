@@ -1,7 +1,7 @@
 use dioxus::prelude::*;
-use monoxus::tabs::{
-    TabsActivationMode, TabsContent, TabsDirection, TabsList, TabsOrientation, TabsRoot,
-    TabsTrigger,
+use monoxus_dom_navigation::tabs::{
+    TabsActivationMode, TabsPanel, TabsDirection, TabsList, TabsOrientation, TabsRoot,
+    TabsTab,
 };
 
 #[component]
@@ -59,40 +59,40 @@ fn Scenario1HorizontalAutomatic() -> Element {
                 TabsList {
                     id: "tabs-auto-list",
                     class: "inline-flex h-10 items-center justify-center rounded-lg bg-slate-100 p-1 text-slate-500",
-                    TabsTrigger {
+                    TabsTab {
                         id: "tabs-trigger-1",
                         value: "preview".to_string(),
                         class: "inline-flex items-center justify-center whitespace-nowrap rounded-md px-3 py-1.5 text-sm font-medium transition-all cursor-pointer text-slate-600 hover:text-slate-900 data-[state=active]:bg-white data-[state=active]:text-slate-900 data-[state=active]:shadow-sm",
                         "Preview"
                     }
-                    TabsTrigger {
+                    TabsTab {
                         id: "tabs-trigger-2",
                         value: "code".to_string(),
                         class: "inline-flex items-center justify-center whitespace-nowrap rounded-md px-3 py-1.5 text-sm font-medium transition-all cursor-pointer text-slate-600 hover:text-slate-900 data-[state=active]:bg-white data-[state=active]:text-slate-900 data-[state=active]:shadow-sm",
                         "Code"
                     }
-                    TabsTrigger {
+                    TabsTab {
                         id: "tabs-trigger-3",
                         value: "settings".to_string(),
                         class: "inline-flex items-center justify-center whitespace-nowrap rounded-md px-3 py-1.5 text-sm font-medium transition-all cursor-pointer text-slate-600 hover:text-slate-900 data-[state=active]:bg-white data-[state=active]:text-slate-900 data-[state=active]:shadow-sm",
                         "Settings"
                     }
                 }
-                TabsContent {
+                TabsPanel {
                     id: "tabs-content-1",
                     value: "preview".to_string(),
                     class: "mt-3 rounded-xl border border-slate-200 bg-slate-50/50 p-5 text-sm text-slate-700 space-y-1",
                     p { class: "font-semibold text-slate-900", "Component Preview" }
                     p { class: "text-xs text-slate-500", "Live rendered component preview with declarative state and styling." }
                 }
-                TabsContent {
+                TabsPanel {
                     id: "tabs-content-2",
                     value: "code".to_string(),
                     class: "mt-3 rounded-xl border border-slate-200 bg-slate-50/50 p-5 text-sm text-slate-700 space-y-1",
                     p { class: "font-semibold text-slate-900", "Source Code" }
                     p { class: "text-xs font-mono text-slate-500", "<TabsRoot default_value=\"preview\">...</TabsRoot>" }
                 }
-                TabsContent {
+                TabsPanel {
                     id: "tabs-content-3",
                     value: "settings".to_string(),
                     class: "mt-3 rounded-xl border border-slate-200 bg-slate-50/50 p-5 text-sm text-slate-700 space-y-1",
@@ -129,19 +129,19 @@ fn Scenario2VerticalManual() -> Element {
                 TabsList {
                     id: "tabs-vert-list",
                     class: "flex flex-col w-48 rounded-lg bg-slate-100 p-1 text-slate-500 gap-1",
-                    TabsTrigger {
+                    TabsTab {
                         id: "tabs-vert-profile",
                         value: "profile".to_string(),
                         class: "flex items-center w-full rounded-md px-3 py-2 text-sm font-medium transition-all cursor-pointer text-slate-600 hover:text-slate-900 data-[state=active]:bg-white data-[state=active]:text-slate-900 data-[state=active]:shadow-sm",
                         "Profile"
                     }
-                    TabsTrigger {
+                    TabsTab {
                         id: "tabs-vert-notifications",
                         value: "notifications".to_string(),
                         class: "flex items-center w-full rounded-md px-3 py-2 text-sm font-medium transition-all cursor-pointer text-slate-600 hover:text-slate-900 data-[state=active]:bg-white data-[state=active]:text-slate-900 data-[state=active]:shadow-sm",
                         "Notifications"
                     }
-                    TabsTrigger {
+                    TabsTab {
                         id: "tabs-vert-billing",
                         value: "billing".to_string(),
                         class: "flex items-center w-full rounded-md px-3 py-2 text-sm font-medium transition-all cursor-pointer text-slate-600 hover:text-slate-900 data-[state=active]:bg-white data-[state=active]:text-slate-900 data-[state=active]:shadow-sm",
@@ -150,21 +150,21 @@ fn Scenario2VerticalManual() -> Element {
                 }
                 div {
                     class: "flex-1 min-w-0",
-                    TabsContent {
+                    TabsPanel {
                         id: "tabs-vert-content-profile",
                         value: "profile".to_string(),
                         class: "rounded-xl border border-slate-200 bg-slate-50/50 p-5 text-sm text-slate-700 space-y-1",
                         p { class: "font-semibold text-slate-900", "Profile Settings" }
                         p { class: "text-xs text-slate-500", "Manage your personal profile and email addresses." }
                     }
-                    TabsContent {
+                    TabsPanel {
                         id: "tabs-vert-content-notifications",
                         value: "notifications".to_string(),
                         class: "rounded-xl border border-slate-200 bg-slate-50/50 p-5 text-sm text-slate-700 space-y-1",
                         p { class: "font-semibold text-slate-900", "Notification Preferences" }
                         p { class: "text-xs text-slate-500", "Choose how and when you receive security alerts." }
                     }
-                    TabsContent {
+                    TabsPanel {
                         id: "tabs-vert-content-billing",
                         value: "billing".to_string(),
                         class: "rounded-xl border border-slate-200 bg-slate-50/50 p-5 text-sm text-slate-700 space-y-1",
@@ -199,33 +199,33 @@ fn Scenario3DisabledSkipping() -> Element {
                 TabsList {
                     id: "tabs-dis-list",
                     class: "inline-flex h-10 items-center justify-center rounded-lg bg-slate-100 p-1 text-slate-500",
-                    TabsTrigger {
+                    TabsTab {
                         id: "tabs-dis-tab1",
                         value: "tab1".to_string(),
                         class: "inline-flex items-center justify-center whitespace-nowrap rounded-md px-3 py-1.5 text-sm font-medium transition-all cursor-pointer text-slate-600 hover:text-slate-900 data-[state=active]:bg-white data-[state=active]:text-slate-900 data-[state=active]:shadow-sm",
                         "Tab 1 (Active)"
                     }
-                    TabsTrigger {
+                    TabsTab {
                         id: "tabs-dis-tab2",
                         value: "tab2".to_string(),
                         disabled: true,
                         class: "inline-flex items-center justify-center whitespace-nowrap rounded-md px-3 py-1.5 text-sm font-medium transition-all text-slate-400 cursor-not-allowed opacity-50 data-[state=active]:bg-white",
                         "Tab 2 (Disabled)"
                     }
-                    TabsTrigger {
+                    TabsTab {
                         id: "tabs-dis-tab3",
                         value: "tab3".to_string(),
                         class: "inline-flex items-center justify-center whitespace-nowrap rounded-md px-3 py-1.5 text-sm font-medium transition-all cursor-pointer text-slate-600 hover:text-slate-900 data-[state=active]:bg-white data-[state=active]:text-slate-900 data-[state=active]:shadow-sm",
                         "Tab 3 (Available)"
                     }
                 }
-                TabsContent {
+                TabsPanel {
                     id: "tabs-dis-content-tab1",
                     value: "tab1".to_string(),
                     class: "mt-3 rounded-xl border border-slate-200 bg-slate-50/50 p-5 text-sm text-slate-700",
                     p { "Tab 1 content is visible." }
                 }
-                TabsContent {
+                TabsPanel {
                     id: "tabs-dis-content-tab3",
                     value: "tab3".to_string(),
                     class: "mt-3 rounded-xl border border-slate-200 bg-slate-50/50 p-5 text-sm text-slate-700",
@@ -287,38 +287,38 @@ fn Scenario4ControlledState() -> Element {
                 TabsList {
                     id: "tabs-ctrl-list",
                     class: "inline-flex h-10 items-center justify-center rounded-lg bg-slate-100 p-1 text-slate-500",
-                    TabsTrigger {
+                    TabsTab {
                         id: "tabs-ctrl-overview",
                         value: "overview".to_string(),
                         class: "inline-flex items-center justify-center whitespace-nowrap rounded-md px-3 py-1.5 text-sm font-medium transition-all cursor-pointer text-slate-600 hover:text-slate-900 data-[state=active]:bg-white data-[state=active]:text-slate-900 data-[state=active]:shadow-sm",
                         "Overview"
                     }
-                    TabsTrigger {
+                    TabsTab {
                         id: "tabs-ctrl-analytics",
                         value: "analytics".to_string(),
                         class: "inline-flex items-center justify-center whitespace-nowrap rounded-md px-3 py-1.5 text-sm font-medium transition-all cursor-pointer text-slate-600 hover:text-slate-900 data-[state=active]:bg-white data-[state=active]:text-slate-900 data-[state=active]:shadow-sm",
                         "Analytics"
                     }
-                    TabsTrigger {
+                    TabsTab {
                         id: "tabs-ctrl-reports",
                         value: "reports".to_string(),
                         class: "inline-flex items-center justify-center whitespace-nowrap rounded-md px-3 py-1.5 text-sm font-medium transition-all cursor-pointer text-slate-600 hover:text-slate-900 data-[state=active]:bg-white data-[state=active]:text-slate-900 data-[state=active]:shadow-sm",
                         "Reports"
                     }
                 }
-                TabsContent {
+                TabsPanel {
                     id: "tabs-ctrl-content-overview",
                     value: "overview".to_string(),
                     class: "mt-3 rounded-xl border border-slate-200 bg-slate-50/50 p-5 text-sm text-slate-700",
                     p { "Overview metrics and executive summary." }
                 }
-                TabsContent {
+                TabsPanel {
                     id: "tabs-ctrl-content-analytics",
                     value: "analytics".to_string(),
                     class: "mt-3 rounded-xl border border-slate-200 bg-slate-50/50 p-5 text-sm text-slate-700",
                     p { "Detailed traffic and conversion analytics." }
                 }
-                TabsContent {
+                TabsPanel {
                     id: "tabs-ctrl-content-reports",
                     value: "reports".to_string(),
                     class: "mt-3 rounded-xl border border-slate-200 bg-slate-50/50 p-5 text-sm text-slate-700",
@@ -354,38 +354,38 @@ fn Scenario5RtlDirection() -> Element {
                     TabsList {
                         id: "tabs-rtl-list",
                         class: "inline-flex h-10 items-center justify-center rounded-lg bg-slate-100 p-1 text-slate-500",
-                        TabsTrigger {
+                        TabsTab {
                             id: "tabs-rtl-first",
                             value: "summary".to_string(),
                             class: "inline-flex items-center justify-center whitespace-nowrap rounded-md px-3 py-1.5 text-sm font-medium transition-all cursor-pointer text-slate-600 hover:text-slate-900 data-[state=active]:bg-white data-[state=active]:text-slate-900 data-[state=active]:shadow-sm",
                             "ملخص (Summary)"
                         }
-                        TabsTrigger {
+                        TabsTab {
                             id: "tabs-rtl-second",
                             value: "details".to_string(),
                             class: "inline-flex items-center justify-center whitespace-nowrap rounded-md px-3 py-1.5 text-sm font-medium transition-all cursor-pointer text-slate-600 hover:text-slate-900 data-[state=active]:bg-white data-[state=active]:text-slate-900 data-[state=active]:shadow-sm",
                             "تفاصيل (Details)"
                         }
-                        TabsTrigger {
+                        TabsTab {
                             id: "tabs-rtl-third",
                             value: "support".to_string(),
                             class: "inline-flex items-center justify-center whitespace-nowrap rounded-md px-3 py-1.5 text-sm font-medium transition-all cursor-pointer text-slate-600 hover:text-slate-900 data-[state=active]:bg-white data-[state=active]:text-slate-900 data-[state=active]:shadow-sm",
                             "دعم (Support)"
                         }
                     }
-                    TabsContent {
+                    TabsPanel {
                         id: "tabs-rtl-content-summary",
                         value: "summary".to_string(),
                         class: "mt-3 rounded-xl border border-slate-200 bg-slate-50/50 p-5 text-sm text-slate-700",
                         p { "لوحة الملخص باللغة العربية (Summary panel in Arabic)." }
                     }
-                    TabsContent {
+                    TabsPanel {
                         id: "tabs-rtl-content-details",
                         value: "details".to_string(),
                         class: "mt-3 rounded-xl border border-slate-200 bg-slate-50/50 p-5 text-sm text-slate-700",
                         p { "لوحة التفاصيل (Details panel)." }
                     }
-                    TabsContent {
+                    TabsPanel {
                         id: "tabs-rtl-content-support",
                         value: "support".to_string(),
                         class: "mt-3 rounded-xl border border-slate-200 bg-slate-50/50 p-5 text-sm text-slate-700",
@@ -421,20 +421,20 @@ fn Scenario6DescendantInputIsolation() -> Element {
                 TabsList {
                     id: "tabs-form-list",
                     class: "inline-flex h-10 items-center justify-center rounded-lg bg-slate-100 p-1 text-slate-500",
-                    TabsTrigger {
+                    TabsTab {
                         id: "tabs-form-tab",
                         value: "form-tab".to_string(),
                         class: "inline-flex items-center justify-center whitespace-nowrap rounded-md px-3 py-1.5 text-sm font-medium transition-all cursor-pointer text-slate-600 hover:text-slate-900 data-[state=active]:bg-white data-[state=active]:text-slate-900 data-[state=active]:shadow-sm",
                         "Form Tab"
                     }
-                    TabsTrigger {
+                    TabsTab {
                         id: "tabs-other-tab",
                         value: "other-tab".to_string(),
                         class: "inline-flex items-center justify-center whitespace-nowrap rounded-md px-3 py-1.5 text-sm font-medium transition-all cursor-pointer text-slate-600 hover:text-slate-900 data-[state=active]:bg-white data-[state=active]:text-slate-900 data-[state=active]:shadow-sm",
                         "Other Tab"
                     }
                 }
-                TabsContent {
+                TabsPanel {
                     id: "tabs-form-content",
                     value: "form-tab".to_string(),
                     class: "mt-3 rounded-xl border border-slate-200 bg-slate-50/50 p-5 text-sm text-slate-700 space-y-3",
@@ -455,7 +455,7 @@ fn Scenario6DescendantInputIsolation() -> Element {
                     }
                     p { class: "text-xs text-slate-500", "Value: {text_value()}" }
                 }
-                TabsContent {
+                TabsPanel {
                     id: "tabs-other-content",
                     value: "other-tab".to_string(),
                     class: "mt-3 rounded-xl border border-slate-200 bg-slate-50/50 p-5 text-sm text-slate-700",
@@ -488,38 +488,38 @@ fn Scenario7SegmentedPills() -> Element {
                 TabsList {
                     id: "tabs-pills-list",
                     class: "inline-flex rounded-full bg-slate-100 p-1.5 gap-1",
-                    TabsTrigger {
+                    TabsTab {
                         id: "tabs-pills-daily",
                         value: "daily".to_string(),
                         class: "inline-flex items-center rounded-full px-4 py-1.5 text-xs font-semibold cursor-pointer text-slate-600 hover:text-slate-900 data-[state=active]:bg-blue-600 data-[state=active]:text-white data-[state=active]:shadow-sm transition-all",
                         "Daily"
                     }
-                    TabsTrigger {
+                    TabsTab {
                         id: "tabs-pills-weekly",
                         value: "weekly".to_string(),
                         class: "inline-flex items-center rounded-full px-4 py-1.5 text-xs font-semibold cursor-pointer text-slate-600 hover:text-slate-900 data-[state=active]:bg-blue-600 data-[state=active]:text-white data-[state=active]:shadow-sm transition-all",
                         "Weekly"
                     }
-                    TabsTrigger {
+                    TabsTab {
                         id: "tabs-pills-monthly",
                         value: "monthly".to_string(),
                         class: "inline-flex items-center rounded-full px-4 py-1.5 text-xs font-semibold cursor-pointer text-slate-600 hover:text-slate-900 data-[state=active]:bg-blue-600 data-[state=active]:text-white data-[state=active]:shadow-sm transition-all",
                         "Monthly"
                     }
                 }
-                TabsContent {
+                TabsPanel {
                     id: "tabs-pills-content-daily",
                     value: "daily".to_string(),
                     class: "mt-3 rounded-xl border border-slate-200 bg-slate-50/50 p-5 text-sm text-slate-700",
                     p { "Daily activity metrics aggregation." }
                 }
-                TabsContent {
+                TabsPanel {
                     id: "tabs-pills-content-weekly",
                     value: "weekly".to_string(),
                     class: "mt-3 rounded-xl border border-slate-200 bg-slate-50/50 p-5 text-sm text-slate-700",
                     p { "Weekly rollups and trends." }
                 }
-                TabsContent {
+                TabsPanel {
                     id: "tabs-pills-content-monthly",
                     value: "monthly".to_string(),
                     class: "mt-3 rounded-xl border border-slate-200 bg-slate-50/50 p-5 text-sm text-slate-700",

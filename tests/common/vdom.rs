@@ -29,3 +29,11 @@ where
 pub fn flush_vdom(dom: &mut VirtualDom) {
     dom.render_immediate(&mut dioxus::core::NoOpMutations);
 }
+
+/// Clears outside-press propagation state and drains the active overlay stack.
+pub fn clear_active_overlay_stack() {
+    monoxus::foundation::overlay::clear_outside_press_propagating();
+    for layer_id in monoxus::foundation::overlay::active_overlay_layers_snapshot() {
+        monoxus::foundation::overlay::unregister_active_overlay_layer(&layer_id);
+    }
+}

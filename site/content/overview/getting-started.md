@@ -20,7 +20,7 @@ For Web-only apps, no extra bootstrap or `[patch.crates-io]` overrides are requi
 ```toml
 [dependencies]
 dioxus = "0.8.0-alpha.4"
-monoxus = "0.4.2"
+monoxus = "0.5.0"
 ```
 
 ```rust
@@ -31,6 +31,11 @@ fn main() {
 }
 ```
 
+> **Known `dioxus 0.8.0-alpha.4` caveats:**
+>
+> - Opt-in `hidden_until_found: true` on `Accordion` / `Collapsible::Panel` is stripped on Web by stock `dioxus-interpreter-js 0.8.0-alpha.4` (standard `hidden: true` works cleanly).
+> - SSR/SSG hydration can hit upstream [`DioxusLabs/dioxus#6086`](https://github.com/DioxusLabs/dioxus/issues/6086) (fixed upstream in [`#6087`](https://github.com/DioxusLabs/dioxus/pull/6087)); client-only Web SPA (`dioxus::launch(App)`) is unaffected.
+
 ### Blitz Native (Dual-Target Setup)
 
 To run the same app on both **Web (WASM)** and **[Blitz](https://github.com/DioxusLabs/blitz) Native**, add [oxidase](https://github.com/spanlane/oxidase) and configure `web` and `native` features in `Cargo.toml`:
@@ -38,8 +43,8 @@ To run the same app on both **Web (WASM)** and **[Blitz](https://github.com/Diox
 ```toml
 [dependencies]
 dioxus = "0.8.0-alpha.4"
-monoxus = "0.4.2"
-oxidase = "0.4.16"
+monoxus = "0.5.0"
+oxidase = "0.4.18"
 
 [features]
 default = ["web"]
@@ -65,7 +70,7 @@ Run either target without changing `Cargo.toml`:
 dx serve --web
 
 # Blitz Native — opts into the "native" feature
-dx serve --native --no-default-features --features native
+dx serve --desktop --renderer native --no-default-features --features native
 # or directly with Cargo:
 cargo run --no-default-features --features native
 ```
@@ -74,9 +79,9 @@ cargo run --no-default-features --features native
 >
 > ```toml
 > [patch.crates-io]
-> blitz-dom = { git = "https://github.com/spanlane/blitz.git", tag = "spanlane-main-v0.3.15" }
-> blitz-traits = { git = "https://github.com/spanlane/blitz.git", tag = "spanlane-main-v0.3.15" }
-> dioxus-native = { git = "https://github.com/spanlane/blitz.git", tag = "spanlane-main-v0.3.15" }
+> blitz-dom = { git = "https://github.com/spanlane/blitz.git", tag = "spanlane-main-v0.3.20" }
+> blitz-traits = { git = "https://github.com/spanlane/blitz.git", tag = "spanlane-main-v0.3.20" }
+> dioxus-native = { git = "https://github.com/spanlane/blitz.git", tag = "spanlane-main-v0.3.20" }
 > ```
 >
 > If you use a custom `dioxus_native::launch_cfg` setup instead of `#[oxidase::main]`, wire `HostedRootWrapper` manually as shown in the [monoxus README](https://github.com/spanlane/monoxus#blitz-native-opt-in-native-feature).
@@ -92,11 +97,11 @@ use monoxus::Dialog;
 #[component]
 pub fn EditProfileDialog() -> Element {
     rsx! {
-        Dialog::Root {
+        Dialog {
             Dialog::Trigger { class: "btn", "Edit Profile" }
             Dialog::Portal {
-                Dialog::Overlay { class: "dialog-overlay" }
-                Dialog::Content { class: "dialog-content",
+                Dialog::Backdrop { class: "dialog-backdrop" }
+                Dialog::Popup { class: "dialog-popup",
                     Dialog::Title { "Edit Profile" }
                     Dialog::Description {
                         "Update your display name and preferences."
@@ -114,13 +119,13 @@ pub fn EditProfileDialog() -> Element {
 Attach your own CSS (or Tailwind utility classes) using each part's `data-state` attribute to style open and closed states:
 
 ```css
-.dialog-overlay[data-state="open"] {
+.dialog-backdrop[data-state="open"] {
   position: fixed;
   inset: 0;
   background: rgb(0 0 0 / 0.5);
 }
 
-.dialog-content[data-state="open"] {
+.dialog-popup[data-state="open"] {
   position: fixed;
   top: 50%;
   left: 50%;
@@ -134,8 +139,8 @@ Attach your own CSS (or Tailwind utility classes) using each part's `data-state`
 Run the app and interact with the dialog. Out of the box, the primitive handles:
 
 - **Escape dismissal**: Pressing `Escape` closes the dialog.
-- **Focus trapping and restoration**: Tabbing stays inside `DialogContent` while open, and focus returns to `DialogTrigger` when closed.
-- **Outside-click dismissal**: Clicking on the overlay outside the dialog closes it.
-- **`data-state` styling hooks**: `DialogTrigger`, `DialogOverlay`, and `DialogContent` automatically toggle `data-state="open"` and `data-state="closed"` so CSS transitions and selectors stay in sync.
+- **Focus trapping and restoration**: Tabbing stays inside `Dialog::Popup` while open, and focus returns to `Dialog::Trigger` when closed.
+- **Outside-click dismissal**: Clicking on the backdrop outside the dialog closes it.
+- **`data-state` styling hooks**: `Dialog::Trigger`, `Dialog::Backdrop`, and `Dialog::Popup` automatically toggle `data-state="open"` and `data-state="closed"` so CSS transitions and selectors stay in sync.
 
-For styling patterns, see [Styling](/docs/guides/styling). For controlled state, `AsChildSlot`, portals, and RTL direction, see [Composition](/docs/guides/composition).
+For styling patterns, see [Styling](/docs/guides/styling). For controlled state, `child` prop composition, portals, and RTL direction, see [Composition](/docs/guides/composition).

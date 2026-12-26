@@ -48,6 +48,14 @@ test("GET /docs returns 308 redirect to /docs/overview/introduction", async () =
 	assert.deepEqual(seenUrls, []);
 });
 
+test("GET /storybooxus returns 308 redirect to /storybooxus/button", async () => {
+	const { env, seenUrls } = createMockEnv(DEFAULT_ROUTES);
+	const res = await worker.fetch(new Request("https://monoxus.com/storybooxus"), env);
+	assert.equal(res.status, 308);
+	assert.equal(res.headers.get("Location"), "/storybooxus/button");
+	assert.deepEqual(seenUrls, []);
+});
+
 test("GET /docs/components/button with Accept: text/html serves HTML with Vary: Accept", async () => {
 	const { env, seenUrls } = createMockEnv(DEFAULT_ROUTES);
 	const res = await worker.fetch(

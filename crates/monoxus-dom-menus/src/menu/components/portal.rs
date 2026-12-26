@@ -10,14 +10,28 @@ use crate::menu::{MenuRootContext, MenuSurfaceRuntime};
 #[derive(Clone)]
 pub struct MenuActivePortalSurface(pub MenuSurfaceRuntime);
 
+/// Context provided by [`MenuPortal`] to descendant `Backdrop`/`Positioner`/`Popup` parts.
+#[derive(Clone, Copy)]
+pub struct MenuPortalContext {
+    pub keep_mounted: Signal<bool>,
+}
+
+pub fn try_use_menu_portal_context() -> Option<MenuPortalContext> {
+    try_consume_context::<MenuPortalContext>()
+}
+
 #[derive(Props, Clone, PartialEq)]
 pub struct MenuPortalProps {
     #[props(default)]
     pub host: Option<PortalHost>,
+    #[props(default)]
+    pub container: Option<PortalHost>,
     #[props(default = false)]
     pub disabled: bool,
     #[props(default = false)]
     pub force_mount: bool,
+    #[props(default = false)]
+    pub keep_mounted: bool,
     pub children: Element,
 }
 
@@ -33,15 +47,24 @@ pub fn MenuPortal(props: MenuPortalProps) -> Element {
     let mut portal_id_sig = portal_surface.portal_id;
     sync_signal(&mut portal_id_sig, Some(pid.clone()));
 
+    let mut keep_mounted_sig = use_signal(|| props.keep_mounted);
+    sync_signal(&mut keep_mounted_sig, props.keep_mounted);
+    use_context_provider(|| MenuPortalContext {
+        keep_mounted: keep_mounted_sig,
+    });
+
     let resolved_host = if props.disabled {
         PortalHost::inline()
     } else {
-        monoxus_dom_foundation::foundation::config::use_portal_host_context(props.host, PortalHost::default())
+        monoxus_dom_foundation::foundation::config::use_portal_host_context(
+            props.container.or(props.host),
+            PortalHost::default(),
+        )
     };
 
     render_overlay_portal(OverlayPortalSpec {
         portal_id: pid,
-        should_render: portal_surface.should_render_content(),
+        should_render: portal_surface.should_render_content() || props.keep_mounted,
         disabled: props.disabled,
         force_mount: props.force_mount,
         host: resolved_host,

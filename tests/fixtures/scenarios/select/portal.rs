@@ -1,10 +1,8 @@
 use dioxus::prelude::*;
-use monoxus::{
-    foundation::overlay::{PortalHost, StickyStrategy},
-    select::{
-        EscapeKeyDownEvent, PointerDownOutsideEvent, SelectContent, SelectItem, SelectItemData,
-        SelectPortal, SelectRoot, SelectTrigger, SelectValue, SelectViewport,
-    },
+use monoxus::foundation::overlay::{PortalHost, StickyStrategy};
+use monoxus_dom_select::select::{
+    EscapeKeyDownEvent, PointerDownOutsideEvent, SelectItem, SelectItemData, SelectList,
+    SelectPopup, SelectPortal, SelectPositioner, SelectRoot, SelectTrigger, SelectValue,
 };
 
 use super::shared::{BADGE_STYLE, ItemRow, MUTED_STYLE};
@@ -100,38 +98,38 @@ pub fn PortaledSelectSection() -> Element {
                         SelectPortal {
                             host: PortalHost::named("select-portal-root".to_string()),
                             force_mount: force_mount_enabled(),
-                            SelectContent {
-                                class: "select-content-portaled".to_string(),
-                                style: "z-index: 50; background: white; border: 1px solid #d8b4fe; border-radius: 0.375rem; box-shadow: 0 10px 15px -3px rgba(0,0,0,0.1); padding: 0.25rem; outline: none;",
+                            SelectPositioner {
                                 sticky: Some(StickyStrategy::Always),
-                                prevent_scroll: prevent_scroll_enabled(),
                                 force_mount: force_mount_enabled(),
-                                prevent_overflow_text_selection: prevent_selection_enabled(),
                                 custom_anchor: if use_custom_anchor() { Some("custom-portal-anchor".to_string()) } else { None },
-                                on_pointer_down_outside: move |evt: PointerDownOutsideEvent| {
-                                    let mut c = outside_clicks;
-                                    c.set(c() + 1);
-                                    if prevent_outside_click() {
-                                        evt.prevent_default();
-                                    }
-                                },
-                                on_escape_key_down: move |evt: EscapeKeyDownEvent| {
-                                    if prevent_escape() {
-                                        evt.prevent_default();
-                                    }
-                                },
-                                SelectViewport {
-                                    SelectItem {
-                                        value: "remote-1".to_string(),
-                                        text: "Remote Item 1".to_string(),
-                                        class: "select-item".to_string(),
-                                        ItemRow { text: "Remote Item 1", is_selected: selected_val().as_deref() == Some("remote-1") }
-                                    }
-                                    SelectItem {
-                                        value: "remote-2".to_string(),
-                                        text: "Remote Item 2".to_string(),
-                                        class: "select-item".to_string(),
-                                        ItemRow { text: "Remote Item 2", is_selected: selected_val().as_deref() == Some("remote-2") }
+                                SelectPopup {
+                                    class: "select-content-portaled".to_string(),
+                                    style: "z-index: 50; background: white; border: 1px solid #d8b4fe; border-radius: 0.375rem; box-shadow: 0 10px 15px -3px rgba(0,0,0,0.1); padding: 0.25rem; outline: none;",
+                                    on_pointer_down_outside: move |evt: PointerDownOutsideEvent| {
+                                        let mut c = outside_clicks;
+                                        c.set(c() + 1);
+                                        if prevent_outside_click() {
+                                            evt.prevent_default();
+                                        }
+                                    },
+                                    on_escape_key_down: move |evt: EscapeKeyDownEvent| {
+                                        if prevent_escape() {
+                                            evt.prevent_default();
+                                        }
+                                    },
+                                    SelectList {
+                                        SelectItem {
+                                            value: "remote-1".to_string(),
+                                            text: "Remote Item 1".to_string(),
+                                            class: "select-item".to_string(),
+                                            ItemRow { text: "Remote Item 1", is_selected: selected_val().as_deref() == Some("remote-1") }
+                                        }
+                                        SelectItem {
+                                            value: "remote-2".to_string(),
+                                            text: "Remote Item 2".to_string(),
+                                            class: "select-item".to_string(),
+                                            ItemRow { text: "Remote Item 2", is_selected: selected_val().as_deref() == Some("remote-2") }
+                                        }
                                     }
                                 }
                             }

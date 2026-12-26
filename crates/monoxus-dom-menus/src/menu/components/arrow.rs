@@ -1,11 +1,15 @@
 use dioxus::prelude::*;
 
 use monoxus_dom_foundation::foundation::{
-    compose::{collect_user_attrs, merge_props},
+    compose::{collect_user_attrs, merge_props, push_bool_data_attr},
     overlay::{FloatingArrowSpec, compute_arrow_inline_style, render_floating_arrow},
     shared::use_stable_id,
 };
-use crate::menu::{MenuPart, MenuRootContext, MenuSurfaceContext};
+use crate::menu::{
+    MenuActivePortalSurface, MenuPart, MenuRootContext, MenuSurfaceContext,
+};
+
+use super::positioner::MenuPositionerContext;
 
 #[derive(Props, Clone, PartialEq)]
 pub struct MenuArrowProps {
@@ -23,6 +27,7 @@ pub struct MenuArrowProps {
     pub child: Option<Callback<Vec<Attribute>, Element>>,
     #[props(extends = GlobalAttributes)]
     pub attributes: Vec<Attribute>,
+    #[props(default)]
     pub children: Option<Element>,
 }
 
@@ -30,8 +35,11 @@ pub struct MenuArrowProps {
 #[component]
 pub fn MenuArrow(props: MenuArrowProps) -> Element {
     let root = use_context::<MenuRootContext>();
-    let surface_ctx = use_context::<MenuSurfaceContext>();
-    let surface = surface_ctx.surface;
+    let positioner_ctx = try_consume_context::<MenuPositionerContext>();
+    let surface = try_use_context::<MenuSurfaceContext>()
+        .map(|ctx| ctx.surface)
+        .or_else(|| try_use_context::<MenuActivePortalSurface>().map(|s| s.0))
+        .unwrap_or_else(|| root.root_surface.clone());
     let arrow_id = use_stable_id(props.id.map(Into::into)).into_owned();
 
     surface.register_arrow_id(&arrow_id);
@@ -44,8 +52,57 @@ pub fn MenuArrow(props: MenuArrowProps) -> Element {
         });
     }
 
-    let placement = surface.placement();
     let is_open = (surface.open)();
+    let data_state = if is_open { "open" } else { "closed" };
+    let part_attr = MenuPart::Arrow.static_data_attr_name(root.variant);
+
+    // Canonical Base UI path: inside `MenuPositioner`, render a single `<div aria-hidden="true">`
+    // directly with `position: absolute; left/top`, `data-open`/`data-closed`/`data-side`/`data-align`/
+    // `data-uncentered`, and `{children}` so SVG/CSS arrows render cleanly.
+    if let Some(pos_ctx) = positioner_ctx {
+        let side = *pos_ctx.side.read();
+        let align = *pos_ctx.align.read();
+        let arrow_x = *pos_ctx.arrow_x.read();
+        let arrow_y = *pos_ctx.arrow_y.read();
+        let uncentered = *pos_ctx.arrow_uncentered.read();
+
+        let mut pos_style = String::from("position: absolute;");
+        if let Some(x) = arrow_x {
+            pos_style.push_str(&format!(" left: {x}px;"));
+        }
+        if let Some(y) = arrow_y {
+            pos_style.push_str(&format!(" top: {y}px;"));
+        }
+
+        let mut base = Vec::with_capacity(11);
+        base.push(Attribute::new("id", arrow_id, None, false));
+        base.push(Attribute::new("aria-hidden", "true", None, false));
+        base.push(Attribute::new("style", pos_style, None, false));
+        base.push(Attribute::new("data-state", data_state, None, false));
+        push_bool_data_attr(&mut base, "data-open", is_open);
+        push_bool_data_attr(&mut base, "data-closed", !is_open);
+        base.push(Attribute::new("data-side", side.as_str(), None, false));
+        base.push(Attribute::new("data-align", align.as_str(), None, false));
+        push_bool_data_attr(&mut base, "data-uncentered", uncentered);
+        base.push(Attribute::new(part_attr, "", None, false));
+
+        let user = collect_user_attrs(props.class, props.style, props.attributes);
+        let merged = merge_props(base, user);
+
+        if let Some(child) = props.child {
+            return child.call(merged);
+        }
+
+        return rsx! {
+            div {
+                ..merged,
+                {props.children}
+            }
+        };
+    }
+
+    // Compat path: outside `MenuPositioner` (`MenuContent` / `MenuSubContent`).
+    let placement = surface.placement();
     let side = placement
         .as_ref()
         .map(|p| p.side())
@@ -55,9 +112,8 @@ pub fn MenuArrow(props: MenuArrowProps) -> Element {
         .map(|p| p.align())
         .unwrap_or_else(|| *surface.align.read());
     let arrow = placement.as_ref().map(|p| *p.arrow());
-    let data_state = if is_open { "open" } else { "closed" };
+    let uncentered = arrow.is_some_and(|a| a.uncentered());
     let arrow_padding = *surface.arrow_padding.read();
-    let part_attr = MenuPart::Arrow.static_data_attr_name(root.variant);
 
     if let Some(child) = props.child {
         if arrow.is_some_and(|pos| pos.hidden()) {
@@ -71,18 +127,30 @@ pub fn MenuArrow(props: MenuArrowProps) -> Element {
             arrow_padding,
             false,
         );
-        let base = vec![
-            Attribute::new("id", arrow_id, None, false),
-            Attribute::new("style", pos_style, None, false),
-            Attribute::new("data-state", data_state, None, false),
-            Attribute::new("data-side", side.as_str(), None, false),
-            Attribute::new("data-align", align.as_str(), None, false),
-            Attribute::new("aria-hidden", "true", None, false),
-            Attribute::new(part_attr, "", None, false),
-        ];
+        let mut base = Vec::with_capacity(10);
+        base.push(Attribute::new("id", arrow_id, None, false));
+        base.push(Attribute::new("style", pos_style, None, false));
+        base.push(Attribute::new("data-state", data_state, None, false));
+        push_bool_data_attr(&mut base, "data-open", is_open);
+        push_bool_data_attr(&mut base, "data-closed", !is_open);
+        base.push(Attribute::new("data-side", side.as_str(), None, false));
+        base.push(Attribute::new("data-align", align.as_str(), None, false));
+        push_bool_data_attr(&mut base, "data-uncentered", uncentered);
+        base.push(Attribute::new("aria-hidden", "true", None, false));
+        base.push(Attribute::new(part_attr, "", None, false));
         let user = collect_user_attrs(props.class, props.style, props.attributes);
         let merged = merge_props(base, user);
         return child.call(merged);
+    }
+
+    let mut compat_attrs = props.attributes;
+    if is_open {
+        compat_attrs.push(Attribute::new("data-open", "", None, false));
+    } else {
+        compat_attrs.push(Attribute::new("data-closed", "", None, false));
+    }
+    if uncentered {
+        compat_attrs.push(Attribute::new("data-uncentered", "", None, false));
     }
 
     render_floating_arrow(FloatingArrowSpec {
@@ -98,7 +166,7 @@ pub fn MenuArrow(props: MenuArrowProps) -> Element {
         class: props.class,
         style: props.style,
         part_attr: Some(part_attr),
-        attributes: props.attributes,
+        attributes: compat_attrs,
         children: props.children,
     })
 }

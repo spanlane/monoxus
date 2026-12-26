@@ -1,4 +1,5 @@
 use std::{
+    borrow::Cow,
     cell::{Cell, RefCell},
     collections::HashMap,
     ops::{Deref, DerefMut},
@@ -12,6 +13,8 @@ use ui_sdk::kernel::{ChangeContext, ChangeEvent, ChangeReason, ChangeSource};
 use crate::{
     foundation::{
         agent_dispatch::{cancel_current_agent_action, current_change_context},
+        config::use_locale_context,
+        shared::{Direction, ScopeHandle, use_direction_context, use_stable_id},
         state::{
             ControllableConfig, ControllableSignal, sync_signal,
             use_controllable_signal_config_with_host,
@@ -35,9 +38,10 @@ use ui_sdk::{
     },
     foundation::date_time::{
         CalendarConfig, CalendarDate, CalendarLocale, CalendarMonth, CalendarNavKey, MonthFormat,
-        Weekday, YearFormat, build_visible_months, default_placeholder_date, default_year_range,
-        ensure_non_disabled_placeholder, is_next_page_disabled, is_prev_page_disabled,
-        resolve_grid_navigation, resolve_tabbable_date, visible_weekday_headers,
+        Weekday, WeekdayFormat, YearFormat, build_visible_months, default_placeholder_date,
+        default_year_range, ensure_non_disabled_placeholder, is_next_page_disabled,
+        is_prev_page_disabled, resolve_grid_navigation, resolve_tabbable_date,
+        visible_weekday_headers,
     },
 };
 
@@ -145,6 +149,30 @@ pub fn use_today_context(override_today: Option<CalendarDate>) -> Option<Calenda
 #[inline]
 pub fn initial_deterministic_today(pinned_today: Option<CalendarDate>) -> CalendarDate {
     pinned_today.unwrap_or(DETERMINISTIC_FALLBACK_TODAY)
+}
+
+/// Post-hydration `use_effect` synchronizing an unpinned date placeholder from the deterministic
+/// frame-0 fallback ([`DETERMINISTIC_FALLBACK_TODAY`]) to [`ClockHost::local_today_ymd`] (`ah:01M8KSFY`).
+///
+/// Invokes `apply(resolved_today)` at most once when `pinned_today` is `None` and
+/// `placeholder_was_unpinned` is `true`. Shared by `DateField`, `DateRangeField`, `DatePicker`,
+/// and `DateRangePicker` across DOM and GPU hosts.
+pub fn use_unpinned_date_placeholder_hydration(
+    host: HostHandle,
+    pinned_today: Option<CalendarDate>,
+    placeholder_was_unpinned: bool,
+    mut apply: impl FnMut(CalendarDate) + 'static,
+) {
+    let mut hydrated = use_hook(|| CopyValue::new(false));
+    use_effect(use_reactive((&pinned_today,), move |(pinned,)| {
+        if pinned.is_none()
+            && placeholder_was_unpinned
+            && !hydrated.try_read().is_ok_and(|done| *done)
+        {
+            hydrated.set(true);
+            apply(local_today_from_host(host));
+        }
+    }));
 }
 
 fn visible_today_in_months(
@@ -1193,6 +1221,230 @@ pub fn use_calendar_shared_context() -> CalendarSharedContext {
 
 pub fn try_use_calendar_shared_context() -> Option<CalendarSharedContext> {
     try_consume_context::<CalendarSharedContext>()
+}
+
+/// Host-neutral initialization specification for [`use_calendar_runtime_with_host`].
+pub struct CalendarRuntimeInit {
+    pub id: Option<String>,
+    pub mode: CalendarMode,
+    pub value: Option<Option<CalendarDate>>,
+    pub default_value: Option<CalendarDate>,
+    pub on_value_change: Option<EventHandler<Option<CalendarDate>>>,
+    pub on_value_change_details: Option<EventHandler<ChangeEvent<Option<CalendarDate>>>>,
+    pub values: Option<Vec<CalendarDate>>,
+    pub default_values: Option<Vec<CalendarDate>>,
+    pub on_values_change: Option<EventHandler<Vec<CalendarDate>>>,
+    pub on_values_change_details: Option<EventHandler<ChangeEvent<Vec<CalendarDate>>>>,
+    pub on_date_select: Option<EventHandler<CalendarDate>>,
+    pub max_days: Option<usize>,
+    pub placeholder: Option<CalendarDate>,
+    pub default_placeholder: Option<CalendarDate>,
+    pub today: Option<CalendarDate>,
+    pub on_placeholder_change: Option<EventHandler<CalendarDate>>,
+    pub on_placeholder_change_details: Option<EventHandler<ChangeEvent<CalendarDate>>>,
+    pub min_value: Option<CalendarDate>,
+    pub max_value: Option<CalendarDate>,
+    pub disabled: bool,
+    pub read_only: bool,
+    pub prevent_deselect: bool,
+    pub paged_navigation: bool,
+    pub fixed_weeks: bool,
+    pub number_of_months: usize,
+    pub week_starts_on: Option<Weekday>,
+    pub weekday_format: WeekdayFormat,
+    pub month_format: MonthFormat,
+    pub year_format: YearFormat,
+    pub locale: Option<CalendarLocale>,
+    pub calendar_label: String,
+    pub dir: Option<Direction>,
+    pub disable_days_outside_month: bool,
+    pub initial_focus: bool,
+    pub is_date_disabled: Option<Callback<CalendarDate, bool>>,
+    pub is_date_unavailable: Option<Callback<CalendarDate, bool>>,
+}
+
+/// Initializes a [`CalendarRuntime`], wires controllable value/placeholder signals, definition
+/// sync, value-to-placeholder tracking, and provides [`CalendarContext`] + [`CalendarSharedContext`].
+pub fn use_calendar_runtime_with_host(
+    init: CalendarRuntimeInit,
+    host: HostHandle,
+) -> CalendarRuntime {
+    let CalendarRuntimeInit {
+        id,
+        mode,
+        value,
+        default_value,
+        on_value_change,
+        on_value_change_details,
+        values,
+        default_values,
+        on_values_change,
+        on_values_change_details,
+        on_date_select,
+        max_days,
+        placeholder,
+        default_placeholder,
+        today,
+        on_placeholder_change,
+        on_placeholder_change_details,
+        min_value,
+        max_value,
+        disabled,
+        read_only,
+        prevent_deselect,
+        paged_navigation,
+        fixed_weeks,
+        number_of_months,
+        week_starts_on,
+        weekday_format,
+        month_format,
+        year_format,
+        locale,
+        calendar_label,
+        dir,
+        disable_days_outside_month,
+        initial_focus,
+        is_date_disabled,
+        is_date_unavailable,
+    } = init;
+
+    let resolved_dir = use_direction_context(dir);
+    let resolved_locale = use_locale_context(locale);
+    let pinned_today = use_today_context(today);
+    let stable_id = use_stable_id(id.clone().map(Cow::Owned)).into_owned();
+    let scope = use_hook(|| ScopeHandle::root("calendar").child(stable_id.clone()));
+    let rels = use_hook(|| CalendarRelationships::new(scope.clone()));
+    let dom_root_id = id.unwrap_or_else(|| rels.root_id().to_string());
+
+    let value_ctl = use_controllable_signal_config_with_host(
+        ControllableConfig::new(value, default_value)
+            .with_explicit_default(default_value.is_some())
+            .with_on_change(on_value_change)
+            .with_on_change_details(on_value_change_details)
+            .with_component("CalendarRoot")
+            .with_prop("value"),
+        host,
+    );
+    let value_sig = value_ctl.signal();
+
+    let has_explicit_default_values = default_values.is_some();
+    let values_ctl = use_controllable_signal_config_with_host(
+        ControllableConfig::new(values, default_values.unwrap_or_default())
+            .with_explicit_default(has_explicit_default_values)
+            .with_on_change(on_values_change)
+            .with_on_change_details(on_values_change_details)
+            .with_component("CalendarRoot")
+            .with_prop("values"),
+        host,
+    );
+    let values_sig = values_ctl.signal();
+
+    let initial_single = *value_sig.peek();
+    let initial_multiple = values_sig.peek().clone();
+    let initial_default_from_value = match mode {
+        CalendarMode::Single => initial_single,
+        CalendarMode::Multiple => initial_multiple.last().copied(),
+    };
+
+    let def = CalendarDefinition::new(scope)
+        .with_mode(mode)
+        .with_min_value(min_value)
+        .with_max_value(max_value)
+        .with_disabled(disabled)
+        .with_read_only(read_only)
+        .with_prevent_deselect(prevent_deselect)
+        .with_paged_navigation(paged_navigation)
+        .with_fixed_weeks(fixed_weeks)
+        .with_number_of_months(number_of_months)
+        .with_week_starts_on(week_starts_on)
+        .with_weekday_format(weekday_format)
+        .with_month_format(month_format)
+        .with_year_format(year_format)
+        .with_locale(resolved_locale)
+        .with_calendar_label(calendar_label)
+        .with_direction(resolved_dir)
+        .with_disable_days_outside_month(disable_days_outside_month)
+        .with_max_days(max_days);
+
+    let base = use_calendar_base_runtime_with_host(
+        CalendarKind::Calendar,
+        rels,
+        dom_root_id,
+        def.config.clone(),
+        placeholder,
+        default_placeholder,
+        initial_default_from_value,
+        pinned_today,
+        initial_focus,
+        is_date_disabled,
+        is_date_unavailable,
+        on_placeholder_change,
+        on_placeholder_change_details,
+        host,
+    );
+
+    let mut def_sig = use_signal(|| def.clone());
+    let mut on_date_select_slot = use_hook(|| CopyValue::new(on_date_select));
+    on_date_select_slot.set(on_date_select);
+
+    use_effect(use_reactive(&def, move |next_def| {
+        sync_signal(&mut def_sig, next_def);
+    }));
+
+    let runtime = CalendarRuntime {
+        base: base.clone(),
+        def: def_sig,
+        value: value_sig,
+        value_ctl,
+        values: values_sig,
+        values_ctl,
+        on_date_select: on_date_select_slot,
+    };
+
+    let mut last_single_seen = use_hook(|| CopyValue::new(initial_single));
+    let mut last_multiple_seen = use_hook(|| CopyValue::new(initial_multiple));
+    {
+        let mut rt = runtime.clone();
+        use_effect(move || {
+            let mode = rt.def.read().mode;
+            match mode {
+                CalendarMode::Single => {
+                    let current = *rt.value.read();
+                    if *last_single_seen.read() != current {
+                        last_single_seen.set(current);
+                        if let Some(d) = current
+                            && *rt.placeholder.peek() != d
+                        {
+                            rt.set_placeholder(d);
+                        }
+                    }
+                }
+                CalendarMode::Multiple => {
+                    let current = rt.values.read().clone();
+                    if *last_multiple_seen.read() != current {
+                        last_multiple_seen.set(current.clone());
+                        if let Some(last) = current.last().copied()
+                            && *rt.placeholder.peek() != last
+                        {
+                            rt.set_placeholder(last);
+                        }
+                    }
+                }
+            }
+            let ph = *rt.placeholder.read();
+            let in_view = rt.months.peek().iter().any(|m| m.value.is_same_month(ph));
+            if !in_view {
+                rt.rebuild_months_from(ph);
+            }
+        });
+    }
+
+    use_context_provider(|| CalendarContext {
+        runtime: runtime.clone(),
+    });
+    use_context_provider(|| CalendarSharedContext { runtime: base });
+
+    runtime
 }
 
 #[cfg(test)]

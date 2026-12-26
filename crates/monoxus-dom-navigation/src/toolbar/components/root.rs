@@ -1,11 +1,13 @@
 use dioxus::prelude::*;
 
 use monoxus_dom_foundation::foundation::{
-    compose::{collect_user_attrs, merge_props},
+    compose::{collect_user_attrs, merge_props, push_attr_opt},
     shared::{Direction, Orientation, ScopeHandle, use_direction_context, use_stable_id},
 };
 use crate::toolbar::{
-    components::ToolbarRootContext, runtime::use_toolbar_runtime, state::Toolbar as ToolbarState,
+    components::{ToolbarRootContext, provide_toolbar_context},
+    runtime::use_toolbar_runtime,
+    state::Toolbar as ToolbarState,
 };
 
 #[derive(Clone, PartialEq, Props)]
@@ -22,6 +24,8 @@ pub struct ToolbarRootProps {
     pub dir: Option<Direction>,
     #[props(default = true)]
     pub loop_focus: bool,
+    #[props(default = false)]
+    pub disabled: bool,
     #[props(default)]
     pub child: Option<Callback<Vec<Attribute>, Element>>,
     #[props(extends = GlobalAttributes)]
@@ -40,7 +44,8 @@ pub fn ToolbarRoot(props: ToolbarRootProps) -> Element {
     let toolbar = ToolbarState::new(scope)
         .with_orientation(props.orientation)
         .with_direction(resolved_dir)
-        .with_loop_focus(props.loop_focus);
+        .with_loop_focus(props.loop_focus)
+        .with_disabled(props.disabled);
     let initial_dom_id = props
         .id
         .clone()
@@ -53,15 +58,16 @@ pub fn ToolbarRoot(props: ToolbarRootProps) -> Element {
         props.loop_focus,
         &initial_dom_id,
     );
+    runtime.set_disabled(props.disabled);
 
-    use_context_provider(|| ToolbarRootContext {
+    provide_toolbar_context(ToolbarRootContext {
         runtime: runtime.clone(),
     });
 
     let root_attrs = runtime.root_attributes();
     let resolved_id = props.id.unwrap_or_else(|| root_attrs.id().to_string());
 
-    let base = vec![
+    let mut base = vec![
         Attribute::new("id", resolved_id, None, false),
         Attribute::new("role", root_attrs.role(), None, false),
         Attribute::new(
@@ -84,6 +90,7 @@ pub fn ToolbarRoot(props: ToolbarRootProps) -> Element {
             false,
         ),
     ];
+    push_attr_opt(&mut base, "data-disabled", root_attrs.data_disabled());
 
     let user = collect_user_attrs(props.class, props.style, props.attributes);
     let merged = merge_props(base, user);

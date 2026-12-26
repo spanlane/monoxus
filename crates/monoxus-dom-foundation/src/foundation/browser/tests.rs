@@ -1,13 +1,15 @@
 use super::{
     DocumentDismissEventPayload, DocumentPointerStreamGuard, ElementScrollMetrics, ElementSize,
-    FloatingAutoUpdatePayload, FormResetEventPayload, ModalShieldMode, PresenceEventPayload,
-    PresenceMonitorFallback, ResizeObserverBox, blur_active_element, get_element_client_rect,
-    get_element_offset_rect, get_element_scroll_metrics, get_tabbable_candidates,
-    is_focus_within_element, local_today, local_today_ymd, measure_element_without_animation,
+    FloatingAutoUpdatePayload, FormResetEventPayload, LiveScopeHandle, ModalShieldMode,
+    PresenceEventPayload,
+    PresenceMonitorFallback, ResizeObserverBox, ViewportScrollAlignment, blur_active_element,
+    get_element_client_rect, get_element_computed_scroll_padding, get_element_offset_rect,
+    get_element_scroll_metrics, get_tabbable_candidates, is_focus_within_element, local_today,
+    local_today_ymd, measure_element_scale_y, measure_element_without_animation,
     remove_from_tab_order, restore_tab_order, set_element_scroll_position,
     set_element_style_property, shield_external_dom, start_document_pointer_stream,
     start_element_scroll_monitor, start_keyboard_modality_monitor, start_resize_monitor,
-    start_window_blur_monitor,
+    start_window_blur_monitor, try_scroll_item_in_container_viewport,
 };
 
 #[test]
@@ -104,6 +106,13 @@ fn test_document_pointer_stream_and_client_rect_noop() {
 fn test_element_metrics_and_monitors_noop() {
     assert_eq!(measure_element_without_animation("nonexistent"), None);
     assert_eq!(get_element_scroll_metrics("nonexistent"), None);
+    assert_eq!(get_element_computed_scroll_padding("nonexistent"), None);
+    assert_eq!(measure_element_scale_y("nonexistent", 100.0), 1.0);
+    assert!(!try_scroll_item_in_container_viewport(
+        "nonexistent",
+        "nonexistent-item",
+        ViewportScrollAlignment::Nearest,
+    ));
     set_element_scroll_position("nonexistent", 10.0, 20.0);
     set_element_style_property("nonexistent", "opacity", "1");
 
@@ -153,6 +162,84 @@ fn test_batch2_browser_foundation_mock_helpers() {
 
     let modality_guard = start_keyboard_modality_monitor(|_| {});
     modality_guard.stop();
+}
+
+#[test]
+fn live_scope_handle_falls_back_to_root_after_child_unmount() {
+    use dioxus::prelude::*;
+    use std::cell::RefCell;
+    use std::rc::Rc;
+
+    #[derive(Clone, Props)]
+    struct ChildProps {
+        captured: Rc<RefCell<Option<LiveScopeHandle>>>,
+    }
+
+    impl PartialEq for ChildProps {
+        fn eq(&self, other: &Self) -> bool {
+            Rc::ptr_eq(&self.captured, &other.captured)
+        }
+    }
+
+    #[component]
+    fn Child(props: ChildProps) -> Element {
+        use_hook(|| {
+            *props.captured.borrow_mut() = LiveScopeHandle::capture_current();
+        });
+        rsx! { span { "child" } }
+    }
+
+    let captured: Rc<RefCell<Option<LiveScopeHandle>>> = Rc::new(RefCell::new(None));
+    let toggle_slot: Rc<RefCell<Option<Signal<bool>>>> = Rc::new(RefCell::new(None));
+
+    let captured_prop = Rc::clone(&captured);
+    let toggle_prop = Rc::clone(&toggle_slot);
+    let mut dom = VirtualDom::new_with_props(
+        move |()| {
+            let show = use_signal(|| true);
+            use_hook(|| {
+                *toggle_prop.borrow_mut() = Some(show);
+            });
+            let c = Rc::clone(&captured_prop);
+            rsx! {
+                if show() {
+                    Child { captured: c }
+                }
+            }
+        },
+        (),
+    );
+    dom.rebuild_in_place();
+
+    let handle = captured
+        .borrow()
+        .clone()
+        .expect("child component should capture a LiveScopeHandle");
+    assert!(handle.is_alive());
+    let child_scope = handle.live_scope_id();
+    assert_ne!(child_scope, ScopeId::ROOT);
+
+    let active_while_mounted = handle.run(|| {
+        dioxus::core::Runtime::current().try_current_scope_id()
+    });
+    assert_eq!(active_while_mounted, Some(child_scope));
+
+    // Unmount the child component so its scope is removed from the Runtime.
+    let mut show_sig = toggle_slot.borrow().expect("show signal initialized");
+    dom.in_scope(ScopeId::ROOT, || show_sig.set(false));
+    dom.render_immediate(&mut dioxus::core::NoOpMutations);
+
+    assert!(
+        !handle.is_alive(),
+        "LiveScopeHandle anchor should expire once child scope unmounts"
+    );
+    assert_eq!(handle.live_scope_id(), ScopeId::ROOT);
+
+    // Executing inside the handle after unmount must fall back to ScopeId::ROOT without panicking.
+    let active_after_unmount = handle.run(|| {
+        dioxus::core::Runtime::current().try_current_scope_id()
+    });
+    assert_eq!(active_after_unmount, Some(ScopeId::ROOT));
 }
 
 #[cfg(feature = "native")]

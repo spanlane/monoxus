@@ -256,6 +256,13 @@ pub fn use_disclosure_size(
     let mut element_id_slot = use_hook(|| CopyValue::new(element_id.to_owned()));
     let mut is_open_slot = use_hook(|| CopyValue::new(is_open));
     let mut was_open = use_hook(|| CopyValue::new(is_open));
+    let current_status = presence.transition_status();
+    let mut prev_transition_status = use_hook(|| CopyValue::new(current_status));
+    let prev_status = prev_transition_status
+        .try_read()
+        .map(|g| *g)
+        .unwrap_or(current_status);
+    prev_transition_status.set(current_status);
     let mut needs_open_measure = use_hook(|| CopyValue::new(false));
     let mut last_known_size = use_hook(|| CopyValue::new(Option::<ElementSize>::None));
     let mut last_measured_cid = use_hook(|| CopyValue::new(element_id.to_owned()));
@@ -276,7 +283,11 @@ pub fn use_disclosure_size(
             size_value.try_peek().ok().and_then(|g| *g),
             Some(DisclosureSizeValue::Measured(_))
         );
-        if presence.transition_status().is_starting() || !has_measured_size {
+        if !has_measured_size
+            || (current_status.is_starting()
+                && !prev_status.is_ending()
+                && !is_element_animating(element_id))
+        {
             needs_open_measure.set(true);
         }
         open_motion_watcher.clear();
@@ -301,7 +312,7 @@ pub fn use_disclosure_size(
     }
 
     let cid_owned = element_id.to_owned();
-    let transition_status = presence.transition_status();
+    let transition_status = current_status;
     let is_present = presence.should_render();
     use_effect(use_reactive(
         (
@@ -462,5 +473,180 @@ mod tests {
             extract_inline_style_prop(&merged, "transition-duration"),
             Some("300ms")
         );
+    }
+
+    #[cfg(feature = "native")]
+    #[test]
+    fn use_disclosure_size_preserves_measured_height_on_mid_exit_reopen_and_measures_fresh_or_settled() {
+        use std::{cell::RefCell, rc::Rc};
+
+        use blitz_dom::{Attribute, BaseDocument, DocumentConfig, LocalName, QualName, ns};
+        use dioxus::{core::ScopeId, prelude::*};
+        use oxidase::dom::Document;
+
+        use super::{DisclosureSizeHandle, DisclosureSizeValue, use_disclosure_size};
+        use crate::foundation::overlay::{
+            PresenceHandle, TransitionStatus, use_presence_with_keep_mounted,
+        };
+
+        #[derive(Props, Clone)]
+        struct DisclosureTestProps {
+            state_out: Rc<RefCell<Option<Signal<(bool, bool, Option<TransitionStatus>)>>>>,
+            handles_out: Rc<RefCell<Option<(PresenceHandle, DisclosureSizeHandle)>>>,
+        }
+
+        impl PartialEq for DisclosureTestProps {
+            fn eq(&self, other: &Self) -> bool {
+                Rc::ptr_eq(&self.state_out, &other.state_out)
+                    && Rc::ptr_eq(&self.handles_out, &other.handles_out)
+            }
+        }
+
+        #[component]
+        fn DisclosureTestHost(props: DisclosureTestProps) -> Element {
+            let state = use_signal(|| (false, false, None::<TransitionStatus>));
+            *props.state_out.borrow_mut() = Some(state);
+            let (is_open, keep_mounted, status_override) = state();
+            let presence =
+                use_presence_with_keep_mounted(is_open, "disc-test-el", true, keep_mounted, None);
+            if let Some(forced) = status_override {
+                presence.set_transition_status_for_test(forced);
+            }
+            let size = use_disclosure_size("disc-test-el", is_open, presence);
+            *props.handles_out.borrow_mut() = Some((presence, size));
+            rsx! { div {} }
+        }
+
+        let qname = |tag: &'static str| QualName::new(None, ns!(html), LocalName::from(tag));
+        let attr = |name: &'static str, val: &str| Attribute {
+            name: QualName::new(None, ns!(), LocalName::from(name)),
+            value: val.to_string(),
+        };
+
+        let mut base_doc_raw = BaseDocument::new(DocumentConfig::default());
+        {
+            let mut vp = base_doc_raw.viewport_mut();
+            vp.window_size = (800, 600);
+            vp.hidpi_scale = 1.0;
+        }
+        let base_doc = Rc::new(RefCell::new(base_doc_raw));
+        let el_node_id = {
+            let mut base = base_doc.borrow_mut();
+            let root_id = base.root_node().id;
+            let mut mutator = base.mutate();
+            let html = mutator.create_element(qname("html"), vec![]);
+            let body = mutator
+                .create_element(qname("body"), vec![attr("style", "margin: 0; padding: 0;")]);
+            let el = mutator.create_element(
+                qname("div"),
+                vec![
+                    attr("id", "disc-test-el"),
+                    attr("style", "width: 200px; height: 120px; display: block;"),
+                ],
+            );
+            mutator.append_children(body, &[el]);
+            mutator.append_children(html, &[body]);
+            mutator.append_children(root_id, &[html]);
+            el
+        };
+
+        let doc = Document::from_base(base_doc.clone());
+        doc.resolve(0.0);
+
+        Document::with_current(doc.clone(), || {
+            let state_out = Rc::new(RefCell::new(None));
+            let handles_out = Rc::new(RefCell::new(None));
+            let mut dom = VirtualDom::new_with_props(
+                DisclosureTestHost,
+                DisclosureTestProps {
+                    state_out: Rc::clone(&state_out),
+                    handles_out: Rc::clone(&handles_out),
+                },
+            );
+            dom.rebuild_in_place();
+            dom.render_immediate(&mut dioxus::core::NoOpMutations);
+            let mut state_sig = state_out.borrow().expect("state signal captured");
+
+            let flush = |dom: &mut VirtualDom| {
+                dom.render_immediate(&mut dioxus::core::NoOpMutations);
+                dom.render_immediate(&mut dioxus::core::NoOpMutations);
+            };
+
+            // 1. Fresh unmounted open (`size_value == None`) -> arms measurement and measures 120px.
+            dom.in_scope(ScopeId::ROOT, || {
+                state_sig.set((true, false, Some(TransitionStatus::Starting)));
+            });
+            flush(&mut dom);
+            let (_, size_handle) = handles_out.borrow().expect("handles captured");
+            let fresh_height = size_handle
+                .size_value()
+                .and_then(DisclosureSizeValue::measured)
+                .map(|s| s.height)
+                .expect("fresh open must measure element height");
+            assert!(
+                (fresh_height - 120.0).abs() < 1.0,
+                "Expected fresh open height ~120.0, got {fresh_height}"
+            );
+
+            // 2. Close into mid-exit `Ending`, mutate DOM height to 200px, then reopen (`Ending -> Starting`).
+            // Must NOT arm `needs_open_measure` or force `measure_without_animation`; preserves 120px.
+            dom.in_scope(ScopeId::ROOT, || {
+                state_sig.set((false, true, Some(TransitionStatus::Ending)));
+            });
+            flush(&mut dom);
+
+            {
+                let mut base = base_doc.borrow_mut();
+                let mut mutator = base.mutate();
+                mutator.set_attribute(
+                    el_node_id,
+                    QualName::new(None, ns!(), LocalName::from("style")),
+                    "width: 200px; height: 200px; display: block;",
+                );
+            }
+            doc.resolve(0.0);
+
+            dom.in_scope(ScopeId::ROOT, || {
+                state_sig.set((true, true, Some(TransitionStatus::Starting)));
+            });
+            flush(&mut dom);
+            let (_, size_handle) = handles_out.borrow().expect("handles captured");
+            assert!(
+                !size_handle.needs_open_measure.try_read().is_ok_and(|n| *n),
+                "mid-exit Ending -> Starting reopen must not arm needs_open_measure"
+            );
+            let preserved_height = size_handle
+                .size_value()
+                .and_then(DisclosureSizeValue::measured)
+                .map(|s| s.height)
+                .expect("mid-exit reopen must preserve Measured size");
+            assert!(
+                (preserved_height - 120.0).abs() < 1.0,
+                "Expected mid-exit Ending -> Starting reopen to preserve 120.0px without re-measuring 200.0px, got {preserved_height}"
+            );
+
+            // 3. Settled `force_mount` (`keep_mounted = true`) close -> `None` -> reopen `Starting`.
+            // Since `prev_status != Ending` and element is not animating, must arm measurement and
+            // capture the updated 200px height.
+            dom.in_scope(ScopeId::ROOT, || {
+                state_sig.set((false, true, Some(TransitionStatus::None)));
+            });
+            flush(&mut dom);
+
+            dom.in_scope(ScopeId::ROOT, || {
+                state_sig.set((true, true, Some(TransitionStatus::Starting)));
+            });
+            flush(&mut dom);
+            let (_, size_handle) = handles_out.borrow().expect("handles captured");
+            let settled_height = size_handle
+                .size_value()
+                .and_then(DisclosureSizeValue::measured)
+                .map(|s| s.height)
+                .expect("settled force_mount reopen must measure updated height");
+            assert!(
+                (settled_height - 200.0).abs() < 1.0,
+                "Expected settled force_mount reopen to re-measure ~200.0px, got {settled_height}"
+            );
+        });
     }
 }

@@ -15,6 +15,17 @@ const EXPECTED: Array<[string, number, string]> = [
 	["/docs/overview/roadmap", 308, "/docs/overview/introduction"],
 	["/docs/overview/roadmap/", 308, "/docs/overview/introduction"],
 	["/docs/components", 308, "/docs/components/button"],
+	["/docs/components/dropdown-menu", 308, "/docs/components/menu"],
+	["/docs/components/dropdown-menu/", 308, "/docs/components/menu"],
+	["/docs/components/dropdown-menu.md", 308, "/docs/components/menu.md"],
+	["/docs/components/hover-card", 308, "/docs/components/preview-card"],
+	["/docs/components/hover-card/", 308, "/docs/components/preview-card"],
+	["/docs/components/hover-card.md", 308, "/docs/components/preview-card.md"],
+	["/docs/components/pin-input", 308, "/docs/components/otp-field"],
+	["/docs/components/pin-input/", 308, "/docs/components/otp-field"],
+	["/docs/components/pin-input.md", 308, "/docs/components/otp-field.md"],
+	["/storybooxus", 308, "/storybooxus/button"],
+	["/storybooxus/", 308, "/storybooxus/button"],
 ];
 
 for (const [from, status, to] of EXPECTED) {
@@ -32,6 +43,18 @@ test("preserves query strings", () => {
 		location: "/docs/components/button?q=dialog",
 		status: 308,
 	});
+	assert.deepEqual(resolveRedirect(url("/docs/components/dropdown-menu?tab=api")), {
+		location: "/docs/components/menu?tab=api",
+		status: 308,
+	});
+	assert.deepEqual(resolveRedirect(url("/docs/components/hover-card.md?raw=1")), {
+		location: "/docs/components/preview-card.md?raw=1",
+		status: 308,
+	});
+	assert.deepEqual(resolveRedirect(url("/storybooxus?theme=dark")), {
+		location: "/storybooxus/button?theme=dark",
+		status: 308,
+	});
 });
 
 test("leaves real pages and markdown twins alone", () => {
@@ -40,9 +63,16 @@ test("leaves real pages and markdown twins alone", () => {
 		"/docs/overview/introduction",
 		"/docs/overview/getting-started",
 		"/docs/components/button",
+		"/docs/components/menu",
+		"/docs/components/menu.md",
+		"/docs/components/preview-card",
+		"/docs/components/preview-card.md",
+		"/docs/components/otp-field",
+		"/docs/components/otp-field.md",
 		"/docs/overview/introduction.md",
 		"/llms.txt",
 		"/search-index.json",
+		"/storybooxus/button",
 	]) {
 		assert.equal(resolveRedirect(url(path)), null, path);
 	}

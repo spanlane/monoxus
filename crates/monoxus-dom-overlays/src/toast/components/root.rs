@@ -12,8 +12,10 @@ use ui_sdk::agent::{
 use monoxus_dom_foundation::agent::{DispatchExecResult, SurfaceMetaDefaults, use_agent_surface};
 use monoxus_dom_foundation::foundation::{
     browser::{
-        DocumentPointerStreamGuard, WatcherGuard, spawn_root_task, start_document_pointer_stream,
-        try_release_pointer_capture, try_set_pointer_capture,
+        DocumentPointerStreamGuard, WatcherGuard, spawn_root_task,
+        start_document_pointer_cancel_observer, start_document_pointer_stream,
+        start_document_pointer_up_observer, try_release_pointer_capture,
+        try_set_pointer_capture,
     },
     compose::{collect_user_attrs, merge_props, push_attr_opt},
     keyboard::is_ime_composing_key,
@@ -227,7 +229,7 @@ pub(crate) fn ManagedToastRoot(props: ManagedToastRootProps) -> Element {
 }
 
 /// Headless toast card container (`<div role="dialog" | "alertdialog">` by default; `<li>` inside
-/// opt-in `monoxus::compat::toast::SonnerCompat`) providing [`ToastRootContext`], `FM-T4` entrance
+/// opt-in `monoxus::compat::toast::SonnerCompat`) providing `ToastRootContext`, `FM-T4` entrance
 /// transitions, `Escape` dismissal, and pointer/touch swipe gestures.
 #[component]
 pub fn ToastRoot(props: ToastRootProps) -> Element {
@@ -500,6 +502,8 @@ pub(crate) fn render_toast_root(spec: ToastRootSpec) -> Element {
     let mut swipe_delta_x = use_signal(|| 0.0f64);
     let mut swipe_delta_y = use_signal(|| 0.0f64);
     let mut is_swiping_local = use_signal(|| false);
+    let mut pointer_active_local = use_signal(|| false);
+    let mut frozen_transform = use_signal(|| None::<String>);
     let mut swipe_out = use_signal(|| false);
     let mut swipe_direction_live = use_signal(|| None::<SwipeDirection>);
 
@@ -508,6 +512,8 @@ pub(crate) fn render_toast_root(spec: ToastRootSpec) -> Element {
     let captured_pointer_id = use_hook(|| Rc::new(RefCell::new(None::<i32>)));
     let pointer_stream_guard =
         use_hook(|| Rc::new(RefCell::new(None::<DocumentPointerStreamGuard>)));
+    let pointer_end_guards =
+        use_hook(|| Rc::new(RefCell::new(None::<(WatcherGuard, WatcherGuard)>)));
     let touch_move_guard = use_hook(|| Rc::new(RefCell::new(WatcherGuard::noop())));
 
     // FM-T8: Reset local swipe state & pointer capture when the same ToastId is replaced
@@ -517,15 +523,38 @@ pub(crate) fn render_toast_root(spec: ToastRootSpec) -> Element {
         last_generation.set(effective_generation);
         *active_reducer.borrow_mut() = None;
         *captured_pointer_id.borrow_mut() = None;
-        pointer_stream_guard.borrow_mut().take();
+        let _stream_guard = pointer_stream_guard.borrow_mut().take();
+        drop(_stream_guard);
+        let _end_guards = pointer_end_guards.borrow_mut().take();
+        drop(_end_guards);
         if *swipe_delta_x.peek() != 0.0 {
             swipe_delta_x.set(0.0);
         }
         if *swipe_delta_y.peek() != 0.0 {
             swipe_delta_y.set(0.0);
         }
-        if *is_swiping_local.peek() {
+        let had_swiping = *is_swiping_local.peek();
+        let had_pointer_active = *pointer_active_local.peek();
+        if had_swiping {
             is_swiping_local.set(false);
+        }
+        if had_pointer_active {
+            pointer_active_local.set(false);
+        }
+        if frozen_transform.peek().is_some() {
+            frozen_transform.set(None);
+        }
+        if (had_swiping || had_pointer_active)
+            && let Some(mut sig) = try_toast_store_signal(resolved_toaster_id.as_deref())
+        {
+            let _ = sig.try_write().map(|mut s| {
+                if had_swiping {
+                    s.set_swiping(false);
+                }
+                if had_pointer_active {
+                    s.set_pointer_active(false);
+                }
+            });
         }
         if *swipe_out.peek() {
             swipe_out.set(false);
@@ -608,166 +637,60 @@ pub(crate) fn render_toast_root(spec: ToastRootSpec) -> Element {
 
     use_drop({
         let stream_guard_cell = pointer_stream_guard.clone();
+        let end_guards_cell = pointer_end_guards.clone();
         let touch_guard_cell = touch_move_guard.clone();
         let swiping_sig = is_swiping_local;
+        let pointer_active_sig = pointer_active_local;
         let tid_drop = resolved_toaster_id.clone();
         move || {
             let _ = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
-                stream_guard_cell.borrow_mut().take();
+                let _stream_guard = stream_guard_cell.borrow_mut().take();
+                drop(_stream_guard);
+                let _end_guards = end_guards_cell.borrow_mut().take();
+                drop(_end_guards);
                 let prev = std::mem::replace(
                     &mut *touch_guard_cell.borrow_mut(),
                     WatcherGuard::noop(),
                 );
                 prev.stop();
                 if dioxus::core::Runtime::try_current().is_some()
-                    && *swiping_sig.peek()
+                    && (*swiping_sig.peek() || *pointer_active_sig.peek())
                     && let Some(mut sig) = try_toast_store_signal(tid_drop.as_deref())
                 {
-                    let _ = sig.try_write().map(|mut s| s.set_swiping(false));
+                    let _ = sig.try_write().map(|mut s| {
+                        if *swiping_sig.peek() {
+                            s.set_swiping(false);
+                        }
+                        if *pointer_active_sig.peek() {
+                            s.set_pointer_active(false);
+                        }
+                    });
                 }
             }));
         }
     });
-
-    let swipe_dir_override = spec.swipe_direction.clone();
-    let onpointerdown = {
-        let reducer_cell = active_reducer.clone();
-        let root_cell = mounted_root.clone();
-        let captured_pid_cell = captured_pointer_id.clone();
-        let guard_cell = pointer_stream_guard.clone();
-        let toast_id = spec.id;
-        let dom_id_for_down = dom_id.clone();
-        let tid_down = resolved_toaster_id.clone();
-        let swipe_dir_override = swipe_dir_override.clone();
-
-        move |evt: PointerEvent| {
-            if evt.trigger_button() == Some(dioxus::html::input_data::MouseButton::Secondary) {
-                return;
-            }
-            if evt.data().pointer_type() == "touch"
-                && let Some(mut sig) = try_toast_store_signal(tid_down.as_deref())
-            {
-                let _ = sig.try_write().map(|mut s| {
-                    s.set_touch_active(true);
-                    s.pause_all();
-                });
-            }
-            if is_swipe_ignored_target(&evt.data()) {
-                return;
-            }
-            if !effective_dismissible || !swipe_enabled {
-                blur_toast_card_if_active(tid_down.as_deref(), &dom_id_for_down);
-                let dom_id_blur = dom_id_for_down.clone();
-                let tid_blur = tid_down.clone();
-                spawn_root_task(async move {
-                    let _ = oxidase::frame::next_frame().await;
-                    blur_toast_card_if_active(tid_blur.as_deref(), &dom_id_blur);
-                });
-                return;
-            }
-
-            let store_config = toast_store_signal(tid_down.as_deref()).peek().config.clone();
-            let allowed_dirs = swipe_dir_override.clone().unwrap_or_else(|| {
-                store_config
-                    .swipe_directions
-                    .clone()
-                    .unwrap_or_else(|| effective_position.default_swipe_directions())
-            });
-            if allowed_dirs.is_empty() {
-                return;
-            }
-            let config = SwipeReducerConfig::new(store_config.swipe_threshold, allowed_dirs);
-
-            let coords = evt.client_coordinates();
-            let start_point = Point2D::new(coords.x, coords.y);
-            let start_time = toast_now_ms();
-
-            let reducer = SwipeGestureReducer::new(toast_id.0, start_point, start_time, config);
-            *reducer_cell.borrow_mut() = Some(reducer);
-
-            let captured_pid = {
-                let root_ref = root_cell.borrow();
-                try_set_pointer_capture(&evt.data(), root_ref.as_ref())
-            };
-            *captured_pid_cell.borrow_mut() = captured_pid;
-            if captured_pid.is_none() {
-                let reducer_for_stream = reducer_cell.clone();
-                let mut sx = swipe_delta_x;
-                let mut sy = swipe_delta_y;
-                let mut swiping_sig = is_swiping_local;
-                let mut swipe_dir_sig = swipe_direction_live;
-                let tid_stream = tid_down.clone();
-
-                let guard = start_document_pointer_stream(move |pt: Point2D| {
-                    let mut cell = reducer_for_stream.borrow_mut();
-                    if let Some(ref mut red) = *cell
-                        && let SwipeAction::Update { delta_x, delta_y } = red.handle_move(pt)
-                    {
-                        sx.set(delta_x);
-                        sy.set(delta_y);
-                        let live_dir = red.current_swipe_direction();
-                        if *swipe_dir_sig.peek() != live_dir {
-                            swipe_dir_sig.set(live_dir);
-                        }
-                        if red.is_swiping() {
-                            swiping_sig.set(true);
-                            if let Some(mut sig) = try_toast_store_signal(tid_stream.as_deref()) {
-                                let _ = sig.try_write().map(|mut s| s.set_swiping(true));
-                            }
-                        }
-                    }
-                });
-                *guard_cell.borrow_mut() = Some(guard);
-            }
-        }
-    };
-
-    let onpointermove = {
-        let reducer_cell = active_reducer.clone();
-        let mut sx = swipe_delta_x;
-        let mut sy = swipe_delta_y;
-        let mut swiping_sig = is_swiping_local;
-        let mut swipe_dir_sig = swipe_direction_live;
-        let tid_move = resolved_toaster_id.clone();
-
-        move |evt: PointerEvent| {
-            let mut cell = reducer_cell.borrow_mut();
-            if let Some(ref mut red) = *cell {
-                let coords = evt.client_coordinates();
-                let pt = Point2D::new(coords.x, coords.y);
-                if let SwipeAction::Update { delta_x, delta_y } = red.handle_move(pt) {
-                    sx.set(delta_x);
-                    sy.set(delta_y);
-                    let live_dir = red.current_swipe_direction();
-                    if *swipe_dir_sig.peek() != live_dir {
-                        swipe_dir_sig.set(live_dir);
-                    }
-                    if red.is_swiping() {
-                        swiping_sig.set(true);
-                        if let Some(mut sig) = try_toast_store_signal(tid_move.as_deref()) {
-                            let _ = sig.try_write().map(|mut s| s.set_swiping(true));
-                        }
-                    }
-                }
-            }
-        }
-    };
 
     let handle_pointer_end = {
         let reducer_cell = active_reducer.clone();
         let root_cell = mounted_root.clone();
         let captured_pid_cell = captured_pointer_id.clone();
         let guard_cell = pointer_stream_guard.clone();
+        let end_guards_cell = pointer_end_guards.clone();
         let mut sx = swipe_delta_x;
         let mut sy = swipe_delta_y;
         let mut swiping_sig = is_swiping_local;
+        let mut pointer_active_sig = pointer_active_local;
+        let mut frozen_tf_sig = frozen_transform;
         let mut swipe_out_sig = swipe_out;
         let mut swipe_dir_sig = swipe_direction_live;
         let dom_id_for_end = dom_id.clone();
         let tid_end = resolved_toaster_id.clone();
 
         move |evt_opt: Option<&PointerEvent>, is_cancel: bool| {
-            guard_cell.borrow_mut().take();
+            let _stream_guard = guard_cell.borrow_mut().take();
+            drop(_stream_guard);
+            let _end_guards = end_guards_cell.borrow_mut().take();
+            drop(_end_guards);
 
             let pid = captured_pid_cell.borrow_mut().take();
             {
@@ -781,6 +704,14 @@ pub(crate) fn render_toast_root(spec: ToastRootSpec) -> Element {
                 let _ = sig.try_write().map(|mut s| s.set_touch_active(false));
             }
 
+            let was_pointer_active = *pointer_active_sig.peek();
+            if was_pointer_active {
+                pointer_active_sig.set(false);
+            }
+            if frozen_tf_sig.peek().is_some() {
+                frozen_tf_sig.set(None);
+            }
+
             let now_ms = toast_now_ms();
             let reducer_opt = reducer_cell.borrow_mut().take();
 
@@ -792,14 +723,6 @@ pub(crate) fn render_toast_root(spec: ToastRootSpec) -> Element {
                     reducer.handle_release(now_ms)
                 };
 
-                if let Some(mut store_sig) = try_toast_store_signal(tid_end.as_deref())
-                    && (was_swiping
-                        || store_sig
-                            .try_peek()
-                            .is_ok_and(|s| s.interaction_state.swiping))
-                {
-                    let _ = store_sig.try_write().map(|mut s| s.set_swiping(false));
-                }
                 if *swiping_sig.peek() {
                     swiping_sig.set(false);
                 }
@@ -843,6 +766,193 @@ pub(crate) fn render_toast_root(spec: ToastRootSpec) -> Element {
                     }
                     SwipeAction::Update { .. } => {}
                 }
+
+                if let Some(mut store_sig) = try_toast_store_signal(tid_end.as_deref()) {
+                    let clear_swiping = was_swiping
+                        || store_sig
+                            .try_peek()
+                            .is_ok_and(|s| s.interaction_state.swiping);
+                    let clear_pointer = was_pointer_active
+                        || store_sig
+                            .try_peek()
+                            .is_ok_and(|s| s.interaction_state.pointer_active);
+                    if clear_swiping || clear_pointer {
+                        let _ = store_sig.try_write().map(|mut s| {
+                            if clear_swiping {
+                                s.set_swiping(false);
+                            }
+                            if clear_pointer {
+                                s.set_pointer_active(false);
+                            }
+                        });
+                    }
+                }
+            } else if was_pointer_active
+                && let Some(mut store_sig) = try_toast_store_signal(tid_end.as_deref())
+            {
+                let _ = store_sig
+                    .try_write()
+                    .map(|mut s| s.set_pointer_active(false));
+            }
+        }
+    };
+
+    let swipe_dir_override = spec.swipe_direction.clone();
+    let onpointerdown = {
+        let reducer_cell = active_reducer.clone();
+        let root_cell = mounted_root.clone();
+        let captured_pid_cell = captured_pointer_id.clone();
+        let guard_cell = pointer_stream_guard.clone();
+        let end_guards_cell = pointer_end_guards.clone();
+        let end_for_down = handle_pointer_end.clone();
+        let toast_id = spec.id;
+        let dom_id_for_down = dom_id.clone();
+        let tid_down = resolved_toaster_id.clone();
+        let swipe_dir_override = swipe_dir_override.clone();
+        let mut pointer_active_sig = pointer_active_local;
+        let mut frozen_tf_sig = frozen_transform;
+
+        move |evt: PointerEvent| {
+            if evt.trigger_button() == Some(dioxus::html::input_data::MouseButton::Secondary) {
+                return;
+            }
+            if evt.data().pointer_type() == "touch"
+                && let Some(mut sig) = try_toast_store_signal(tid_down.as_deref())
+            {
+                let _ = sig.try_write().map(|mut s| {
+                    s.set_touch_active(true);
+                    s.pause_all();
+                });
+            }
+            if is_swipe_ignored_target(&evt.data()) {
+                return;
+            }
+            if !effective_dismissible || !swipe_enabled {
+                blur_toast_card_if_active(tid_down.as_deref(), &dom_id_for_down);
+                let dom_id_blur = dom_id_for_down.clone();
+                let tid_blur = tid_down.clone();
+                spawn_root_task(async move {
+                    let _ = oxidase::frame::next_frame().await;
+                    blur_toast_card_if_active(tid_blur.as_deref(), &dom_id_blur);
+                });
+                return;
+            }
+
+            let store_config = toast_store_signal(tid_down.as_deref()).peek().config.clone();
+            let allowed_dirs = swipe_dir_override.clone().unwrap_or_else(|| {
+                store_config
+                    .swipe_directions
+                    .clone()
+                    .unwrap_or_else(|| effective_position.default_swipe_directions())
+            });
+            if allowed_dirs.is_empty() {
+                return;
+            }
+            let config = SwipeReducerConfig::new(store_config.swipe_threshold, allowed_dirs);
+
+            // Drop any stale fallback observers before starting a new gesture.
+            let _prev_stream = guard_cell.borrow_mut().take();
+            drop(_prev_stream);
+            let _prev_end = end_guards_cell.borrow_mut().take();
+            drop(_prev_end);
+
+            // Capture current visual computed transform before latching hover/expand so
+            // mid-transition or varying-height cards freeze in place during press/drag.
+            let computed_tf = oxidase::dom::Document::current()
+                .and_then(|doc| doc.get_computed_transform(&dom_id_for_down));
+            frozen_tf_sig.set(computed_tf);
+            pointer_active_sig.set(true);
+            if let Some(mut sig) = try_toast_store_signal(tid_down.as_deref()) {
+                let _ = sig.try_write().map(|mut s| {
+                    s.set_hovered(true);
+                    s.set_pointer_active(true);
+                });
+            }
+
+            let coords = evt.client_coordinates();
+            let start_point = Point2D::new(coords.x, coords.y);
+            let start_time = toast_now_ms();
+
+            let reducer = SwipeGestureReducer::new(toast_id.0, start_point, start_time, config);
+            *reducer_cell.borrow_mut() = Some(reducer);
+
+            let captured_pid = {
+                let root_ref = root_cell.borrow();
+                try_set_pointer_capture(&evt.data(), root_ref.as_ref())
+            };
+            *captured_pid_cell.borrow_mut() = captured_pid;
+            if captured_pid.is_none() {
+                let reducer_for_stream = reducer_cell.clone();
+                let mut sx = swipe_delta_x;
+                let mut sy = swipe_delta_y;
+                let mut swiping_sig = is_swiping_local;
+                let mut swipe_dir_sig = swipe_direction_live;
+                let tid_stream = tid_down.clone();
+
+                let guard = start_document_pointer_stream(move |pt: Point2D| {
+                    let mut cell = reducer_for_stream.borrow_mut();
+                    if let Some(ref mut red) = *cell
+                        && let SwipeAction::Update { delta_x, delta_y } = red.handle_move(pt)
+                    {
+                        sx.set(delta_x);
+                        sy.set(delta_y);
+                        let live_dir = red.current_swipe_direction();
+                        if *swipe_dir_sig.peek() != live_dir {
+                            swipe_dir_sig.set(live_dir);
+                        }
+                        if red.is_swiping() && !*swiping_sig.peek() {
+                            swiping_sig.set(true);
+                            if let Some(mut sig) = try_toast_store_signal(tid_stream.as_deref()) {
+                                let _ = sig.try_write().map(|mut s| s.set_swiping(true));
+                            }
+                        }
+                    }
+                });
+                *guard_cell.borrow_mut() = Some(guard);
+
+                let mut end_for_doc_up = end_for_down.clone();
+                let mut end_for_doc_cancel = end_for_down.clone();
+                let up_guard = start_document_pointer_up_observer(move || {
+                    end_for_doc_up(None, false);
+                });
+                let cancel_guard = start_document_pointer_cancel_observer(move || {
+                    end_for_doc_cancel(None, true);
+                });
+                *end_guards_cell.borrow_mut() = Some((up_guard, cancel_guard));
+            }
+        }
+    };
+
+    let onpointermove = {
+        let reducer_cell = active_reducer.clone();
+        let mut sx = swipe_delta_x;
+        let mut sy = swipe_delta_y;
+        let mut swiping_sig = is_swiping_local;
+        let mut swipe_dir_sig = swipe_direction_live;
+        let tid_move = resolved_toaster_id.clone();
+
+        move |evt: PointerEvent| {
+            let mut cell = reducer_cell.borrow_mut();
+            if let Some(ref mut red) = *cell {
+                if evt.data().pointer_type() != "touch" {
+                    evt.prevent_default();
+                }
+                let coords = evt.client_coordinates();
+                let pt = Point2D::new(coords.x, coords.y);
+                if let SwipeAction::Update { delta_x, delta_y } = red.handle_move(pt) {
+                    sx.set(delta_x);
+                    sy.set(delta_y);
+                    let live_dir = red.current_swipe_direction();
+                    if *swipe_dir_sig.peek() != live_dir {
+                        swipe_dir_sig.set(live_dir);
+                    }
+                    if red.is_swiping() && !*swiping_sig.peek() {
+                        swiping_sig.set(true);
+                        if let Some(mut sig) = try_toast_store_signal(tid_move.as_deref()) {
+                            let _ = sig.try_write().map(|mut s| s.set_swiping(true));
+                        }
+                    }
+                }
             }
         }
     };
@@ -850,6 +960,8 @@ pub(crate) fn render_toast_root(spec: ToastRootSpec) -> Element {
     let sx_val = *swipe_delta_x.read();
     let sy_val = *swipe_delta_y.read();
     let is_swiping_val = *is_swiping_local.read();
+    let pointer_active_val = *pointer_active_local.read();
+    let frozen_tf_val = frozen_transform.read().clone();
     let swipe_out_val = *swipe_out.read();
     let swipe_dir_val = *swipe_direction_live.read();
 
@@ -858,12 +970,13 @@ pub(crate) fn render_toast_root(spec: ToastRootSpec) -> Element {
     let toast_id = spec.id;
     let mounted_flag = *is_mounted.read();
 
-    let on_pointer_down = onpointerdown;
+    let mut on_pointer_down = onpointerdown;
     let mut on_pointer_move = onpointermove;
     let mut end_for_up = handle_pointer_end.clone();
     let mut end_for_cancel = handle_pointer_end.clone();
     let mut end_for_lost = handle_pointer_end;
     let reducer_for_lost = active_reducer.clone();
+    let pointer_active_for_lost = pointer_active_local;
     let captured_for_lost = captured_pointer_id.clone();
     let root_for_mount = mounted_root.clone();
 
@@ -871,6 +984,10 @@ pub(crate) fn render_toast_root(spec: ToastRootSpec) -> Element {
     let tid_keydown = resolved_toaster_id.clone();
     let tid_anim = resolved_toaster_id.clone();
     let tid_trans = resolved_toaster_id.clone();
+    #[cfg(target_arch = "wasm32")]
+    let dom_id_for_anim = dom_id.clone();
+    #[cfg(target_arch = "wasm32")]
+    let dom_id_for_trans = dom_id.clone();
 
     let mut base = Vec::with_capacity(32);
     base.push(Attribute::new("id", dom_id, None, false));
@@ -919,7 +1036,19 @@ pub(crate) fn render_toast_root(spec: ToastRootSpec) -> Element {
             test_id: effective_test_id.clone(),
         });
 
-        let base_style = format!("pointer-events: auto; {}", root_attrs.style);
+        let mut base_style = format!("pointer-events: auto; {}", root_attrs.style);
+        if pointer_active_val && !is_swiping_val {
+            base_style.push_str(" transition: none;");
+        }
+        if let Some(ref tf) = frozen_tf_val {
+            if is_swiping_val && (sx_val != 0.0 || sy_val != 0.0) {
+                base_style.push_str(&format!(
+                    " transform: translate({sx_val}px, {sy_val}px) {tf};"
+                ));
+            } else {
+                base_style.push_str(&format!(" transform: {tf};"));
+            }
+        }
         base.push(Attribute::new("role", root_attrs.role, None, false));
         base.push(Attribute::new("tabindex", root_attrs.tabindex, None, false));
         base.push(Attribute::new(
@@ -1108,7 +1237,7 @@ pub(crate) fn render_toast_root(spec: ToastRootSpec) -> Element {
         AttributeValue::Listener(
             ListenerCallback::<PlatformEventData>::new(move |_evt: Event<PlatformEventData>| {
                 *captured_for_lost.borrow_mut() = None;
-                if reducer_for_lost.borrow().is_some() {
+                if reducer_for_lost.borrow().is_some() || *pointer_active_for_lost.peek() {
                     end_for_lost(None, true);
                 }
             })
@@ -1121,6 +1250,12 @@ pub(crate) fn render_toast_root(spec: ToastRootSpec) -> Element {
         "onanimationend",
         AttributeValue::Listener(
             ListenerCallback::<PlatformEventData>::new(move |_evt: Event<PlatformEventData>| {
+                #[cfg(target_arch = "wasm32")]
+                if monoxus_dom_foundation::foundation::browser::is_element_animating(
+                    &dom_id_for_anim,
+                ) {
+                    return;
+                }
                 let removed = try_toast_store_signal(tid_anim.as_deref()).and_then(|mut sig| {
                     let is_dismissing = sig.try_peek().is_ok_and(|s| {
                         s.toasts
@@ -1146,6 +1281,12 @@ pub(crate) fn render_toast_root(spec: ToastRootSpec) -> Element {
         "ontransitionend",
         AttributeValue::Listener(
             ListenerCallback::<PlatformEventData>::new(move |_evt: Event<PlatformEventData>| {
+                #[cfg(target_arch = "wasm32")]
+                if monoxus_dom_foundation::foundation::browser::is_element_animating(
+                    &dom_id_for_trans,
+                ) {
+                    return;
+                }
                 let removed = try_toast_store_signal(tid_trans.as_deref()).and_then(|mut sig| {
                     let is_dismissing = sig.try_peek().is_ok_and(|s| {
                         s.toasts

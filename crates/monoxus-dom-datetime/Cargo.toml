@@ -1,6 +1,6 @@
 [package]
 name = "monoxus-dom-datetime"
-version = "0.1.1"
+version = "0.2.0"
 edition.workspace = true
 description = "DOM date and time primitives (Calendar, RangeCalendar, DateField, DateRangeField, TimeField, TimeRangeField, DatePicker, DateRangePicker) for monoxus."
 license.workspace = true

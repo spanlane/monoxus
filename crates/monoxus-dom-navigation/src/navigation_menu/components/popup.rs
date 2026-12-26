@@ -3,7 +3,7 @@ use dioxus::prelude::*;
 use monoxus_dom_foundation::foundation::{
     browser::get_element_offset_rect,
     compose::{collect_user_attrs, join_styles, merge_props, push_attr_opt, push_event_handler},
-    overlay::use_watcher_slot,
+    overlay::{PortalTeleportedSignal, use_watcher_slot},
 };
 
 use super::{
@@ -58,20 +58,28 @@ pub fn NavigationMenuPopup(props: NavigationMenuPopupProps) -> Element {
 
     let resize_guard = use_watcher_slot();
     let active_content_id = ctx.active_content_id.read().clone();
+    let portal_teleported_ctx = try_use_context::<PortalTeleportedSignal>();
 
     // Single-owner sizing trigger (`RC-4.3`): only begin a transition when `active_content_id`
-    // matches the registered content ID for `active_value` and deduplicate via `last_sized_key`.
+    // matches the registered content ID for `active_value`, after any enclosing portal has
+    // completed DOM teleportation (`PortalTeleportedSignal`), deduplicated via `last_sized_key`.
+    // Reading `PortalTeleportedSignal` directly inside `use_effect` subscribes the effect itself
+    // without an extra component re-render round-trip once teleport completes.
     let ctx_for_sizing = ctx.clone();
+    let floating_for_sizing = pos_ctx.floating;
     use_effect(use_reactive(
         (&open, &active_value, &active_content_id),
         move |(is_open, val, cid_opt)| {
-            if !is_open {
+            let is_teleported = portal_teleported_ctx.is_none_or(|sig| *sig.0.read());
+            if !is_open || !is_teleported {
                 return;
             }
             let Some(cid) = cid_opt else {
                 return;
             };
-            let _ = ctx_for_sizing.try_begin_popup_size_transition_for_key(&val, &cid);
+            if ctx_for_sizing.try_begin_popup_size_transition_for_key(&val, &cid) {
+                let _ = floating_for_sizing.recalculate_sync();
+            }
         },
     ));
 

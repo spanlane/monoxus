@@ -1,14 +1,8 @@
 use dioxus::prelude::keyboard_types::{Key, NamedKey};
 use dioxus::prelude::*;
-use dioxus_icons::lucide::{FileText, Search, X};
-use monoxus::dialog::{
-    DialogClose, DialogContent, DialogDescription, DialogOverlay, DialogPortal, DialogRoot,
-    DialogTitle,
-};
-use monoxus::foundation::shared::Orientation;
-use monoxus::scroll_area::{
-    ScrollAreaRoot, ScrollAreaScrollbar, ScrollAreaThumb, ScrollAreaType, ScrollAreaViewport,
-};
+use iconoxus::lucide::{FileText, Search, X};
+use monoxus::Dialog;
+use monoxus::ScrollArea;
 
 use crate::docs_data::search_docs;
 
@@ -100,20 +94,20 @@ pub fn SearchDialog(open: Signal<bool>) -> Element {
     };
 
     rsx! {
-        DialogRoot {
-            open: Some(open()),
+        Dialog {
+            open: open(),
             on_open_change: move |next| {
                 let mut open_sig = open;
                 open_sig.set(next);
             },
-            DialogPortal {
-                DialogOverlay {
+            Dialog::Portal {
+                Dialog::Backdrop {
                     class: "fixed inset-0 z-50 bg-black/50 backdrop-blur-[2px] transition-opacity duration-150 ease-out data-[starting-style]:opacity-0 data-[ending-style]:opacity-0",
                 }
-                DialogContent {
+                Dialog::Popup {
                     class: "fixed left-1/2 top-[12vh] z-50 w-[min(92vw,36rem)] -translate-x-1/2 overflow-hidden rounded-card border border-border-card bg-background shadow-popover outline-hidden transition-[scale,opacity] duration-150 ease-out data-[starting-style]:scale-95 data-[starting-style]:opacity-0 data-[ending-style]:scale-95 data-[ending-style]:opacity-0",
-                    DialogTitle { class: "sr-only", "Search documentation" }
-                    DialogDescription {
+                    Dialog::Title { class: "sr-only", "Search documentation" }
+                    Dialog::Description {
                         class: "sr-only",
                         "Search Monoxus overview guides, concepts, and component API docs."
                     }
@@ -162,69 +156,71 @@ pub fn SearchDialog(open: Signal<bool>) -> Element {
                                 }
                             },
                         }
-                        DialogClose {
+                        Dialog::Close {
                             class: "inline-flex h-7 w-7 shrink-0 items-center justify-center rounded-button text-muted-foreground transition-colors hover:bg-muted hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-foreground focus-visible:ring-offset-2 focus-visible:ring-offset-background",
                             span { class: "sr-only", "Close search" }
                             X { class: "h-4 w-4", "aria-hidden": "true" }
                         }
                     }
 
-                    ScrollAreaRoot {
-                        r#type: ScrollAreaType::Auto,
+                    ScrollArea {
+                        r#type: ScrollArea::Type::Auto,
                         class: "max-h-[360px] w-full overflow-hidden",
-                        ScrollAreaViewport {
+                        ScrollArea::Viewport {
                             class: "max-h-[360px] w-full overscroll-contain p-2 focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-foreground",
-                            if results.is_empty() {
-                                div {
-                                    class: "py-10 text-center text-sm text-muted-foreground",
-                                    "No results found for \"{query}\"."
-                                }
-                            } else {
-                                div {
-                                    role: "listbox",
-                                    class: "space-y-1",
-                                    for (idx, entry) in results.iter().enumerate() {
-                                        {
-                                            let is_active = idx == clamped_idx;
-                                            let row_cls = if is_active {
-                                                "flex w-full items-start gap-3 rounded-card-sm bg-muted px-3 py-2.5 text-left transition-colors focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-foreground"
-                                            } else {
-                                                "flex w-full items-start gap-3 rounded-card-sm px-3 py-2.5 text-left transition-colors hover:bg-muted/60 focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-foreground"
-                                            };
-                                            let target_path = entry.path;
-                                            rsx! {
-                                                button {
-                                                    key: "{entry.path}",
-                                                    r#type: "button",
-                                                    role: "option",
-                                                    aria_selected: "{is_active}",
-                                                    class: "{row_cls}",
-                                                    onmouseenter: move |_| active_idx.set(idx),
-                                                    onclick: move |_| navigate_to(target_path),
-                                                    FileText {
-                                                        class: "mt-0.5 h-4 w-4 shrink-0 text-foreground-alt",
-                                                        "aria-hidden": "true",
-                                                    }
-                                                    div {
-                                                        class: "min-w-0 flex-1",
+                            ScrollArea::Content {
+                                if results.is_empty() {
+                                    div {
+                                        class: "py-10 text-center text-sm text-muted-foreground",
+                                        "No results found for \"{query}\"."
+                                    }
+                                } else {
+                                    div {
+                                        role: "listbox",
+                                        class: "space-y-1",
+                                        for (idx, entry) in results.iter().enumerate() {
+                                            {
+                                                let is_active = idx == clamped_idx;
+                                                let row_cls = if is_active {
+                                                    "flex w-full items-start gap-3 rounded-card-sm bg-muted px-3 py-2.5 text-left transition-colors focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-foreground"
+                                                } else {
+                                                    "flex w-full items-start gap-3 rounded-card-sm px-3 py-2.5 text-left transition-colors hover:bg-muted/60 focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-foreground"
+                                                };
+                                                let target_path = entry.path;
+                                                rsx! {
+                                                    button {
+                                                        key: "{entry.path}",
+                                                        r#type: "button",
+                                                        role: "option",
+                                                        aria_selected: "{is_active}",
+                                                        class: "{row_cls}",
+                                                        onmouseenter: move |_| active_idx.set(idx),
+                                                        onclick: move |_| navigate_to(target_path),
+                                                        FileText {
+                                                            class: "mt-0.5 h-4 w-4 shrink-0 text-foreground-alt",
+                                                            "aria-hidden": "true",
+                                                        }
                                                         div {
-                                                            class: "flex items-center justify-between gap-2",
-                                                            span {
-                                                                class: "truncate text-sm font-medium text-foreground",
-                                                                "{entry.title}"
+                                                            class: "min-w-0 flex-1",
+                                                            div {
+                                                                class: "flex items-center justify-between gap-2",
+                                                                span {
+                                                                    class: "truncate text-sm font-medium text-foreground",
+                                                                    "{entry.title}"
+                                                                }
+                                                                span {
+                                                                    class: "shrink-0 rounded-md border border-border-card bg-background px-1.5 py-0.5 text-[11px] font-medium text-foreground-alt",
+                                                                    "{entry.section}"
+                                                                }
                                                             }
-                                                            span {
-                                                                class: "shrink-0 rounded-md border border-border-card bg-background px-1.5 py-0.5 text-[11px] font-medium text-foreground-alt",
-                                                                "{entry.section}"
+                                                            p {
+                                                                class: "mt-0.5 truncate text-xs text-foreground-alt",
+                                                                "{entry.description}"
                                                             }
                                                         }
-                                                        p {
-                                                            class: "mt-0.5 truncate text-xs text-foreground-alt",
-                                                            "{entry.description}"
-                                                        }
+                                                        // Workaround for dioxus 0.8.0-alpha.3 markerless hydration anchor bug.
+                                                        {}
                                                     }
-                                                    // Workaround for dioxus 0.8.0-alpha.3 markerless hydration anchor bug.
-                                                    {()}
                                                 }
                                             }
                                         }
@@ -232,10 +228,10 @@ pub fn SearchDialog(open: Signal<bool>) -> Element {
                                 }
                             }
                         }
-                        ScrollAreaScrollbar {
-                            orientation: Orientation::Vertical,
+                        ScrollArea::Scrollbar {
+                            orientation: ScrollArea::Orientation::Vertical,
                             class: "flex w-2 touch-none select-none p-0.5 transition-colors",
-                            ScrollAreaThumb {
+                            ScrollArea::Thumb {
                                 class: "relative flex-1 rounded-full bg-dark-10 hover:bg-dark-40",
                             }
                         }

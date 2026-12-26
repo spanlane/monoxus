@@ -1,4 +1,4 @@
-use std::{cell::Cell, rc::Rc, time::Duration};
+use std::{cell::Cell, rc::Rc};
 
 use dioxus::{core::AttributeValue, prelude::*};
 use ui_sdk::agent::{ActionDescriptor, AgentHints, AgentSurface, ComponentSnapshot, SnapshotValue};
@@ -9,19 +9,21 @@ use monoxus_dom_foundation::{
         use_agent_bridge, use_agent_surface,
     },
     foundation::{
-        browser::{announce_polite, click_element_by_id, spawn_root_task},
+        browser::click_element_by_id,
         compose::{
             MergePropsConfig, merge_props, merge_props_with_config, push_attr_opt,
             push_event_handler,
         },
+        host::dom_host,
         keyboard::is_activation_key,
     },
 };
 
-pub use monoxus_core::button::{AsyncActionHandle, AsyncButtonAction, use_async_action};
+pub use monoxus_core::button::{
+    AsyncActionHandle, AsyncButtonAction, OptionalAsyncButtonAction,
+    PENDING_ANNOUNCEMENT_DELAY_MS, use_async_action, use_pending_announcement_with_host,
+};
 pub use ui_sdk::button::*;
-
-const PENDING_ANNOUNCEMENT_DELAY: Duration = Duration::from_millis(1000);
 
 #[derive(Clone)]
 struct AgentButtonIdCounter(Rc<Cell<u64>>);
@@ -82,8 +84,8 @@ pub struct ButtonProps {
     pub role: Option<String>,
     #[props(default)]
     pub on_press: Option<EventHandler<()>>,
-    #[props(default)]
-    pub on_action: Option<AsyncButtonAction>,
+    #[props(default, into)]
+    pub on_action: OptionalAsyncButtonAction,
     #[props(default)]
     pub on_click: Option<EventHandler<MouseEvent>>,
     #[props(default)]
@@ -109,60 +111,11 @@ pub fn Button(props: ButtonProps) -> Element {
     let is_blocked = disabled || effective_pending;
 
     // 1000ms delayed polite announcement while continuously pending (`S2-LD-09`).
-    let mut announce_armed = use_hook(|| CopyValue::new(false));
-    let mut announce_gen = use_hook(|| CopyValue::new(0_u64));
-    let mut announce_alive = use_hook(|| CopyValue::new(true));
-    let mut announce_msg_slot = use_hook(|| CopyValue::new(props.pending_announcement.clone()));
-    announce_msg_slot.set(props.pending_announcement.clone());
-
-    if effective_pending {
-        let already_armed = announce_armed.try_read().is_ok_and(|flag| *flag);
-        if !already_armed {
-            announce_armed.set(true);
-            let expected_gen = announce_gen
-                .try_write()
-                .map(|mut g| {
-                    *g = g.wrapping_add(1);
-                    *g
-                })
-                .unwrap_or(0);
-            if dioxus::core::Runtime::try_current().is_some() {
-                spawn_root_task(async move {
-                    futures_timer::Delay::new(PENDING_ANNOUNCEMENT_DELAY).await;
-                    let still_valid = announce_alive.try_read().is_ok_and(|a| *a)
-                        && announce_armed.try_read().is_ok_and(|armed| *armed)
-                        && announce_gen.try_read().is_ok_and(|g| *g == expected_gen);
-                    if still_valid {
-                        let custom = announce_msg_slot
-                            .try_read()
-                            .ok()
-                            .and_then(|slot| slot.clone());
-                        let message = custom.as_deref().unwrap_or("Loading");
-                        if !message.trim().is_empty() {
-                            announce_polite(message);
-                        }
-                    }
-                });
-            }
-        }
-    } else if announce_armed.try_read().is_ok_and(|flag| *flag) {
-        announce_armed.set(false);
-        if let Ok(mut g) = announce_gen.try_write() {
-            *g = g.wrapping_add(1);
-        }
-    }
-
-    use_drop(move || {
-        if let Ok(mut flag) = announce_alive.try_write() {
-            *flag = false;
-        }
-        if let Ok(mut armed) = announce_armed.try_write() {
-            *armed = false;
-        }
-        if let Ok(mut g) = announce_gen.try_write() {
-            *g = g.wrapping_add(1);
-        }
-    });
+    use_pending_announcement_with_host(
+        effective_pending,
+        props.pending_announcement.clone(),
+        dom_host(),
+    );
 
     // Allocate a stable DOM id only when inside <AgentProvider> and caller omitted `id`.
     // Counter retrieval and fallback slot hooks are hoisted unconditionally to uphold Rules of Hooks.
@@ -319,7 +272,7 @@ pub fn Button(props: ButtonProps) -> Element {
     } else {
         let on_press_cb = props.on_press;
         let on_click_cb = props.on_click;
-        let on_action_cb = props.on_action.clone();
+        let on_action_cb = props.on_action.clone().into_option();
         let action_for_click = internal_action;
         if on_press_cb.is_some() || on_click_cb.is_some() || on_action_cb.is_some() {
             push_event_handler(

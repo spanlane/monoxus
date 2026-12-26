@@ -72,11 +72,17 @@ pub fn ComboboxHiddenInput(props: ComboboxHiddenInputProps) -> Element {
 
     let disabled = props.disabled.unwrap_or_else(|| ctx.runtime.is_disabled());
     let required = props.required.unwrap_or_else(|| ctx.runtime.is_required());
+    let read_only = ctx.runtime.is_read_only();
     let form = props.form.or_else(|| ctx.runtime.form());
+    let autocomplete = ctx
+        .runtime
+        .auto_complete()
+        .or_else(|| Some(String::from("off")));
     let focus_target_id = Some(ctx.runtime.current_input_id());
     let reset_epoch = *ctx.runtime.state.reset_epoch.read();
 
-    if props.attributes.is_empty() && props.child.is_none() {
+    if props.attributes.is_empty() && props.child.is_none() && ctx.runtime.auto_complete().is_none()
+    {
         return match ctx.runtime.mode() {
             ComboboxMode::Single => {
                 let val = ctx.runtime.value().unwrap_or_default();
@@ -128,9 +134,9 @@ pub fn ComboboxHiddenInput(props: ComboboxHiddenInputProps) -> Element {
                 checked: None,
                 disabled,
                 required,
-                read_only: false,
+                read_only,
                 form,
-                autocomplete: Some(String::from("off")),
+                autocomplete: autocomplete.clone(),
             });
             let merged = build_hidden_input_attrs(attrs, on_focus, props.attributes);
             if let Some(child) = props.child {
@@ -161,9 +167,9 @@ pub fn ComboboxHiddenInput(props: ComboboxHiddenInputProps) -> Element {
                             checked: None,
                             disabled,
                             required,
-                            read_only: false,
+                            read_only,
                             form: form.clone(),
-                            autocomplete: Some(String::from("off")),
+                            autocomplete: autocomplete.clone(),
                         });
                         let merged =
                             build_hidden_input_attrs(attrs, on_focus, props.attributes.clone());

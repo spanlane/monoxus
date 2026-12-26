@@ -1,6 +1,6 @@
 use dioxus::prelude::*;
-use monoxus::select::{
-    SelectContent, SelectItem, SelectRoot, SelectTrigger, SelectValue, SelectViewport,
+use monoxus_dom_select::select::{
+    SelectList, SelectPopup, SelectPositioner, SelectItem, SelectRoot, SelectTrigger, SelectValue,
 };
 
 use super::shared::{BADGE_STYLE, ItemRow};
@@ -52,9 +52,10 @@ pub fn FormIntegrationSection() -> Element {
                             }
                             span { style: "color: #9333ea; font-size: 0.75rem;", "▼" }
                         }
-                        SelectContent {
+                        SelectPositioner {
+                        SelectPopup {
                             style: "z-index: 50; background: white; border: 1px solid #d8b4fe; border-radius: 0.375rem; box-shadow: 0 10px 15px -3px rgba(0,0,0,0.1); padding: 0.25rem; outline: none;",
-                            SelectViewport {
+                            SelectList {
                                 SelectItem {
                                     value: "starter".to_string(),
                                     text: "Starter ($0)".to_string(),
@@ -75,6 +76,7 @@ pub fn FormIntegrationSection() -> Element {
                                 }
                             }
                         }
+                    }
                     }
                 }
                 button {

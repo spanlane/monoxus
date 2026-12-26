@@ -7,10 +7,14 @@ use monoxus_dom_foundation::foundation::{
         collect_user_attrs, merge_attributes_with_part, merge_global_attributes, merge_props,
         push_attr_opt, push_bool_data_attr, push_event_handler,
     },
-    overlay::{AnyPopoverHandle, OverlayPayload, PopoverHandleProp, use_overlay_handle_version},
+    overlay::{
+        AnyPopoverHandle, OverlayPayload, PopoverHandleProp, is_modal_pointer_lock_active,
+        use_cancellable_delay, use_overlay_handle_version,
+    },
     shared::{data_disabled_attr, use_stable_id},
 };
-use crate::popover::components::PopoverContext;
+use ui_sdk::kernel::{ChangeContext, ChangeReason, ChangeSource};
+use crate::popover::{components::PopoverContext, types::PopoverStateRequest};
 
 #[derive(Props, Clone, PartialEq)]
 pub struct PopoverTriggerProps {
@@ -22,6 +26,12 @@ pub struct PopoverTriggerProps {
     pub style: Option<String>,
     #[props(default = false)]
     pub disabled: bool,
+    #[props(default = false)]
+    pub open_on_hover: bool,
+    #[props(default)]
+    pub delay: Option<u64>,
+    #[props(default)]
+    pub close_delay: Option<u64>,
     #[props(default, into)]
     pub handle: PopoverHandleProp,
     #[props(default)]
@@ -275,6 +285,9 @@ pub fn PopoverTrigger(props: PopoverTriggerProps) -> Element {
         class,
         style,
         disabled,
+        open_on_hover,
+        delay,
+        close_delay,
         handle,
         payload,
         on_click,
@@ -287,6 +300,8 @@ pub fn PopoverTrigger(props: PopoverTriggerProps) -> Element {
 
     let _handle_version = use_overlay_handle_version(handle.as_any());
     let stable_id = use_stable_id(None);
+    let detached_open_delay = use_cancellable_delay();
+    let detached_close_delay = use_cancellable_delay();
     let ctx = try_consume_context::<PopoverContext>();
     let runtime = ctx.as_ref().map(|c| c.runtime.read().clone());
     let inline_trigger = runtime.as_ref().map(|rt| rt.trigger());
@@ -313,24 +328,26 @@ pub fn PopoverTrigger(props: PopoverTriggerProps) -> Element {
         let mut prev = latest_inline_tid.borrow_mut();
         if prev.as_deref() != Some(trigger_id.as_str()) {
             if let Some(old) = prev.as_deref() {
-                rt.unregister_trigger_id(old);
+                rt.unregister_inline_trigger(old);
             }
             *prev = Some(trigger_id.clone());
         }
-        rt.register_trigger_id(&trigger_id);
+        rt.register_inline_trigger(&trigger_id);
     } else if let Some(old) = latest_inline_tid.borrow_mut().take()
         && let Some(ref rt) = runtime
     {
-        rt.unregister_trigger_id(&old);
+        rt.unregister_inline_trigger(&old);
     }
 
     let tid_for_inline_drop = Rc::clone(&latest_inline_tid);
     let runtime_for_drop = runtime.clone();
     use_drop(move || {
+        detached_open_delay.cancel();
+        detached_close_delay.cancel();
         if let Some(current) = tid_for_inline_drop.borrow_mut().take()
             && let Some(rt) = runtime_for_drop
         {
-            rt.unregister_trigger_id(&current);
+            rt.unregister_inline_trigger(&current);
         }
     });
 
@@ -372,41 +389,47 @@ pub fn PopoverTrigger(props: PopoverTriggerProps) -> Element {
     });
 
     let tabindex = (!disabled).then_some("0");
-    let (data_state, aria_expanded, aria_controls) = if let Some(any_handle) = handle.as_any() {
-        let opened_by_this = any_handle.is_opened_by_trigger(&trigger_id);
-        let controls = if opened_by_this {
-            inline_trigger
+    let (is_trigger_open, data_state, aria_expanded, aria_controls) =
+        if let Some(any_handle) = handle.as_any() {
+            let opened_by_this = any_handle.is_opened_by_trigger(&trigger_id);
+            let controls = if opened_by_this {
+                any_handle.attached_popup_id().or_else(|| {
+                    inline_trigger
+                        .as_ref()
+                        .and_then(|t| t.aria_controls().map(str::to_owned))
+                })
+            } else {
+                None
+            };
+            (
+                opened_by_this,
+                if opened_by_this { "open" } else { "closed" },
+                if opened_by_this { "true" } else { "false" },
+                controls,
+            )
+        } else {
+            let rt = runtime
                 .as_ref()
-                .and_then(|t| t.aria_controls().map(str::to_owned))
-        } else {
-            None
+                .expect("PopoverTrigger requires PopoverContext when `handle` is not provided");
+            let trigger = inline_trigger
+                .as_ref()
+                .expect("PopoverTrigger requires PopoverContext when `handle` is not provided");
+            let opened_by_this = rt.is_opened_by_inline_trigger(&trigger_id);
+            let ds = if opened_by_this { "open" } else { "closed" };
+            let ae = if opened_by_this { "true" } else { "false" };
+            let controls = if opened_by_this {
+                trigger.aria_controls().map(str::to_owned)
+            } else {
+                None
+            };
+            (opened_by_this, ds, ae, controls)
         };
-        (
-            if opened_by_this { "open" } else { "closed" },
-            if opened_by_this { "true" } else { "false" },
-            controls,
-        )
-    } else {
-        let trigger = inline_trigger
-            .as_ref()
-            .expect("PopoverTrigger requires PopoverContext when `handle` is not provided");
-        let ds = match trigger.data_state() {
-            monoxus_dom_foundation::foundation::state::DataState::Open => "open",
-            _ => "closed",
-        };
-        let ae = if trigger.aria_expanded() {
-            "true"
-        } else {
-            "false"
-        };
-        (ds, ae, trigger.aria_controls().map(str::to_owned))
-    };
 
     let handle_for_mount = handle.as_any().cloned();
     let tid_for_mount = trigger_id.clone();
     let mounted_slot_for_cb = Rc::clone(&mounted_slot);
-    let mut inline_mount_cb = if handle.is_none() {
-        runtime.as_ref().map(|rt| rt.mount_trigger())
+    let runtime_for_mount = if handle.is_none() {
+        runtime.clone()
     } else {
         None
     };
@@ -418,14 +441,37 @@ pub fn PopoverTrigger(props: PopoverTriggerProps) -> Element {
     };
 
     let handle_for_click = handle.as_any().cloned();
+    let runtime_for_click = runtime.clone();
     let tid_for_click = trigger_id.clone();
-    let mut inline_click_cb = if handle.is_none() {
-        runtime.as_ref().map(|rt| rt.trigger_click())
-    } else {
-        None
-    };
 
-    let mut base = Vec::with_capacity(13);
+    let force_pointer_events_auto = is_trigger_open
+        && (runtime
+            .as_ref()
+            .is_some_and(|rt| rt.lifecycle().is_modal() && rt.is_open())
+            || handle
+                .as_any()
+                .is_some_and(|h| h.is_open() && is_modal_pointer_lock_active()));
+
+    let hover_delay_ms = delay.unwrap_or(300);
+    let hover_close_delay_ms = close_delay.unwrap_or(0);
+    let handle_for_enter = handle.as_any().cloned();
+    let runtime_for_enter = runtime.clone();
+    let tid_for_enter = trigger_id.clone();
+    let handle_for_leave = handle.as_any().cloned();
+    let runtime_for_leave = runtime.clone();
+    let tid_for_leave = trigger_id.clone();
+
+    let opened_via_hover = runtime
+        .as_ref()
+        .cloned()
+        .or_else(|| {
+            handle
+                .as_any()
+                .and_then(crate::popover::runtime::lookup_detached_popover_runtime)
+        })
+        .is_some_and(|rt| rt.is_opened_via_hover());
+
+    let mut base = Vec::with_capacity(18);
     base.push(Attribute::new("id", trigger_id, None, false));
     base.push(Attribute::new("type", "button", None, false));
     if disabled {
@@ -436,7 +482,18 @@ pub fn PopoverTrigger(props: PopoverTriggerProps) -> Element {
     base.push(Attribute::new("aria-expanded", aria_expanded, None, false));
     push_attr_opt(&mut base, "aria-controls", aria_controls);
     base.push(Attribute::new("data-state", data_state, None, false));
+    push_bool_data_attr(&mut base, "data-open", is_trigger_open);
+    push_bool_data_attr(&mut base, "data-closed", !is_trigger_open);
+    push_bool_data_attr(&mut base, "data-popup-open", is_trigger_open);
+    push_bool_data_attr(
+        &mut base,
+        "data-pressed",
+        is_trigger_open && !opened_via_hover,
+    );
     push_bool_data_attr(&mut base, "data-disabled", disabled);
+    if force_pointer_events_auto {
+        base.push(Attribute::new("style", "pointer-events: auto;", None, false));
+    }
     push_event_handler(
         &mut base,
         "onmounted",
@@ -445,8 +502,8 @@ pub fn PopoverTrigger(props: PopoverTriggerProps) -> Element {
             *mounted_slot_for_cb.borrow_mut() = Some(data.clone());
             if let Some(ref h) = handle_for_mount {
                 h.update_trigger_mounted(&tid_for_mount, Some(data));
-            } else if let Some(ref mut cb) = inline_mount_cb {
-                cb(evt);
+            } else if let Some(ref rt) = runtime_for_mount {
+                rt.capture_inline_trigger(&tid_for_mount, data);
             }
         })),
     );
@@ -459,6 +516,114 @@ pub fn PopoverTrigger(props: PopoverTriggerProps) -> Element {
             }
         })),
     );
+    if open_on_hover {
+        push_event_handler(
+            &mut base,
+            "onpointerenter",
+            Some(EventHandler::new(move |evt: PointerEvent| {
+                if disabled || evt.pointer_type() == "touch" {
+                    return;
+                }
+                detached_close_delay.cancel();
+                let effective_rt = runtime_for_enter.clone().or_else(|| {
+                    handle_for_enter
+                        .as_ref()
+                        .and_then(crate::popover::runtime::lookup_detached_popover_runtime)
+                });
+                if let Some(ref rt) = effective_rt {
+                    let rt_open = rt.clone();
+                    let h_open = handle_for_enter.clone();
+                    let tid = tid_for_enter.clone();
+                    rt.schedule_hover_open_for_trigger(
+                        Some(tid.clone()),
+                        hover_delay_ms,
+                        hover_close_delay_ms,
+                        move || {
+                            if let Some(ref h) = h_open {
+                                h.activate_trigger(&tid, true);
+                            } else {
+                                let switched = rt_open.is_open()
+                                    && !rt_open.is_opened_by_inline_trigger(&tid);
+                                rt_open.activate_inline_trigger(&tid);
+                                let ctx =
+                                    ChangeContext::new(ChangeReason::Open, ChangeSource::Mouse);
+                                if switched {
+                                    rt_open.mark_trigger_open();
+                                    rt_open.notify_open_trigger_switch_with_context(ctx);
+                                } else {
+                                    rt_open
+                                        .request_state_with_context(PopoverStateRequest::Open, ctx);
+                                }
+                            }
+                        },
+                    );
+                } else if let Some(ref h) = handle_for_enter {
+                    let h_open = h.clone();
+                    let tid = tid_for_enter.clone();
+                    if hover_delay_ms == 0 {
+                        h_open.activate_trigger(&tid, true);
+                    } else {
+                        detached_open_delay.schedule(hover_delay_ms, move || {
+                            h_open.activate_trigger(&tid, true);
+                        });
+                    }
+                }
+            })),
+        );
+        push_event_handler(
+            &mut base,
+            "onpointerleave",
+            Some(EventHandler::new(move |evt: PointerEvent| {
+                if disabled || evt.pointer_type() == "touch" {
+                    return;
+                }
+                detached_open_delay.cancel();
+                let coords = evt.data().client_coordinates();
+                let exit_point =
+                    monoxus_dom_foundation::foundation::overlay::Point2D::new(coords.x, coords.y);
+                let effective_rt = runtime_for_leave.clone().or_else(|| {
+                    handle_for_leave
+                        .as_ref()
+                        .and_then(crate::popover::runtime::lookup_detached_popover_runtime)
+                });
+                if let Some(ref rt) = effective_rt {
+                    let rt_close = rt.clone();
+                    let h_close = handle_for_leave.clone();
+                    let tid = tid_for_leave.clone();
+                    rt.on_trigger_hover_leave(
+                        &tid,
+                        exit_point,
+                        hover_close_delay_ms,
+                        move || {
+                            if !rt_close.is_live_open() || !rt_close.is_opened_via_hover() {
+                                return;
+                            }
+                            rt_close.set_ignore_close_auto_focus(true);
+                            if let Some(ref h) = h_close {
+                                h.close();
+                            } else {
+                                rt_close.request_state_with_context(
+                                    PopoverStateRequest::Close,
+                                    ChangeContext::new(ChangeReason::Close, ChangeSource::Mouse),
+                                );
+                            }
+                        },
+                    );
+                } else if let Some(ref h) = handle_for_leave {
+                    let h_close = h.clone();
+                    if hover_close_delay_ms == 0 {
+                        detached_close_delay.schedule_next_frame(move || {
+                            h_close.close();
+                        });
+                    } else {
+                        detached_close_delay.schedule(hover_close_delay_ms, move || {
+                            h_close.close();
+                        });
+                    }
+                }
+            })),
+        );
+    }
     push_event_handler(
         &mut base,
         "onclick",
@@ -468,14 +633,53 @@ pub fn PopoverTrigger(props: PopoverTriggerProps) -> Element {
                 return;
             }
             if evt.default_action_enabled() {
+                detached_open_delay.cancel();
+                detached_close_delay.cancel();
+                let effective_rt = runtime_for_click.clone().or_else(|| {
+                    handle_for_click
+                        .as_ref()
+                        .and_then(crate::popover::runtime::lookup_detached_popover_runtime)
+                });
+                if let Some(ref rt) = effective_rt
+                    && rt.should_stick_and_promote_on_trigger_press(&tid_for_click)
+                {
+                    rt.mark_trigger_open();
+                    return;
+                }
+                if let Some(ref rt) = effective_rt {
+                    rt.cancel_hover_timers();
+                }
                 if let Some(ref h) = handle_for_click {
                     if h.is_opened_by_trigger(&tid_for_click) {
                         h.close();
                     } else {
+                        if let Some(ref rt) = effective_rt {
+                            rt.record_click_open(Some(&tid_for_click));
+                            rt.mark_trigger_open();
+                        }
                         h.activate_trigger(&tid_for_click, true);
                     }
-                } else if let Some(ref mut cb) = inline_click_cb {
-                    cb(evt);
+                } else if let Some(ref rt) = runtime_for_click {
+                    rt.set_opened_via_hover(false);
+                    if rt.is_open() && !rt.is_opened_by_inline_trigger(&tid_for_click) {
+                        rt.activate_inline_trigger(&tid_for_click);
+                        rt.record_click_open(Some(&tid_for_click));
+                        rt.mark_trigger_open();
+                        rt.notify_open_trigger_switch_with_context(ChangeContext::new(
+                            ChangeReason::Activation,
+                            ChangeSource::Mouse,
+                        ));
+                    } else {
+                        rt.activate_inline_trigger(&tid_for_click);
+                        if !rt.is_open() {
+                            rt.record_click_open(Some(&tid_for_click));
+                            rt.mark_trigger_open();
+                        }
+                        rt.request_state_with_context(
+                            PopoverStateRequest::Toggle,
+                            ChangeContext::new(ChangeReason::Activation, ChangeSource::Mouse),
+                        );
+                    }
                 }
             }
         })),

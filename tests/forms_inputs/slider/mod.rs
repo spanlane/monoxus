@@ -1,0 +1,3 @@
+mod base_ui_parts_and_collision_test;
+mod contracts_and_keyboard_test;
+mod lifecycle_and_controlled_test;

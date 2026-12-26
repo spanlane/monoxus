@@ -1,33 +1,19 @@
-use std::{borrow::Cow, cell::RefCell, rc::Rc};
+use std::{cell::RefCell, rc::Rc};
 
 use dioxus::prelude::*;
-use monoxus_core::field::try_use_field_context;
+use monoxus_core::{
+    calendar::use_unpinned_date_placeholder_hydration,
+    date_range_field::{
+        RangeFieldRuntimeInit, use_range_field_label_registration,
+        use_range_field_runtime_with_host,
+    },
+    field::try_use_field_context,
+};
 use ui_sdk::foundation::date_time::field_policy::{
-    DateFieldPolicy, FieldRangeEndpoint, FieldRangeRole, FieldSegmentItem, RangeFieldDefinition,
-    RangeFieldPolicy, RangeFieldRelationships, RangeFieldState,
+    DateFieldPolicy, FieldRangeEndpoint, FieldRangeRole, FieldSegmentItem, RangeFieldPolicy,
 };
 use ui_sdk::kernel::ChangeEvent;
 
-use monoxus_dom_foundation::{
-    agent::{
-        ActionDescriptor, AgentHints, AgentSurface, ComponentSnapshot, DispatchExecResult,
-        SnapshotValue, SurfaceMetaDefaults, use_agent_surface,
-    },
-    foundation::{
-        browser::{focus::use_composite_focus_out, local_today},
-        compose::{
-            collect_user_attrs, extract_aria_invalid_and_describedby, merge_props, push_attr_opt,
-            push_event_handler, resolve_invalid_and_describedby,
-        },
-        config::use_locale_context,
-        date_time::{
-            CalendarDate, CalendarLocale, ChronoRange, DateValue, DateValueRange,
-            EditableSegmentKind, FieldInvalidEvent, Granularity, HourCycle,
-        },
-        shared::{Direction, ScopeHandle, use_direction_context, use_stable_id},
-        state::{ControllableConfig, sync_signal, use_controllable_signal_config},
-    },
-};
 use crate::{
     calendar::runtime::{
         initial_deterministic_today, parse_agent_range_arg, range_snapshot_value,
@@ -43,9 +29,31 @@ use crate::{
         runtime::SegmentFieldUiPolicy,
     },
 };
+use monoxus_dom_foundation::{
+    agent::{
+        ActionDescriptor, AgentHints, AgentSurface, ComponentSnapshot, DispatchExecResult,
+        SnapshotValue, SurfaceMetaDefaults, use_agent_surface,
+    },
+    foundation::{
+        browser::focus::use_composite_focus_out,
+        compose::{
+            collect_user_attrs, extract_aria_invalid_and_describedby, merge_props, push_attr_opt,
+            push_event_handler, resolve_invalid_and_describedby,
+        },
+        config::use_locale_context,
+        date_time::{
+            CalendarDate, CalendarLocale, ChronoRange, DateValue, DateValueRange,
+            EditableSegmentKind, FieldInvalidEvent, Granularity, HourCycle, OptionalDateValue,
+            OptionalDateValueRange,
+        },
+        host::dom_host,
+        shared::Direction,
+        state::sync_signal,
+    },
+};
 
 use super::{
-    runtime::{RangeFieldContext, RangeFieldRuntime, use_range_field_context},
+    runtime::{RangeFieldRuntime, use_range_field_context},
     types::RangeFieldInputKind,
 };
 
@@ -97,8 +105,7 @@ pub(crate) struct RangeFieldRootSpec<P: RangeFieldPolicy + SegmentFieldUiPolicy>
     pub children: Element,
 }
 
-/// Initializes a [`RangeFieldRuntime<P>`], wires `B5`-compliant reactive prop/validate effects,
-/// and provides `RangeFieldContext<P>` for descendants.
+/// Initializes a [`RangeFieldRuntime<P>`] via `monoxus-core`'s host-neutral SSoT hook.
 pub(crate) fn use_range_field_runtime<P>(
     spec: &RangeFieldRootSpec<P>,
     initial_placeholder: P::Value,
@@ -106,248 +113,40 @@ pub(crate) fn use_range_field_runtime<P>(
 where
     P: RangeFieldPolicy + SegmentFieldUiPolicy,
 {
-    let field_ctx = try_use_field_context();
-    let effective_disabled = spec.disabled || field_ctx.is_some_and(|f| f.is_disabled());
-    let effective_read_only = spec.read_only || field_ctx.is_some_and(|f| f.is_read_only());
-    let effective_required = spec.required || field_ctx.is_some_and(|f| f.is_required());
-    let effective_invalid_override = spec
-        .is_invalid_override
-        .or_else(|| field_ctx.map(|f| f.is_invalid()));
-
-    let resolved_dir = use_direction_context(spec.dir);
-    let stable_id = use_stable_id(spec.id.clone().map(Cow::Owned)).into_owned();
-    let scope = use_hook(|| ScopeHandle::root(P::RANGE_SCOPE_PREFIX).child(stable_id.clone()));
-    let rels = use_hook(|| RangeFieldRelationships::new(scope.clone()));
-
-    let default_range = spec.default_value.unwrap_or_default();
-    let initial_start = spec
-        .start_value
-        .unwrap_or_else(|| spec.value.map_or(default_range.start, |v| v.start));
-    let initial_end = spec
-        .end_value
-        .unwrap_or_else(|| spec.value.map_or(default_range.end, |v| v.end));
-    let initial_value = ChronoRange {
-        start: initial_start,
-        end: initial_end,
+    let init = RangeFieldRuntimeInit::<P> {
+        id: spec.id.clone(),
+        value: spec.value,
+        default_value: spec.default_value,
+        on_value_change: spec.on_value_change,
+        on_value_change_details: spec.on_value_change_details,
+        start_value: spec.start_value,
+        on_start_value_change: spec.on_start_value_change,
+        on_start_value_change_details: spec.on_start_value_change_details,
+        end_value: spec.end_value,
+        on_end_value_change: spec.on_end_value_change,
+        on_end_value_change_details: spec.on_end_value_change_details,
+        placeholder: spec.placeholder,
+        has_explicit_default_placeholder: spec.has_explicit_default_placeholder,
+        on_placeholder_change: spec.on_placeholder_change,
+        on_placeholder_change_details: spec.on_placeholder_change_details,
+        granularity: spec.granularity,
+        hour_cycle: spec.hour_cycle,
+        locale: spec.locale.clone(),
+        hide_time_zone: spec.hide_time_zone,
+        min_value: spec.min_value,
+        max_value: spec.max_value,
+        disabled: spec.disabled,
+        read_only: spec.read_only,
+        required: spec.required,
+        read_only_segments: spec.read_only_segments.clone(),
+        is_date_unavailable: spec.is_date_unavailable,
+        validate: spec.validate,
+        on_invalid: spec.on_invalid,
+        error_message_id: spec.error_message_id.clone(),
+        dir: spec.dir,
+        is_invalid_override: spec.is_invalid_override,
     };
-
-    let value_ctl = use_controllable_signal_config(
-        ControllableConfig::new(spec.value, initial_value)
-            .with_explicit_default(spec.default_value.is_some())
-            .with_on_change(spec.on_value_change)
-            .with_on_change_details(spec.on_value_change_details)
-            .with_component(P::RANGE_COMPONENT_NAME)
-            .with_prop("value"),
-    );
-    let start_ctl = use_controllable_signal_config(
-        ControllableConfig::new(spec.start_value, initial_start)
-            .with_on_change(spec.on_start_value_change)
-            .with_on_change_details(spec.on_start_value_change_details)
-            .with_component(P::RANGE_COMPONENT_NAME)
-            .with_prop("start_value"),
-    );
-    let end_ctl = use_controllable_signal_config(
-        ControllableConfig::new(spec.end_value, initial_end)
-            .with_on_change(spec.on_end_value_change)
-            .with_on_change_details(spec.on_end_value_change_details)
-            .with_component(P::RANGE_COMPONENT_NAME)
-            .with_prop("end_value"),
-    );
-    let placeholder_ctl = use_controllable_signal_config(
-        ControllableConfig::new(spec.placeholder, initial_placeholder)
-            .with_explicit_default(spec.has_explicit_default_placeholder)
-            .with_on_change(spec.on_placeholder_change)
-            .with_on_change_details(spec.on_placeholder_change_details)
-            .with_component(P::RANGE_COMPONENT_NAME)
-            .with_prop("placeholder"),
-    );
-
-    let mut start_value = start_ctl.signal();
-    let mut end_value = end_ctl.signal();
-    let placeholder = placeholder_ctl.signal();
-
-    let def = RangeFieldDefinition::<P>::new()
-        .with_locale(spec.locale.clone())
-        .with_granularity(spec.granularity)
-        .with_hour_cycle(spec.hour_cycle)
-        .with_hide_time_zone(spec.hide_time_zone)
-        .with_min_value(spec.min_value)
-        .with_max_value(spec.max_value)
-        .with_disabled(effective_disabled)
-        .with_read_only(effective_read_only)
-        .with_required(effective_required)
-        .with_readonly_segments(spec.read_only_segments.clone())
-        .with_error_message_id(spec.error_message_id.clone())
-        .with_dir(resolved_dir);
-
-    let state = use_signal(|| {
-        let mut st = RangeFieldState::<P>::new(def.clone(), initial_value, initial_placeholder);
-        if let Some(inv) = effective_invalid_override {
-            st.set_external_invalid(inv);
-        }
-        st
-    });
-
-    let root_dom_id = use_signal(|| rels.root_id().to_string());
-    let custom_label_id = use_signal(|| None::<String>);
-    let last_invalid_reason = use_signal(|| None);
-    let trailing_trigger_id = use_signal(|| None::<String>);
-
-    let start_runtime = use_hook(|| Rc::new(RefCell::new(None)));
-    let end_runtime = use_hook(|| Rc::new(RefCell::new(None)));
-
-    // Freeze mount-time reset baseline (`use_hook`) from controlled-or-default.
-    let default_value = use_hook(|| CopyValue::new(initial_value));
-
-    let mut on_value_change = use_hook(|| CopyValue::new(spec.on_value_change));
-    on_value_change.set(spec.on_value_change);
-    let mut on_value_change_details = use_hook(|| CopyValue::new(spec.on_value_change_details));
-    on_value_change_details.set(spec.on_value_change_details);
-
-    let mut on_start_value_change = use_hook(|| CopyValue::new(spec.on_start_value_change));
-    on_start_value_change.set(spec.on_start_value_change);
-    let mut on_start_value_change_details =
-        use_hook(|| CopyValue::new(spec.on_start_value_change_details));
-    on_start_value_change_details.set(spec.on_start_value_change_details);
-
-    let mut on_end_value_change = use_hook(|| CopyValue::new(spec.on_end_value_change));
-    on_end_value_change.set(spec.on_end_value_change);
-    let mut on_end_value_change_details =
-        use_hook(|| CopyValue::new(spec.on_end_value_change_details));
-    on_end_value_change_details.set(spec.on_end_value_change_details);
-
-    let mut is_date_unavailable = use_hook(|| CopyValue::new(spec.is_date_unavailable));
-    is_date_unavailable.set(spec.is_date_unavailable);
-
-    let mut validate = use_hook(|| CopyValue::new(spec.validate));
-    validate.set(spec.validate);
-
-    let mut on_invalid = use_hook(|| CopyValue::new(spec.on_invalid));
-    on_invalid.set(spec.on_invalid);
-
-    let parent_focus_in = use_hook(|| CopyValue::new(None::<EventHandler<FocusEvent>>));
-    let parent_focus_out = use_hook(|| CopyValue::new(None::<EventHandler<FocusEvent>>));
-
-    let mut runtime = RangeFieldRuntime::<P> {
-        state,
-        rels,
-        root_dom_id,
-        start_value,
-        end_value,
-        placeholder,
-        custom_label_id,
-        last_invalid_reason,
-        trailing_trigger_id,
-        start_runtime,
-        end_runtime,
-        default_value,
-        value_ctl,
-        start_ctl,
-        end_ctl,
-        placeholder_ctl,
-        on_value_change,
-        on_value_change_details,
-        on_start_value_change,
-        on_start_value_change_details,
-        on_end_value_change,
-        on_end_value_change_details,
-        is_date_unavailable,
-        validate,
-        on_invalid,
-        parent_focus_in,
-        parent_focus_out,
-        field_label_id: use_signal(|| None),
-        mounted_internal_labels: use_signal(Vec::new),
-        host: monoxus_dom_foundation::foundation::host::dom_host(),
-    };
-
-    // Synchronous render-time reconciliation for external controlled props & invalid override.
-    {
-        let mut target_val = spec.value.unwrap_or_else(|| runtime.state.peek().value());
-        if let Some(s) = spec.start_value {
-            target_val.start = s;
-        }
-        if let Some(e) = spec.end_value {
-            target_val.end = e;
-        }
-        if runtime.state.peek().value() != target_val {
-            runtime.state.write().set_value(target_val);
-        }
-        if !start_ctl.is_controlled() && *start_value.peek() != target_val.start {
-            sync_signal(&mut start_value, target_val.start);
-        }
-        if !end_ctl.is_controlled() && *end_value.peek() != target_val.end {
-            sync_signal(&mut end_value, target_val.end);
-        }
-        if let Some(ph) = spec.placeholder
-            && runtime.state.peek().placeholder() != ph
-        {
-            runtime.state.write().set_placeholder(ph);
-        }
-        let ext_inv_now = effective_invalid_override.unwrap_or(false);
-        if runtime.state.peek().external_invalid() != ext_inv_now {
-            runtime.state.write().set_external_invalid(ext_inv_now);
-        }
-    }
-
-    let mut predicate_rev = use_signal(|| 0_u64);
-    let has_pred = spec.is_date_unavailable.is_some() || spec.validate.is_some();
-    let mut pred_initialized = use_hook(|| CopyValue::new(false));
-    let mut prev_had_pred = use_hook(|| CopyValue::new(has_pred));
-    if pred_initialized.try_read().is_ok_and(|init| *init) {
-        let had_pred = prev_had_pred.try_read().is_ok_and(|had| *had);
-        prev_had_pred.set(has_pred);
-        if has_pred || had_pred {
-            let next_rev = predicate_rev.try_peek().ok().map(|cur| cur.wrapping_add(1));
-            if let Some(next_rev) = next_rev {
-                sync_signal(&mut predicate_rev, next_rev);
-            }
-        }
-    } else {
-        pred_initialized.set(true);
-    }
-
-    // DEF-5C-09 & B5: Reconcile definition, predicates (`validate`, `is_date_unavailable`),
-    // controlled props, and validation inside guarded effects for BOTH DateRangeField and TimeRangeField.
-    use_effect(use_reactive(
-        (&def, &spec.is_date_unavailable, &spec.validate),
-        {
-            let mut rt = runtime.clone();
-            move |(next_def, _next_unavailable, _next_validate)| {
-                let _ = *predicate_rev.read();
-                if *rt.state.peek().def() != next_def {
-                    rt.state.write().sync_definition(next_def);
-                }
-                rt.sync_validation_and_notify();
-            }
-        },
-    ));
-
-    let eff_inv_bool = effective_invalid_override.unwrap_or(false);
-    use_effect(use_reactive(
-        (
-            &spec.value,
-            &spec.start_value,
-            &spec.end_value,
-            &spec.placeholder,
-            &eff_inv_bool,
-        ),
-        {
-            let mut rt = runtime.clone();
-            move |(ext_val, ext_start, ext_end, ext_ph, inv_override)| {
-                rt.reconcile_external_state(
-                    ext_val,
-                    ext_start,
-                    ext_end,
-                    ext_ph,
-                    Some(inv_override),
-                );
-            }
-        },
-    ));
-
-    use_context_provider(|| RangeFieldContext::<P>(runtime.clone()));
-    runtime
+    use_range_field_runtime_with_host::<P>(&init, initial_placeholder, dom_host())
 }
 
 /// Renders the root group container for a pre-initialized [`RangeFieldRuntime<P>`].
@@ -569,7 +368,7 @@ where
     let part_invalid = range_rt.is_part_invalid(spec.kind);
     let def = range_rt.state.read().def().clone();
     let part_default_value = range_rt.default_part_value(spec.kind);
-    let effective_label_id = range_rt.effective_label_id();
+    let effective_label_id = range_rt.effective_aria_labelledby();
     let initial_placeholder = *range_rt.placeholder.peek();
 
     let (part_value_sig, range_role, part_scope_id) = match spec.kind {
@@ -721,32 +520,7 @@ where
     P: RangeFieldPolicy + SegmentFieldUiPolicy,
 {
     let mut runtime = use_range_field_context::<P>();
-    let normalized_id = spec.id.clone().filter(|s| !s.is_empty());
-    let latest_label_id = use_hook(|| Rc::new(RefCell::new(normalized_id.clone())));
-    {
-        let mut prev = latest_label_id.borrow_mut();
-        if *prev != normalized_id {
-            if let Some(old) = prev.as_deref() {
-                runtime.unregister_custom_label_id(old);
-            }
-            *prev = normalized_id;
-        }
-    }
-    use_effect(use_reactive((&spec.id,), {
-        let mut rt = runtime.clone();
-        move |(custom_id,)| {
-            rt.register_custom_label_id(custom_id);
-        }
-    }));
-    {
-        let mut rt_drop = runtime.clone();
-        let latest_drop = Rc::clone(&latest_label_id);
-        use_drop(move || {
-            if let Some(id) = latest_drop.borrow().as_deref() {
-                rt_drop.unregister_custom_label_id(id);
-            }
-        });
-    }
+    use_range_field_label_registration::<P>(&mut runtime, &spec.id);
 
     let attrs = runtime.label_attrs(spec.id);
     let base_on_click = {
@@ -792,10 +566,10 @@ pub struct DateRangeFieldRootProps {
     pub class: Option<String>,
     #[props(default, into)]
     pub style: Option<String>,
-    #[props(default)]
-    pub value: Option<DateValueRange>,
-    #[props(default)]
-    pub default_value: Option<DateValueRange>,
+    #[props(default, into)]
+    pub value: OptionalDateValueRange,
+    #[props(default, into)]
+    pub default_value: OptionalDateValueRange,
     #[props(default)]
     pub on_value_change: Option<EventHandler<DateValueRange>>,
     #[props(default)]
@@ -812,10 +586,10 @@ pub struct DateRangeFieldRootProps {
     pub on_end_value_change: Option<EventHandler<Option<DateValue>>>,
     #[props(default)]
     pub on_end_value_change_details: Option<EventHandler<ChangeEvent<Option<DateValue>>>>,
-    #[props(default)]
-    pub placeholder: Option<DateValue>,
-    #[props(default)]
-    pub default_placeholder: Option<DateValue>,
+    #[props(default, into)]
+    pub placeholder: OptionalDateValue,
+    #[props(default, into)]
+    pub default_placeholder: OptionalDateValue,
     #[props(default)]
     pub today: Option<CalendarDate>,
     #[props(default)]
@@ -832,10 +606,10 @@ pub struct DateRangeFieldRootProps {
     pub locale: Option<CalendarLocale>,
     #[props(default = false)]
     pub hide_time_zone: bool,
-    #[props(default)]
-    pub min_value: Option<DateValue>,
-    #[props(default)]
-    pub max_value: Option<DateValue>,
+    #[props(default, into)]
+    pub min_value: OptionalDateValue,
+    #[props(default, into)]
+    pub max_value: OptionalDateValue,
     #[props(default = false)]
     pub disabled: bool,
     #[props(default = false)]
@@ -869,45 +643,47 @@ pub struct DateRangeFieldRootProps {
 /// Root group container (`<div role="group">`) for segmented date range fields.
 #[component]
 pub fn DateRangeFieldRoot(props: DateRangeFieldRootProps) -> Element {
+    let value = props.value.into_option();
+    let default_value = props.default_value.into_option();
+    let placeholder = props.placeholder.into_option();
+    let default_placeholder = props.default_placeholder.into_option();
+    let min_value = props.min_value.into_option();
+    let max_value = props.max_value.into_option();
+
     let resolved_locale = use_locale_context(props.locale);
     let pinned_today = use_today_context(props.today);
-    let default_range = props.default_value.unwrap_or_default();
+    let default_range = default_value.unwrap_or_default();
     let initial_start = props
         .start_value
-        .unwrap_or_else(|| props.value.map_or(default_range.start, |v| v.start));
+        .unwrap_or_else(|| value.map_or(default_range.start, |v| v.start));
     let initial_end = props
         .end_value
-        .unwrap_or_else(|| props.value.map_or(default_range.end, |v| v.end));
-    let has_explicit_default_placeholder = props.default_placeholder.is_some();
+        .unwrap_or_else(|| value.map_or(default_range.end, |v| v.end));
+    let has_explicit_default_placeholder = default_placeholder.is_some();
     let placeholder_was_unpinned = use_hook(|| {
-        props.placeholder.is_none()
-            && props.default_placeholder.is_none()
+        placeholder.is_none()
+            && default_placeholder.is_none()
             && initial_start.is_none()
             && initial_end.is_none()
     });
     let seed_today = initial_deterministic_today(pinned_today);
-    let initial_placeholder = props
-        .placeholder
-        .or(props.default_placeholder)
-        .unwrap_or_else(|| {
-            default_date_field_placeholder(
-                initial_start.or(initial_end),
-                props.granularity,
-                props.min_value,
-                props.max_value,
-                seed_today,
-            )
-        });
+    let initial_placeholder = placeholder.or(default_placeholder).unwrap_or_else(|| {
+        default_date_field_placeholder(
+            initial_start.or(initial_end),
+            props.granularity,
+            min_value,
+            max_value,
+            seed_today,
+        )
+    });
 
     let granularity = props.granularity;
-    let min_value = props.min_value;
-    let max_value = props.max_value;
     let spec = RangeFieldRootSpec {
         id: props.id,
         class: props.class,
         style: props.style,
-        value: props.value,
-        default_value: props.default_value,
+        value,
+        default_value,
         on_value_change: props.on_value_change,
         on_value_change_details: props.on_value_change_details,
         start_value: props.start_value,
@@ -916,7 +692,7 @@ pub fn DateRangeFieldRoot(props: DateRangeFieldRootProps) -> Element {
         end_value: props.end_value,
         on_end_value_change: props.on_end_value_change,
         on_end_value_change_details: props.on_end_value_change_details,
-        placeholder: props.placeholder,
+        placeholder,
         has_explicit_default_placeholder,
         on_placeholder_change: props.on_placeholder_change,
         on_placeholder_change_details: props.on_placeholder_change_details,
@@ -946,15 +722,13 @@ pub fn DateRangeFieldRoot(props: DateRangeFieldRootProps) -> Element {
 
     let runtime = use_range_field_runtime::<DateFieldPolicy>(&spec, initial_placeholder);
 
-    let mut hydrated_unpinned_placeholder = use_hook(|| CopyValue::new(false));
     {
         let mut rt = runtime.clone();
-        use_effect(use_reactive((&pinned_today,), move |(pinned,)| {
-            if pinned.is_none()
-                && placeholder_was_unpinned
-                && !hydrated_unpinned_placeholder.try_read().is_ok_and(|d| *d)
-            {
-                hydrated_unpinned_placeholder.set(true);
+        use_unpinned_date_placeholder_hydration(
+            dom_host(),
+            pinned_today,
+            placeholder_was_unpinned,
+            move |resolved_today| {
                 if !rt.placeholder_ctl.is_controlled()
                     && rt.state.peek().value().start.is_none()
                     && rt.state.peek().value().end.is_none()
@@ -965,15 +739,15 @@ pub fn DateRangeFieldRoot(props: DateRangeFieldRootProps) -> Element {
                         granularity,
                         min_value,
                         max_value,
-                        local_today(),
+                        resolved_today,
                     );
                     let mut ph_sig = rt.placeholder_ctl.signal();
                     sync_signal(&mut ph_sig, next_ph);
                     sync_signal(&mut rt.placeholder, next_ph);
                     rt.state.write().set_placeholder(next_ph);
                 }
-            }
-        }));
+            },
+        );
     }
 
     render_range_field_root_with_runtime::<DateFieldPolicy>(runtime, spec)

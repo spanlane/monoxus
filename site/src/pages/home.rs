@@ -1,8 +1,5 @@
 use dioxus::prelude::*;
-use dioxus_icons::lucide::{ChevronDown, ChevronRight, X};
-use monoxus::accordion::AccordionMode;
-use monoxus::foundation::overlay::PlacementSide;
-use monoxus::slider::SliderValue;
+use iconoxus::lucide::{ChevronDown, ChevronRight, X};
 use monoxus::{Accordion, Dialog, Slider, Switch, Tabs, Tooltip};
 
 use crate::components::{PageHead, SiteHeader};
@@ -15,7 +12,7 @@ pub fn Home() -> Element {
         PageHead {
             title: "Monoxus — Headless Primitives for Dioxus".to_string(),
             description: "Unstyled, WAI-ARIA compliant UI primitives for Dioxus built in Rust. Write your markup and state once—run identically across Web (WASM) and Blitz Native.".to_string(),
-            canonical_path: Some("/".to_string()),
+            canonical_path: "/".to_string(),
         }
         div {
             class: "min-h-screen bg-background text-foreground",
@@ -52,6 +49,11 @@ pub fn Home() -> Element {
                             to: Route::ComponentDocPage { slug: "button".to_string() },
                             class: "inline-flex h-11 items-center gap-2 rounded-input border border-border-input bg-background-alt px-5 text-sm font-medium text-foreground shadow-mini transition-colors hover:border-border-input-hover hover:bg-muted/50",
                             "View Components"
+                        }
+                        Link {
+                            to: Route::StorybooxusIndex {},
+                            class: "inline-flex h-11 items-center gap-2 rounded-input border border-border-input bg-background-alt px-5 text-sm font-medium text-foreground shadow-mini transition-colors hover:border-border-input-hover hover:bg-muted/50",
+                            "Storybooxus"
                         }
                     }
                 }
@@ -112,7 +114,7 @@ pub fn Home() -> Element {
                 }
             }
             // Workaround for dioxus 0.8.0-alpha.3 markerless hydration anchor bug.
-            {()}
+            {}
         }
     }
 }
@@ -138,21 +140,21 @@ fn AudioControlsCard() -> Element {
 
             div {
                 class: "my-6 space-y-5",
-                Slider::Root {
+                Slider {
                     min: 0.0,
                     max: 100.0,
                     step: 1.0,
-                    value: Some(SliderValue::Single(if muted() { 0.0 } else { gain() })),
+                    value: if muted() { 0.0 } else { gain() },
                     disabled: muted(),
                     on_value_change: move |val| {
-                        if let SliderValue::Single(v) = val {
+                        if let Slider::ThumbValue::Single(v) = val {
                             gain.set(v);
                         }
                     },
                     class: "relative flex h-6 w-full touch-none select-none items-center data-[disabled]:opacity-40",
                     Slider::Track {
                         class: "relative h-2 w-full grow overflow-hidden rounded-full bg-muted",
-                        Slider::Range {
+                        Slider::Indicator {
                             class: "absolute h-full rounded-full bg-dark",
                         }
                     }
@@ -166,8 +168,8 @@ fn AudioControlsCard() -> Element {
                 label {
                     class: "flex cursor-pointer items-center justify-between rounded-card-sm border border-border-card bg-muted/40 px-3 py-2.5",
                     span { class: "text-xs font-medium text-foreground", "Mute output" }
-                    Switch::Root {
-                        checked: Some(muted()),
+                    Switch {
+                        checked: muted(),
                         on_checked_change: move |next| muted.set(next),
                         class: "inline-flex h-5 w-9 shrink-0 cursor-pointer items-center rounded-full border border-border-input bg-muted p-0.5 transition-colors data-[state=checked]:bg-dark",
                         Switch::Thumb {
@@ -198,29 +200,29 @@ fn QuickSettingsCard() -> Element {
 
             div {
                 class: "my-5",
-                Tabs::Root {
-                    default_value: Some("web".to_string()),
+                Tabs {
+                    default_value: "web".to_string(),
                     class: "w-full",
                     Tabs::List {
                         class: "grid w-full grid-cols-2 rounded-button bg-muted p-1",
-                        Tabs::Trigger {
+                        Tabs::Tab {
                             value: "web".to_string(),
                             class: "rounded-[4px] py-1.5 text-xs font-medium text-foreground-alt transition-colors data-[state=active]:bg-background data-[state=active]:text-foreground data-[state=active]:shadow-mini",
                             "Web WASM"
                         }
-                        Tabs::Trigger {
+                        Tabs::Tab {
                             value: "native".to_string(),
                             class: "rounded-[4px] py-1.5 text-xs font-medium text-foreground-alt transition-colors data-[state=active]:bg-background data-[state=active]:text-foreground data-[state=active]:shadow-mini",
                             "Blitz Native"
                         }
                     }
-                    Tabs::Content {
+                    Tabs::Panel {
                         value: "web".to_string(),
                         class: "mt-3 rounded-card-sm border border-border-card bg-muted/30 p-3 text-xs leading-relaxed text-foreground-alt outline-hidden",
                         div { class: "font-mono font-semibold text-foreground", "wasm32-unknown-unknown" }
-                        p { class: "mt-1", "DOM observers, Floating UI positioning, and native browser focus restoration." }
+                        p { class: "mt-1", "DOM observers, floating-rs positioning, and native browser focus restoration." }
                     }
-                    Tabs::Content {
+                    Tabs::Panel {
                         value: "native".to_string(),
                         class: "mt-3 rounded-card-sm border border-border-card bg-muted/30 p-3 text-xs leading-relaxed text-foreground-alt outline-hidden",
                         div { class: "font-mono font-semibold text-foreground", "--features native" }
@@ -252,33 +254,35 @@ fn ModalTooltipCard() -> Element {
 
             div {
                 class: "my-6 flex flex-col items-center justify-center gap-3 rounded-card-sm border border-dashed border-border-input bg-muted/25 p-5",
-                Tooltip::Root {
+                Tooltip {
                     Tooltip::Trigger {
                         class: "rounded-button border border-border-input bg-background px-3 py-1.5 text-xs font-medium text-foreground-alt shadow-mini transition-colors hover:border-border-input-hover hover:text-foreground",
                         "Hover for hint"
                     }
                     Tooltip::Portal {
-                        Tooltip::Content {
-                            side: PlacementSide::Top,
+                        Tooltip::Positioner {
+                            side: Tooltip::Side::Top,
                             side_offset: 6.0,
-                            class: "relative z-50 origin-(--monoxus-tooltip-content-transform-origin) rounded-button border border-border-card bg-dark px-2.5 py-1 text-xs font-medium text-background shadow-popover transition-[scale,opacity] duration-150 ease-out data-[starting-style]:scale-95 data-[starting-style]:opacity-0 data-[ending-style]:scale-95 data-[ending-style]:opacity-0",
-                            "Keyboard focus & escape dismiss"
+                            Tooltip::Popup {
+                                class: "relative z-50 origin-(--transform-origin) rounded-button border border-border-card bg-dark px-2.5 py-1 text-xs font-medium text-background shadow-popover transition-[scale,opacity] duration-150 ease-out data-[starting-style]:scale-95 data-[starting-style]:opacity-0 data-[ending-style]:scale-95 data-[ending-style]:opacity-0",
+                                "Keyboard focus & escape dismiss"
+                            }
                         }
                     }
                 }
 
-                Dialog::Root {
-                    open: Some(modal_open()),
+                Dialog {
+                    open: modal_open(),
                     on_open_change: move |next| modal_open.set(next),
                     Dialog::Trigger {
                         class: "inline-flex h-9 items-center justify-center rounded-button bg-dark px-4 text-xs font-semibold text-background shadow-btn transition-all hover:opacity-90 active:scale-[0.98] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-foreground focus-visible:ring-offset-2 focus-visible:ring-offset-background",
                         "Open modal"
                     }
                     Dialog::Portal {
-                        Dialog::Overlay {
+                        Dialog::Backdrop {
                             class: "fixed inset-0 z-50 bg-black/50 backdrop-blur-[2px] transition-opacity duration-150 ease-out data-[starting-style]:opacity-0 data-[ending-style]:opacity-0",
                         }
-                        Dialog::Content {
+                        Dialog::Popup {
                             class: "fixed left-1/2 top-1/2 z-50 w-[min(92vw,26rem)] -translate-x-1/2 -translate-y-1/2 rounded-card border border-border-card bg-background p-6 shadow-popover outline-hidden transition-[scale,opacity] duration-150 ease-out data-[starting-style]:scale-95 data-[starting-style]:opacity-0 data-[ending-style]:scale-95 data-[ending-style]:opacity-0",
                             Dialog::Title {
                                 class: "pr-8 text-base font-semibold text-foreground",
@@ -326,9 +330,9 @@ fn FaqAccordionCard() -> Element {
 
             div {
                 class: "my-4",
-                Accordion::Root {
-                    mode: AccordionMode::Single { collapsible: true },
-                    default_value: Some("unstyled".to_string()),
+                Accordion {
+                    mode: Accordion::Mode::Single { collapsible: true },
+                    default_value: "unstyled".to_string(),
                     class: "w-full divide-y divide-border-card rounded-card-sm border border-border-card bg-background",
                     Accordion::Item {
                         value: "unstyled".to_string(),
@@ -344,8 +348,8 @@ fn FaqAccordionCard() -> Element {
                                 }
                             }
                         }
-                        Accordion::Content {
-                            class: "overflow-hidden text-xs leading-relaxed text-foreground-alt data-[state=open]:animate-accordion-down data-[state=closed]:animate-accordion-up",
+                        Accordion::Panel {
+                            class: "overflow-hidden h-(--monoxus-accordion-content-height) transition-[height] duration-200 ease-out data-[starting-style]:h-0 data-[ending-style]:h-0 text-xs leading-relaxed text-foreground-alt",
                             p { class: "pb-2.5", "No. Bring Tailwind v4, CSS modules, or plain stylesheets." }
                         }
                     }
@@ -363,8 +367,8 @@ fn FaqAccordionCard() -> Element {
                                 }
                             }
                         }
-                        Accordion::Content {
-                            class: "overflow-hidden text-xs leading-relaxed text-foreground-alt data-[state=open]:animate-accordion-down data-[state=closed]:animate-accordion-up",
+                        Accordion::Panel {
+                            class: "overflow-hidden h-(--monoxus-accordion-content-height) transition-[height] duration-200 ease-out data-[starting-style]:h-0 data-[ending-style]:h-0 text-xs leading-relaxed text-foreground-alt",
                             p { class: "pb-2.5", "Full WAI-ARIA roles, arrow navigation, and CSS height variables." }
                         }
                     }
@@ -373,7 +377,7 @@ fn FaqAccordionCard() -> Element {
 
             p {
                 class: "text-xs text-foreground-alt",
-                "Smooth height keyframes via --monoxus-accordion-content-height."
+                "Smooth height transitions via --monoxus-accordion-content-height."
             }
         }
     }

@@ -212,9 +212,11 @@ pub(crate) fn render_navigation_menu_content_impl(
     {
         let reg_ctx = ctx.clone();
         let unreg_ctx = ctx.clone();
-        use_overlay_branch_provider(
+        let branch_ctx = use_overlay_branch_provider();
+        monoxus_dom_foundation::foundation::overlay::bind_overlay_branch_callbacks(
+            &branch_ctx,
             move |branch: String| reg_ctx.register_branch(branch),
-            move |branch: String| unreg_ctx.unregister_branch(&branch),
+            move |branch: &str| unreg_ctx.unregister_branch(branch),
         );
     }
 

@@ -10,20 +10,27 @@ pub use ui_sdk::context_menu::types::{
 pub const CONTEXT_MENU_RADIX_COMPATIBILITY_PREFIX: &str = "radix-context-menu";
 pub const CONTEXT_MENU_RADIX_ANCHOR_LABEL: &str = "trigger";
 
-pub const CONTEXT_MENU_PARTS: [MenuPart; 20] = [
+pub const CONTEXT_MENU_PARTS: [MenuPart; 29] = [
     MenuPart::Root,
     MenuPart::Trigger,
     MenuPart::Portal,
+    MenuPart::Backdrop,
+    MenuPart::Positioner,
+    MenuPart::Popup,
     MenuPart::Content,
     MenuPart::ContentStatic,
     MenuPart::Group,
     MenuPart::GroupHeading,
+    MenuPart::GroupLabel,
     MenuPart::Label,
     MenuPart::Item,
+    MenuPart::LinkItem,
     MenuPart::CheckboxItem,
+    MenuPart::CheckboxItemIndicator,
     MenuPart::CheckboxGroup,
     MenuPart::RadioGroup,
     MenuPart::RadioItem,
+    MenuPart::RadioItemIndicator,
     MenuPart::ItemIndicator,
     MenuPart::Separator,
     MenuPart::Arrow,
@@ -31,4 +38,6 @@ pub const CONTEXT_MENU_PARTS: [MenuPart; 20] = [
     MenuPart::SubTrigger,
     MenuPart::SubContent,
     MenuPart::SubContentStatic,
+    MenuPart::SubmenuRoot,
+    MenuPart::SubmenuTrigger,
 ];

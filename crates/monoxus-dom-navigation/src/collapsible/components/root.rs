@@ -14,7 +14,8 @@ use crate::collapsible::{
     runtime::use_collapsible_runtime_controllable, state::Collapsible,
 };
 use monoxus_dom_foundation::foundation::{
-    compose::{collect_user_attrs, merge_props, push_bool_data_attr},
+    compose::{collect_user_attrs, merge_props, push_attr_opt, push_bool_data_attr},
+    overlay::TransitionStatus,
     shared::{ScopeHandle, use_stable_id},
     state::{ControllableConfig, sync_signal, use_controllable_signal_config},
 };
@@ -75,6 +76,7 @@ pub fn CollapsibleRoot(props: CollapsibleRootProps) -> Element {
 
     let content_id = use_signal(|| None);
     let content_mounted = use_signal(|| false);
+    let transition_status = use_signal(|| TransitionStatus::None);
 
     use_context_provider(|| CollapsibleContext {
         runtime: runtime_sig,
@@ -82,6 +84,7 @@ pub fn CollapsibleRoot(props: CollapsibleRootProps) -> Element {
         disabled: disabled_signal,
         content_id,
         content_mounted,
+        transition_status,
         on_open_change: props.on_open_change,
         relationships: relationships.clone(),
         trigger_ordinal_counter: Rc::new(Cell::new(0)),
@@ -168,7 +171,8 @@ pub fn CollapsibleRoot(props: CollapsibleRootProps) -> Element {
             })
         },
     );
-    let mut base = Vec::with_capacity(4);
+    let current_transition = *transition_status.read();
+    let mut base = Vec::with_capacity(8);
     base.push(Attribute::new("id", attrs.id().to_string(), None, false));
     base.push(Attribute::new(
         "data-state",
@@ -176,7 +180,19 @@ pub fn CollapsibleRoot(props: CollapsibleRootProps) -> Element {
         None,
         false,
     ));
+    push_attr_opt(&mut base, "data-open", attrs.data_open());
+    push_attr_opt(&mut base, "data-closed", attrs.data_closed());
     push_bool_data_attr(&mut base, "data-disabled", attrs.is_disabled());
+    push_attr_opt(
+        &mut base,
+        "data-starting-style",
+        current_transition.is_starting().then_some(""),
+    );
+    push_attr_opt(
+        &mut base,
+        "data-ending-style",
+        current_transition.is_ending().then_some(""),
+    );
 
     let user = collect_user_attrs(props.class, props.style, props.attributes);
     let merged = merge_props(base, user);

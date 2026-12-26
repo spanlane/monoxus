@@ -10,5 +10,7 @@ mod tests;
 pub use self::{components::*, runtime::*};
 
 pub use self::{
-    ProgressIndicatorProps as IndicatorProps, ProgressRoot as Root, ProgressRootProps as RootProps,
+    ProgressIndicatorProps as IndicatorProps, ProgressLabelProps as LabelProps,
+    ProgressRoot as Root, ProgressRootProps as RootProps, ProgressTrackProps as TrackProps,
+    ProgressValueProps as ValueProps,
 };

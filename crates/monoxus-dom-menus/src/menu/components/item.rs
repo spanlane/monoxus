@@ -10,8 +10,8 @@ use monoxus_dom_foundation::foundation::{
 };
 use crate::menu::{
     MENU_POINTER_SCROLL_GUARD_PX, MenuItemAttributes, MenuItemEntry, MenuItemKind, MenuKey,
-    MenuPart, MenuRootContext, MenuSelectEvent, MenuSurfaceContext, MenuSurfaceRuntime,
-    PressedItemSnapshot, extract_vnode_text, translate_menu_key,
+    MenuLinkItemAttributes, MenuPart, MenuRootContext, MenuSelectEvent, MenuSurfaceContext,
+    MenuSurfaceRuntime, PressedItemSnapshot, extract_vnode_text, translate_menu_key,
 };
 
 /// Shared DOM registration hook keeping `MenuSurfaceRuntime.items` synchronized.
@@ -53,7 +53,7 @@ pub fn is_descendant_owning_focus(item_id: &str) -> bool {
     doc.is_focus_within(item_id) && !is_element_focused_by_id(item_id)
 }
 
-/// Shared pointer/keyboard callbacks for leaf menu items (`Item`, `CheckboxItem`, `RadioItem`).
+/// Shared pointer/keyboard callbacks for leaf menu items (`Item`, `LinkItem`, `CheckboxItem`, `RadioItem`).
 #[derive(Clone)]
 pub struct LeafItemHandlers {
     pub on_pointer_down: EventHandler<PointerEvent>,
@@ -81,6 +81,7 @@ pub fn build_leaf_item_handlers(
     surface: MenuSurfaceRuntime,
     on_activate: Rc<dyn Fn(MenuSelectEvent)>,
 ) -> LeafItemHandlers {
+    let activate_root = root.clone();
     let activate = Rc::new(move || {
         if disabled {
             return;
@@ -88,10 +89,10 @@ pub fn build_leaf_item_handlers(
         let select_evt = MenuSelectEvent::empty();
         on_activate(select_evt.clone());
         if close_on_select && !select_evt.is_default_prevented() {
-            if let Some(bridge) = root.menubar_bridge.as_ref() {
+            if let Some(bridge) = activate_root.menubar_bridge.as_ref() {
                 (bridge.close_menubar)();
             } else {
-                root.close_menu_tree(true);
+                activate_root.close_menu_tree(true);
             }
         }
     });
@@ -156,8 +157,9 @@ pub fn build_leaf_item_handlers(
 
     let pm_id = id.clone();
     let pm_surface = surface.clone();
+    let pm_root = root.clone();
     let on_pointer_move = EventHandler::new(move |evt: PointerEvent| {
-        if disabled || evt.pointer_type() == "touch" {
+        if disabled || evt.pointer_type() == "touch" || !(pm_surface.open)() {
             return;
         }
         let coords = evt.data().client_coordinates();
@@ -166,18 +168,35 @@ pub fn build_leaf_item_handlers(
             return;
         }
         pm_surface.close_other_child_submenus(None);
-        if pm_surface.current_highlighted_id().as_deref() != Some(pm_id.as_str()) {
+        let highlight_on_hover = pm_surface
+            .highlight_item_on_hover
+            .try_read()
+            .ok()
+            .and_then(|g| *g)
+            .unwrap_or_else(|| pm_root.highlight_item_on_hover());
+        if highlight_on_hover
+            && pm_surface.current_highlighted_id().as_deref() != Some(pm_id.as_str())
+        {
             pm_surface.highlight_item(Some(pm_id.clone()), true, false);
         }
     });
 
     let pl_id = id.clone();
     let pl_surface = surface.clone();
+    let pl_root = root;
     let on_pointer_leave = EventHandler::new(move |evt: PointerEvent| {
-        if disabled || evt.pointer_type() == "touch" {
+        if disabled || evt.pointer_type() == "touch" || !(pl_surface.open)() {
             return;
         }
-        if pl_surface.current_highlighted_id().as_deref() == Some(pl_id.as_str()) {
+        let highlight_on_hover = pl_surface
+            .highlight_item_on_hover
+            .try_read()
+            .ok()
+            .and_then(|g| *g)
+            .unwrap_or_else(|| pl_root.highlight_item_on_hover());
+        if highlight_on_hover
+            && pl_surface.current_highlighted_id().as_deref() == Some(pl_id.as_str())
+        {
             pl_surface.highlight_item(None, true, false);
         }
     });
@@ -239,9 +258,15 @@ pub struct MenuItemProps {
     #[props(default = false)]
     pub disabled: bool,
     #[props(default, into)]
+    pub label: Option<String>,
+    #[props(default, into)]
     pub text_value: Option<String>,
-    #[props(default = true)]
-    pub close_on_select: bool,
+    #[props(default)]
+    pub close_on_click: Option<bool>,
+    #[props(default)]
+    pub close_on_select: Option<bool>,
+    #[props(default)]
+    pub on_click: Option<EventHandler<MouseEvent>>,
     #[props(default)]
     pub on_select: Option<EventHandler<MenuSelectEvent>>,
     #[props(default)]
@@ -251,34 +276,47 @@ pub struct MenuItemProps {
     pub children: Element,
 }
 
-/// Actionable item inside a menu (`role="menuitem"`, scroll-under-pointer guard, typeahead registration, `on_select`).
+/// Actionable item inside a menu (`role="menuitem"`, scroll-under-pointer guard, typeahead registration, `on_select`/`on_click`).
 #[component]
 pub fn MenuItem(props: MenuItemProps) -> Element {
     let root = use_context::<MenuRootContext>();
     let surface_ctx = use_context::<MenuSurfaceContext>();
     let surface = surface_ctx.surface;
     let id = use_stable_id(props.id.map(Into::into)).into_owned();
+    let effective_disabled = props.disabled || *surface.disabled.read();
+    let effective_close = props
+        .close_on_click
+        .or(props.close_on_select)
+        .unwrap_or(true);
+    let effective_label = props.label.or(props.text_value);
 
     use_menu_item_registration(
         &surface,
         &id,
-        props.text_value.clone(),
+        effective_label,
         &props.children,
-        props.disabled,
+        effective_disabled,
         MenuItemKind::Item,
     );
 
-    let highlighted =
-        !props.disabled && surface.current_highlighted_id().as_deref() == Some(id.as_str());
+    let highlighted = !effective_disabled
+        && surface.current_highlighted_id().as_deref() == Some(id.as_str());
+    let orientation = surface
+        .orientation
+        .try_read()
+        .ok()
+        .and_then(|g| *g)
+        .unwrap_or_else(|| root.orientation());
     let attrs =
-        MenuItemAttributes::from_parts(id.clone(), props.disabled, highlighted, root.variant);
+        MenuItemAttributes::from_parts(id.clone(), effective_disabled, highlighted, root.variant)
+            .with_orientation(orientation);
     let part_attr = MenuPart::Item.static_data_attr_name(root.variant);
 
     let on_select = props.on_select;
     let handlers = build_leaf_item_handlers(
         id,
-        props.disabled,
-        props.close_on_select,
+        effective_disabled,
+        effective_close,
         root,
         surface,
         Rc::new(move |evt| {
@@ -304,7 +342,10 @@ pub fn MenuItem(props: MenuItemProps) -> Element {
     base.push(Attribute::new(part_attr, "", None, false));
     push_leaf_item_handlers(&mut base, handlers);
 
-    let user = collect_user_attrs(props.class, props.style, props.attributes);
+    let mut user = collect_user_attrs(props.class, props.style, props.attributes);
+    if !effective_disabled {
+        push_event_handler::<MouseData>(&mut user, "onclick", props.on_click);
+    }
     let merged = merge_props(base, user);
 
     if let Some(child) = props.child {
@@ -313,6 +354,131 @@ pub fn MenuItem(props: MenuItemProps) -> Element {
 
     rsx! {
         div {
+            ..merged,
+            {props.children}
+        }
+    }
+}
+
+#[derive(Props, Clone, PartialEq)]
+pub struct MenuLinkItemProps {
+    #[props(default, into)]
+    pub id: Option<String>,
+    #[props(default, into)]
+    pub class: Option<String>,
+    #[props(default, into)]
+    pub style: Option<String>,
+    #[props(default, into)]
+    pub href: Option<String>,
+    #[props(default, into)]
+    pub target: Option<String>,
+    #[props(default, into)]
+    pub rel: Option<String>,
+    #[props(default = false)]
+    pub disabled: bool,
+    #[props(default, into)]
+    pub label: Option<String>,
+    #[props(default, into)]
+    pub text_value: Option<String>,
+    #[props(default)]
+    pub close_on_click: Option<bool>,
+    #[props(default)]
+    pub on_click: Option<EventHandler<MouseEvent>>,
+    #[props(default)]
+    pub on_select: Option<EventHandler<MenuSelectEvent>>,
+    #[props(default)]
+    pub child: Option<Callback<Vec<Attribute>, Element>>,
+    #[props(extends = GlobalAttributes)]
+    pub attributes: Vec<Attribute>,
+    pub children: Element,
+}
+
+/// Navigational link item inside a menu (`<a role="menuitem">`, `close_on_click` defaults to `false`).
+#[component]
+pub fn MenuLinkItem(props: MenuLinkItemProps) -> Element {
+    let root = use_context::<MenuRootContext>();
+    let surface_ctx = use_context::<MenuSurfaceContext>();
+    let surface = surface_ctx.surface;
+    let id = use_stable_id(props.id.map(Into::into)).into_owned();
+    let effective_disabled = props.disabled || *surface.disabled.read();
+    let effective_close = props
+        .close_on_click
+        .unwrap_or_else(|| MenuItemKind::Link.default_close_on_click());
+    let effective_label = props.label.or(props.text_value);
+
+    use_menu_item_registration(
+        &surface,
+        &id,
+        effective_label,
+        &props.children,
+        effective_disabled,
+        MenuItemKind::Link,
+    );
+
+    let highlighted = !effective_disabled
+        && surface.current_highlighted_id().as_deref() == Some(id.as_str());
+    let orientation = surface
+        .orientation
+        .try_read()
+        .ok()
+        .and_then(|g| *g)
+        .unwrap_or_else(|| root.orientation());
+    let attrs = MenuLinkItemAttributes::from_parts(
+        id.clone(),
+        effective_disabled,
+        highlighted,
+        root.variant,
+    )
+    .with_orientation(orientation);
+    let part_attr = MenuPart::LinkItem.static_data_attr_name(root.variant);
+
+    let on_select = props.on_select;
+    let handlers = build_leaf_item_handlers(
+        id,
+        effective_disabled,
+        effective_close,
+        root,
+        surface,
+        Rc::new(move |evt| {
+            if let Some(cb) = on_select.as_ref() {
+                cb.call(evt);
+            }
+        }),
+    );
+
+    let mut base = Vec::with_capacity(17);
+    base.push(Attribute::new("id", attrs.id, None, false));
+    if !effective_disabled {
+        push_attr_opt(&mut base, "href", props.href);
+    }
+    push_attr_opt(&mut base, "target", props.target);
+    push_attr_opt(&mut base, "rel", props.rel);
+    base.push(Attribute::new("role", attrs.role, None, false));
+    base.push(Attribute::new("tabindex", attrs.tabindex, None, false));
+    push_attr_opt(&mut base, "aria-disabled", attrs.aria_disabled);
+    push_attr_opt(&mut base, "data-disabled", attrs.data_disabled);
+    push_attr_opt(&mut base, "data-highlighted", attrs.data_highlighted);
+    base.push(Attribute::new(
+        "data-orientation",
+        attrs.data_orientation,
+        None,
+        false,
+    ));
+    base.push(Attribute::new(part_attr, "", None, false));
+    push_leaf_item_handlers(&mut base, handlers);
+
+    let mut user = collect_user_attrs(props.class, props.style, props.attributes);
+    if !effective_disabled {
+        push_event_handler::<MouseData>(&mut user, "onclick", props.on_click);
+    }
+    let merged = merge_props(base, user);
+
+    if let Some(child) = props.child {
+        return child.call(merged);
+    }
+
+    rsx! {
+        a {
             ..merged,
             {props.children}
         }

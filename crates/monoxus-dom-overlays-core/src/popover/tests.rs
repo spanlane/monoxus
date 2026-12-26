@@ -2,10 +2,10 @@ use std::{cell::RefCell, rc::Rc};
 
 use dioxus::{core::AttributeValue, prelude::*};
 
-use monoxus_dom_foundation::foundation::{compose::FloatingContentChildProps, shared::ScopeHandle};
+use monoxus_dom_foundation::foundation::shared::ScopeHandle;
 
 use super::{
-    components::{PopoverContent, PopoverRoot},
+    components::{PopoverPopup, PopoverPositioner, PopoverRoot},
     runtime::{popover_document_path_is_inside, popover_document_path_is_outside},
     state::Popover,
     types::PopoverScrollLockPolicy,
@@ -50,9 +50,11 @@ fn NonModalDefaultScrollLockScenario() -> Element {
             id: "non-modal-default-sl",
             default_open: true,
             modal: false,
-            PopoverContent {
-                id: "non-modal-default-sl-content",
-                "Default non-modal content"
+            PopoverPositioner {
+                PopoverPopup {
+                    id: "non-modal-default-sl-content",
+                    "Default non-modal content"
+                }
             }
         }
     }
@@ -65,10 +67,12 @@ fn NonModalExplicitScrollLockScenario() -> Element {
             id: "non-modal-explicit-sl",
             default_open: true,
             modal: false,
-            PopoverContent {
-                id: "non-modal-explicit-sl-content",
-                scroll_lock: Some(PopoverScrollLockPolicy::enabled()),
-                "Scroll-locked non-modal content"
+            PopoverPositioner {
+                PopoverPopup {
+                    id: "non-modal-explicit-sl-content",
+                    scroll_lock: Some(PopoverScrollLockPolicy::enabled()),
+                    "Scroll-locked non-modal content"
+                }
             }
         }
     }
@@ -131,9 +135,8 @@ impl PartialEq for MeasuringStyleProbeProps {
 #[component]
 fn MeasuringStyleProbeScenario(props: MeasuringStyleProbeProps) -> Element {
     let slot = Rc::clone(&props.captured_attrs);
-    let child = Callback::new(move |child_props: FloatingContentChildProps| {
-        let recorded = child_props
-            .props
+    let child = Callback::new(move |attrs: Vec<Attribute>| {
+        let recorded = attrs
             .iter()
             .map(|attr| {
                 let text = match &attr.value {
@@ -146,9 +149,9 @@ fn MeasuringStyleProbeScenario(props: MeasuringStyleProbeProps) -> Element {
         *slot.borrow_mut() = recorded;
         rsx! {
             div {
-                ..child_props.wrapper_props,
-                div {
-                    ..child_props.props,
+                ..attrs,
+                PopoverPopup {
+                    id: "measuring-style-probe-content",
                     "Measuring probe"
                 }
             }
@@ -160,18 +163,17 @@ fn MeasuringStyleProbeScenario(props: MeasuringStyleProbeProps) -> Element {
             id: "measuring-style-probe",
             default_open: true,
             modal: false,
-            PopoverContent {
-                id: "measuring-style-probe-content",
+            PopoverPositioner {
+                id: "measuring-style-probe-positioner",
                 style: "color: red;",
                 child,
-                "Measuring probe"
             }
         }
     }
 }
 
 #[test]
-fn popover_content_suppresses_animation_while_measuring() {
+fn popover_positioner_marks_instant_measuring_before_ready() {
     let captured_attrs = Rc::new(RefCell::new(Vec::new()));
     let mut dom = VirtualDom::new_with_props(
         MeasuringStyleProbeScenario,
@@ -181,41 +183,13 @@ fn popover_content_suppresses_animation_while_measuring() {
     );
     dom.rebuild_in_place();
     let attrs = captured_attrs.borrow();
-    let style_idx = attrs
+    let data_instant = attrs
         .iter()
-        .position(|(ns, name, _)| ns.is_none() && *name == "style")
-        .expect("PopoverContent must emit un-namespaced user style attribute");
-    let raw_style = attrs[style_idx].2.as_deref().unwrap_or_default();
-    assert!(
-        raw_style.contains("pointer-events: none;"),
-        "Measuring PopoverContent must emit explicit pointer-events: none; in un-namespaced style (flipped to auto on Ready), got: {raw_style}"
+        .find_map(|(ns, name, val)| (ns.is_none() && *name == "data-instant").then(|| val.clone()))
+        .flatten();
+    assert_eq!(
+        data_instant.as_deref(),
+        Some("measuring"),
+        "Measuring PopoverPositioner must emit data-instant=\"measuring\", got: {attrs:?}"
     );
-    #[cfg(target_arch = "wasm32")]
-    {
-        assert!(
-            !raw_style.contains("opacity: 0") && !raw_style.contains("animation-name: none"),
-            "Measuring opacity/animation-name must not be concatenated into un-namespaced style attribute on wasm32 (Web sticky-style bug), got: {raw_style}"
-        );
-        for (prop, expected) in [("animation-name", "none"), ("opacity", "0")] {
-            let idx = attrs
-                .iter()
-                .position(|(ns, name, val)| {
-                    *ns == Some("style") && *name == prop && val.as_deref() == Some(expected)
-                })
-                .unwrap_or_else(|| {
-                    panic!("Measuring PopoverContent must emit namespaced Some(\"style\") {prop}={expected}, got: {attrs:?}")
-                });
-            assert!(
-                idx > style_idx,
-                "Namespaced Some(\"style\") {prop} must be emitted after un-namespaced style ({idx} <= {style_idx})"
-            );
-        }
-    }
-    #[cfg(not(target_arch = "wasm32"))]
-    {
-        assert!(
-            raw_style.contains("animation-name: none;") && raw_style.contains("opacity: 0;"),
-            "Measuring PopoverContent on Native must emit animation-name: none; and opacity: 0; in un-namespaced style so Blitz flush_style_attribute preserves them on Frame 0 and clears them on Frame 1, got: {raw_style}"
-        );
-    }
 }

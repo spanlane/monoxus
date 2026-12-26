@@ -190,11 +190,13 @@ mod tests {
         let trigger = state.trigger_attrs(false);
         assert_eq!(trigger.part_attr, "data-monoxus-context-menu-trigger");
         assert_eq!(trigger.style, "-webkit-touch-callout: none;");
+        assert_eq!(trigger.data_popup_open(), Some(""));
+        assert_eq!(trigger.data_pressed(), Some(""));
         assert_eq!(
             state.content_attrs().part_attr,
             "data-monoxus-context-menu-content"
         );
-        assert_eq!(CONTEXT_MENU_PARTS.len(), 20);
+        assert_eq!(CONTEXT_MENU_PARTS.len(), 29);
         assert_eq!(
             CONTEXT_MENU_RADIX_COMPATIBILITY_PREFIX,
             "radix-context-menu"

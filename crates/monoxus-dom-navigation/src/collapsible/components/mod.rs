@@ -1,9 +1,9 @@
-pub mod content;
+pub mod panel;
 pub mod root;
 pub mod trigger;
 
 pub use self::{
-    content::{CollapsibleContent, CollapsibleContentProps},
+    panel::{CollapsiblePanel, CollapsiblePanelProps},
     root::{CollapsibleRoot, CollapsibleRootProps},
     trigger::{CollapsibleTrigger, CollapsibleTriggerProps},
 };
@@ -12,6 +12,7 @@ use std::cell::Cell;
 use std::rc::Rc;
 
 use dioxus::prelude::*;
+use monoxus_dom_foundation::foundation::overlay::TransitionStatus;
 
 use super::{relationships::CollapsibleRelationships, runtime::CollapsibleRuntime};
 
@@ -22,6 +23,7 @@ pub struct CollapsibleContext {
     pub disabled: Signal<bool>,
     pub content_id: Signal<Option<String>>,
     pub content_mounted: Signal<bool>,
+    pub transition_status: Signal<TransitionStatus>,
     pub on_open_change: Option<EventHandler<bool>>,
     pub relationships: CollapsibleRelationships,
     pub trigger_ordinal_counter: Rc<Cell<usize>>,

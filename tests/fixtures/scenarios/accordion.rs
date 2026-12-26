@@ -1,10 +1,10 @@
 use dioxus::prelude::*;
-use monoxus::{
+use monoxus::foundation::shared::ScopeHandle;
+use monoxus_dom_navigation::{
     accordion::{
         Accordion, AccordionDirection, AccordionMode, AccordionOrientation, use_accordion_runtime,
     },
     collapsible::{Collapsible, use_collapsible_runtime},
-    foundation::shared::ScopeHandle,
 };
 
 #[allow(dead_code)]

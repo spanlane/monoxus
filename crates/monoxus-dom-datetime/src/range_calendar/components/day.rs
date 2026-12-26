@@ -112,10 +112,13 @@ pub fn RangeCalendarDay(props: RangeCalendarDayProps) -> Element {
     let base_on_key_down = use_hook(|| {
         let mut rt = runtime.clone();
         EventHandler::new(move |evt: KeyboardEvent| {
+            if is_ime_composing_key(&evt) {
+                return;
+            }
             let current = *slot.read();
             let key = evt.key();
 
-            if key == Key::Named(NamedKey::Escape) && !is_ime_composing_key(&evt) {
+            if key == Key::Named(NamedKey::Escape) {
                 if evt.default_action_enabled() && rt.handle_escape() {
                     evt.prevent_default();
                     evt.stop_propagation();

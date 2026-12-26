@@ -1,17 +1,19 @@
 pub mod arrow;
+pub mod backdrop;
 pub mod checkbox;
-pub mod content;
-pub mod content_static;
 pub mod group;
-pub mod indicator;
 pub mod item;
-pub mod label;
+pub mod popup;
 pub mod portal;
+pub mod positioner;
 pub mod radio;
+pub mod root;
 pub mod separator;
 pub mod sub;
+pub mod trigger;
+pub mod viewport;
 
 pub use self::{
-    arrow::*, checkbox::*, content::*, content_static::*, group::*, indicator::*, item::*,
-    label::*, portal::*, radio::*, separator::*, sub::*,
+    arrow::*, backdrop::*, checkbox::*, group::*, item::*, popup::*, portal::*, positioner::*,
+    radio::*, root::*, separator::*, sub::*, trigger::*, viewport::*,
 };

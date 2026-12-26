@@ -1,10 +1,7 @@
-use std::{
-    borrow::Cow,
-    cell::{Cell, RefCell},
-    rc::Rc,
-};
+use std::{borrow::Cow, cell::Cell, rc::Rc};
 
 use dioxus::prelude::*;
+use monoxus_core::tooltip::use_tooltip_handle_attachment;
 use ui_sdk::kernel::{ChangeContext, ChangeEvent, ChangeReason, ChangeSource};
 
 use monoxus_dom_foundation::agent::{
@@ -12,15 +9,17 @@ use monoxus_dom_foundation::agent::{
     SnapshotValue, SurfaceMetaDefaults, cancel_current_agent_action, use_agent_surface,
 };
 use monoxus_dom_foundation::foundation::{
-    overlay::{AnyTooltipHandle, TooltipHandleProp, use_overlay_handle_version},
+    host::dom_host,
+    overlay::{TooltipHandleProp, use_overlay_handle_version},
     shared::{ScopeHandle, use_stable_id},
-    state::{ControllableConfig, use_controllable_signal_config},
+    state::{ControllableConfig, sync_signal, use_controllable_signal_config},
 };
 use crate::tooltip::{
     components::{TooltipProviderContext, TooltipRootContext},
     relationships::TooltipRelationships,
     runtime::{use_tooltip_provider_runtime, use_tooltip_runtime_with_ctl},
     state::{Tooltip, TooltipProvider as TooltipProviderDef},
+    types::TooltipTrackCursorAxis,
 };
 
 #[derive(Props, Clone, PartialEq)]
@@ -46,9 +45,17 @@ pub struct TooltipRootProps {
     #[props(default)]
     pub disable_hoverable_content: Option<bool>,
     #[props(default)]
+    pub disable_hoverable_popup: Option<bool>,
+    #[props(default)]
     pub close_on_trigger_click: Option<bool>,
     #[props(default)]
     pub ignore_non_keyboard_focus: Option<bool>,
+    #[props(default)]
+    pub track_cursor_axis: TooltipTrackCursorAxis,
+    #[props(default, into)]
+    pub trigger_id: Option<String>,
+    #[props(default, into)]
+    pub default_trigger_id: Option<String>,
     #[props(default, into)]
     pub handle: TooltipHandleProp,
     #[props(default)]
@@ -81,8 +88,13 @@ pub fn TooltipRoot(props: TooltipRootProps) -> Element {
     let root_id = relationships.root_id().to_owned();
 
     let _handle_version = use_overlay_handle_version(props.handle.as_any());
+    let mut handle_sig = use_signal(|| props.handle.as_any().cloned());
+    sync_signal(&mut handle_sig, props.handle.as_any().cloned());
 
     let parent_provider_ctx = try_consume_context::<TooltipProviderContext>();
+    let effective_disable_hoverable = props
+        .disable_hoverable_popup
+        .or(props.disable_hoverable_content);
 
     let fallback_scope = ScopeHandle::root("tooltip")
         .child(format!("{}-fallback-provider", relationships.root_id()));
@@ -93,7 +105,7 @@ pub fn TooltipRoot(props: TooltipRootProps) -> Element {
     if let Some(skip) = props.skip_delay_duration {
         fallback_provider_def = fallback_provider_def.with_skip_delay_duration_ms(skip);
     }
-    if let Some(dhc) = props.disable_hoverable_content {
+    if let Some(dhc) = effective_disable_hoverable {
         fallback_provider_def = fallback_provider_def.with_disable_hoverable_content(dhc);
     }
     if let Some(cotc) = props.close_on_trigger_click {
@@ -110,73 +122,32 @@ pub fn TooltipRoot(props: TooltipRootProps) -> Element {
         Some(ctx) => ctx.runtime.read().with_overrides(
             props.delay_duration,
             props.skip_delay_duration,
-            props.disable_hoverable_content,
+            effective_disable_hoverable,
             props.close_on_trigger_click,
             props.ignore_non_keyboard_focus,
         ),
         None => fallback_provider_runtime,
     };
 
-    let attached_handle: Rc<RefCell<Option<(AnyTooltipHandle, String)>>> =
-        use_hook(|| Rc::new(RefCell::new(None)));
-    {
-        let mut slot = attached_handle.borrow_mut();
-        let needs_rebind = match (&*slot, props.handle.as_any()) {
-            (Some((prev, prev_rid)), Some(next)) => prev != next || prev_rid != &root_id,
-            (Some(_), None) | (None, Some(_)) => true,
-            (None, None) => false,
-        };
-        if needs_rebind {
-            if let Some((prev, prev_rid)) = slot.take() {
-                prev.detach_root(&prev_rid);
-            }
-            if let Some(next) = props.handle.as_any() {
-                let reader_ctl = open_ctl;
-                let setter_ctl = open_ctl;
-                let disabled_for_handle = disabled_slot;
-                next.attach_root(
-                    root_id.clone(),
-                    Rc::new(move || {
-                        if disabled_for_handle.try_read().is_ok_and(|d| *d) {
-                            false
-                        } else {
-                            reader_ctl.try_peek_cloned().unwrap_or(false)
-                        }
-                    }),
-                    Rc::new(move |next_open| {
-                        if next_open && disabled_for_handle.try_read().is_ok_and(|d| *d) {
-                            return;
-                        }
-                        setter_ctl.set_with_context(
-                            next_open,
-                            ChangeContext::new(
-                                ChangeReason::Programmatic,
-                                ChangeSource::Programmatic,
-                            ),
-                        );
-                    }),
-                );
-                *slot = Some((next.clone(), root_id.clone()));
-            }
-        }
-    }
-    let attached_for_drop = Rc::clone(&attached_handle);
-    use_drop(move || {
-        if let Some((prev, prev_rid)) = attached_for_drop.borrow_mut().take() {
-            prev.detach_root(&prev_rid);
-        }
-    });
-
     let is_open = if props.disabled {
         false
     } else {
         open_signal()
     };
-    if let Some(any_handle) = props.handle.as_any() {
-        any_handle.sync_open_state_for_root(&root_id, is_open);
-    }
+    let handle_attachment = use_tooltip_handle_attachment(
+        dom_host().lane_id(),
+        props.handle.as_any().cloned(),
+        root_id.clone(),
+        is_open,
+        props.disabled,
+        open_ctl,
+    );
 
-    let handle_active_trigger_id = props.handle.as_any().and_then(|h| h.active_trigger_id());
+    let handle_active_trigger_id = props
+        .trigger_id
+        .clone()
+        .filter(|tid| !tid.is_empty())
+        .or_else(|| props.handle.as_any().and_then(|h| h.active_trigger_id()));
     let handle_active_trigger_mounted = props
         .handle
         .as_any()
@@ -199,15 +170,21 @@ pub fn TooltipRoot(props: TooltipRootProps) -> Element {
     }
     prev_open.set(is_open);
 
-    let tooltip =
+    let mut tooltip =
         Tooltip::new(scope, is_open).with_provider(effective_provider_runtime.provider().clone());
-
-    let prov_for_agent = effective_provider_runtime.clone();
     let handle_trigger_ids = props
         .handle
         .as_any()
         .map(|h| h.registered_trigger_ids())
         .unwrap_or_default();
+    for tid in &handle_trigger_ids {
+        tooltip
+            .lifecycle_mut()
+            .dismiss_layer_mut()
+            .register_branch(tid.clone());
+    }
+
+    let prov_for_agent = effective_provider_runtime.clone();
     let runtime = use_tooltip_runtime_with_ctl(
         tooltip,
         Some(effective_provider_runtime),
@@ -217,9 +194,16 @@ pub fn TooltipRoot(props: TooltipRootProps) -> Element {
         handle_active_trigger_id,
         handle_active_trigger_mounted,
         handle_trigger_ids,
+        props.track_cursor_axis,
     );
     let mut runtime_sig = use_signal(|| runtime.clone());
     runtime_sig.set(runtime.clone());
+
+    handle_attachment.sync_runtime(
+        &runtime,
+        props.trigger_id.as_deref(),
+        props.default_trigger_id.as_deref(),
+    );
 
     {
         let rt_for_disabled = runtime.clone();
@@ -294,6 +278,7 @@ pub fn TooltipRoot(props: TooltipRootProps) -> Element {
         open: open_signal,
         on_open_change: props.on_open_change,
         relationships: relationships.clone(),
+        handle: handle_sig,
     });
     use_context_provider(|| runtime.floating_tooltip_context());
 

@@ -67,6 +67,16 @@ pub struct SelectRootProps {
     pub id: Option<String>,
     #[props(default)]
     pub mode: SelectMode,
+    #[props(default = false)]
+    pub multiple: bool,
+    #[props(default = true)]
+    pub modal: bool,
+    #[props(default = false)]
+    pub read_only: bool,
+    #[props(default = true)]
+    pub highlight_item_on_hover: bool,
+    #[props(default)]
+    pub on_item_highlighted: Option<EventHandler<Option<String>>>,
     #[props(default, into)]
     pub value: Option<String>,
     #[props(default, into)]
@@ -125,6 +135,11 @@ pub fn SelectRoot(props: SelectRootProps) -> Element {
     let SelectRootProps {
         id,
         mode,
+        multiple,
+        modal,
+        read_only,
+        highlight_item_on_hover,
+        on_item_highlighted,
         value,
         default_value,
         values,
@@ -154,10 +169,11 @@ pub fn SelectRoot(props: SelectRootProps) -> Element {
     } = props;
 
     let field_ctx = try_use_field_context();
+    let effective_mode = if multiple { SelectMode::Multiple } else { mode };
     let effective_name = name.clone().or_else(|| field_ctx.and_then(|f| f.name()));
     let effective_disabled = disabled || field_ctx.is_some_and(|f| f.is_disabled());
     let effective_required = required || field_ctx.is_some_and(|f| f.is_required());
-    let effective_read_only = field_ctx.is_some_and(|f| f.is_read_only());
+    let effective_read_only = read_only || field_ctx.is_some_and(|f| f.is_read_only());
 
     let root_invalid_override = invalid;
     let effective_root_invalid = root_invalid_override
@@ -197,7 +213,7 @@ pub fn SelectRoot(props: SelectRootProps) -> Element {
     let current_open = open_ctl.get();
 
     let mut select_def = Select::new(ScopeHandle::root("select").child(scope_id))
-        .with_mode(mode)
+        .with_mode(effective_mode)
         .with_allow_deselect(allow_deselect)
         .with_value_controlled(is_value_controlled)
         .with_values_controlled(is_values_controlled)
@@ -236,6 +252,10 @@ pub fn SelectRoot(props: SelectRootProps) -> Element {
     );
     runtime.set_root_invalid_override(root_invalid_override);
     runtime.set_invalid(effective_root_invalid);
+    runtime.set_modal(modal);
+    runtime.set_read_only(effective_read_only);
+    runtime.set_highlight_item_on_hover(highlight_item_on_hover);
+    runtime.set_on_item_highlighted(on_item_highlighted);
 
     let (handle_focus_in, handle_focus_out) = use_composite_focus_out(
         vec![runtime.current_trigger_id(), runtime.current_content_id()],
@@ -262,7 +282,7 @@ pub fn SelectRoot(props: SelectRootProps) -> Element {
                 .with_field("open", SnapshotValue::Bool(is_open))
                 .with_field("read_only", SnapshotValue::Bool(effective_read_only))
                 .with_items(item_list);
-            match mode {
+            match effective_mode {
                 SelectMode::Single => {
                     let cur = rt.state.value.try_peek().ok().and_then(|g| g.clone());
                     snap = snap.with_field(
@@ -338,7 +358,7 @@ pub fn SelectRoot(props: SelectRootProps) -> Element {
                         }
                         let outcome = match dispatch.args.get("value") {
                             Some(SnapshotValue::Text(v)) => {
-                                if dispatch.action == "set" && mode == SelectMode::Single {
+                                if dispatch.action == "set" && effective_mode == SelectMode::Single {
                                     agent_rt.propose_single_value_with_context(
                                         Some(v.clone()),
                                         dispatch.ctx,
@@ -347,7 +367,7 @@ pub fn SelectRoot(props: SelectRootProps) -> Element {
                                     agent_rt.select_item_with_context(v, dispatch.ctx)
                                 }
                             }
-                            Some(SnapshotValue::Null) => match mode {
+                            Some(SnapshotValue::Null) => match effective_mode {
                                 SelectMode::Single => {
                                     agent_rt.propose_single_value_with_context(None, dispatch.ctx)
                                 }
@@ -380,7 +400,7 @@ pub fn SelectRoot(props: SelectRootProps) -> Element {
                         if effective_read_only {
                             return DispatchExecResult::ok().with_host_error("select is read-only");
                         }
-                        let outcome = match mode {
+                        let outcome = match effective_mode {
                             SelectMode::Single => {
                                 agent_rt.propose_single_value_with_context(None, dispatch.ctx)
                             }
@@ -472,7 +492,17 @@ pub fn SelectTrigger(props: SelectTriggerProps) -> Element {
     let field_ctx = try_use_field_context();
     let control_ctx = try_use_field_control_context();
 
-    let explicit_id = id.filter(|s| !s.trim().is_empty());
+    let attr_explicit_id = attributes.iter().find_map(|attr| {
+        if attr.namespace.is_none() && attr.name == "id" {
+            match &attr.value {
+                AttributeValue::Text(text) if !text.trim().is_empty() => Some(text.clone()),
+                _ => None,
+            }
+        } else {
+            None
+        }
+    });
+    let explicit_id = id.filter(|s| !s.trim().is_empty()).or(attr_explicit_id);
     let resolved_trigger_id = if let Some(ref explicit) = explicit_id {
         if let Some(ctrl_ctx) = control_ctx {
             if !ctrl_ctx.is_explicit_id_locked() {
@@ -529,7 +559,7 @@ pub fn SelectTrigger(props: SelectTriggerProps) -> Element {
     } else {
         field_ctx.and_then(|f| f.aria_labelledby())
     };
-    let field_read_only = field_ctx.is_some_and(|f| f.is_read_only());
+    let field_read_only = ctx.runtime.is_read_only() || field_ctx.is_some_and(|f| f.is_read_only());
 
     let fallback_invalid = ctx
         .runtime
@@ -547,6 +577,7 @@ pub fn SelectTrigger(props: SelectTriggerProps) -> Element {
     let effective_labelledby = aria_labelledby
         .filter(|s| !s.trim().is_empty())
         .or(attr_labelledby)
+        .or_else(|| ctx.runtime.trigger_label_id())
         .or(field_labelledby);
 
     let mut on_blur_slot = use_hook(|| CopyValue::new(on_blur));
@@ -573,10 +604,14 @@ pub fn SelectTrigger(props: SelectTriggerProps) -> Element {
     let aria_labelledby_val = attrs.aria_labelledby().map(str::to_owned);
     let data_state_str = attrs.data_state_str();
     let data_invalid = attrs.data_invalid();
-    let data_placeholder_str = attrs.data_placeholder_str();
+    let data_placeholder_attr = attrs.data_placeholder_attr();
+    let data_popup_open = attrs.data_popup_open();
+    let data_popup_side = attrs.data_popup_side();
+    let data_pressed = attrs.data_pressed();
+    let data_required = attrs.data_required();
     let tabindex_str = if is_dis { "-1" } else { "0" };
 
-    let mut base = Vec::with_capacity(24);
+    let mut base = Vec::with_capacity(28);
     base.push(Attribute::new("type", "button", None, false));
     base.push(Attribute::new("id", trigger_id, None, false));
     base.push(Attribute::new("role", role_str, None, false));
@@ -598,15 +633,17 @@ pub fn SelectTrigger(props: SelectTriggerProps) -> Element {
         base.push(Attribute::new("disabled", true, None, false));
     }
     base.push(Attribute::new("data-state", data_state_str, None, false));
+    push_attr_opt(&mut base, "data-popup-open", data_popup_open);
+    push_attr_opt(&mut base, "data-popup-side", data_popup_side);
+    push_attr_opt(&mut base, "data-pressed", data_pressed);
     push_bool_data_attr(&mut base, "data-disabled", is_dis);
     push_attr_opt(&mut base, "data-invalid", data_invalid);
+    push_attr_opt(&mut base, "data-required", data_required);
     push_bool_data_attr(&mut base, "data-readonly", field_read_only);
-    base.push(Attribute::new(
-        "data-placeholder",
-        data_placeholder_str,
-        None,
-        false,
-    ));
+    push_attr_opt(&mut base, "data-placeholder", data_placeholder_attr);
+    if ctx.runtime.is_open() && ctx.runtime.is_modal() {
+        base.push(Attribute::new("style", "pointer-events: auto;", None, false));
+    }
 
     push_event_handler(
         &mut base,
@@ -635,6 +672,9 @@ pub fn SelectTrigger(props: SelectTriggerProps) -> Element {
                     let coords = evt.client_coordinates();
                     runtime.set_trigger_opened_on_pointer_down(true);
                     runtime.set_trigger_pointer_down_pos(Some((coords.x, coords.y)));
+                    if !runtime.is_open() {
+                        runtime.mark_trigger_open();
+                    }
                     runtime.open_dropdown();
                 } else {
                     runtime.set_trigger_opened_on_pointer_down(false);
@@ -674,6 +714,9 @@ pub fn SelectTrigger(props: SelectTriggerProps) -> Element {
                 if runtime.take_trigger_opened_on_pointer_down() {
                     runtime.clear_trigger_pointer_down_pos();
                     return;
+                }
+                if !runtime.is_open() {
+                    runtime.mark_trigger_open();
                 }
                 runtime.toggle_open();
             }
@@ -812,25 +855,25 @@ pub fn SelectValue(props: SelectValueProps) -> Element {
 
     let text_content = match ctx.runtime.select().mode() {
         SelectMode::Single => {
-            if let Some(v) = ctx.runtime.value() {
-                if v.is_empty() {
-                    String::new()
-                } else {
-                    ctx.runtime
-                        .item_label(&v)
-                        .filter(|l| !l.is_empty() && l != &v)
-                        .unwrap_or_else(|| humanize_label(&v))
-                }
+            let current_val = ctx.runtime.value();
+            if let Some(v) =
+                super::state::effective_selected_value(SelectMode::Single, current_val.as_deref(), &[])
+            {
+                ctx.runtime
+                    .item_label(&v)
+                    .filter(|l| !l.is_empty() && l != &v)
+                    .unwrap_or_else(|| humanize_label(&v))
             } else {
                 String::new()
             }
         }
         SelectMode::Multiple => {
             let vals = ctx.runtime.values();
-            if vals.is_empty() {
+            if super::state::is_placeholder_value(SelectMode::Multiple, None, &vals) {
                 String::new()
             } else {
                 vals.iter()
+                    .filter(|v| !v.is_empty())
                     .map(|v| {
                         ctx.runtime
                             .item_label(v)
@@ -876,12 +919,7 @@ pub fn SelectValue(props: SelectValueProps) -> Element {
 
     let mut base = Vec::with_capacity(2);
     base.push(Attribute::new("id", resolved_value_id, None, false));
-    base.push(Attribute::new(
-        "data-placeholder",
-        if is_empty { "true" } else { "false" },
-        None,
-        false,
-    ));
+    push_attr_opt(&mut base, "data-placeholder", is_empty.then_some("true"));
 
     let user = collect_user_attrs(class, style, attributes);
     let merged = merge_props(base, user);
@@ -933,9 +971,12 @@ pub fn SelectIcon(props: SelectIconProps) -> Element {
         attributes,
         children,
     } = props;
-    let mut base = Vec::with_capacity(2);
+    let select_ctx = try_use_context::<SelectContext>();
+    let is_open = select_ctx.is_some_and(|ctx| ctx.runtime.is_open());
+    let mut base = Vec::with_capacity(3);
     push_attr_opt(&mut base, "id", id);
     base.push(Attribute::new("aria-hidden", "true", None, false));
+    push_bool_data_attr(&mut base, "data-popup-open", is_open);
 
     let user = collect_user_attrs(class, style, attributes);
     let merged = merge_props(base, user);

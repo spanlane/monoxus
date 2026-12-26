@@ -14,8 +14,9 @@ use ui_sdk::{
 
 use monoxus_dom_foundation::foundation::{
     browser::{
-        DocumentPointerStreamGuard, WatcherGuard, start_document_pointer_stream,
-        start_document_pointer_up_observer, try_release_pointer_capture, try_set_pointer_capture,
+        DocumentPointerStreamGuard, ResizeObserverBox, WatcherGuard, start_document_pointer_stream,
+        start_document_pointer_up_observer, start_resize_monitor, try_release_pointer_capture,
+        try_set_pointer_capture,
     },
     compose::{
         MergePropsConfig, collect_user_attrs, merge_props_with_config, push_attr_opt,
@@ -27,6 +28,7 @@ use monoxus_dom_foundation::foundation::{
 use super::super::{
     context::{
         DrawerContext, DrawerViewportContext, try_use_drawer_portal_context,
+        try_use_drawer_virtual_keyboard_context,
     },
     gesture::{
         GestureArbitrationOutcome, GestureArbitrationState, should_ignore_swipe_for_text_selection,
@@ -204,6 +206,7 @@ pub fn DrawerViewport(props: DrawerViewportProps) -> Element {
 
     let ctx = use_context::<DrawerContext>();
     let portal_ctx = try_use_drawer_portal_context();
+    let vkb_ctx = try_use_drawer_virtual_keyboard_context();
     let effective_keep =
         keep_mounted || portal_ctx.is_some_and(|p| *p.keep_mounted.read());
 
@@ -251,6 +254,7 @@ pub fn DrawerViewport(props: DrawerViewportProps) -> Element {
     let doc_move_guard = use_hook(|| Rc::new(RefCell::new(DocumentPointerStreamGuard::noop())));
     let doc_up_guard = use_hook(|| Rc::new(RefCell::new(WatcherGuard::noop())));
     let touch_move_guard = use_hook(|| Rc::new(RefCell::new(WatcherGuard::noop())));
+    let resize_guard = use_hook(|| Rc::new(RefCell::new(WatcherGuard::noop())));
 
     let stop_doc_drag_guards = {
         let move_g = Rc::clone(&doc_move_guard);
@@ -351,12 +355,67 @@ pub fn DrawerViewport(props: DrawerViewportProps) -> Element {
         ));
     }
 
+    // Synchronously measure the viewport container extent and observe resizes so scoped
+    // `Drawer::Viewport` containers stay accurate without being clobbered by window size.
+    {
+        let resize_guard_eff = Rc::clone(&resize_guard);
+        let runtime_sig_resize = ctx.runtime;
+        use_effect(use_reactive(
+            (&should_render, &viewport_id),
+            move |(rendered, vid)| {
+                let prev = std::mem::replace(
+                    &mut *resize_guard_eff.borrow_mut(),
+                    WatcherGuard::noop(),
+                );
+                prev.stop();
+                let rt = runtime_sig_resize.peek().clone();
+                if !rendered || vid.is_empty() {
+                    rt.clear_measured_viewport_extent_px();
+                    return;
+                }
+                if let Some(doc) = oxidase::dom::Document::current()
+                    && let Some(el) = doc.element_by_id(&vid)
+                    && let Some(rect) = el.offset_rect()
+                {
+                    let extent = if rt.direction().is_vertical() {
+                        rect.height
+                    } else {
+                        rect.width
+                    };
+                    if extent.is_finite() && extent > 0.0 {
+                        rt.set_measured_viewport_extent_px(extent);
+                    }
+                }
+                let vid_cb = vid.clone();
+                let next_guard =
+                    start_resize_monitor(&vid, ResizeObserverBox::BorderBox, move |size| {
+                        let rt_cb = runtime_sig_resize.peek().clone();
+                        let (h, w) = oxidase::dom::Document::current()
+                            .and_then(|doc| doc.element_by_id(&vid_cb))
+                            .and_then(|el| el.offset_rect())
+                            .map(|r| (r.height, r.width))
+                            .unwrap_or((size.height, size.width));
+                        let extent = if rt_cb.direction().is_vertical() {
+                            h
+                        } else {
+                            w
+                        };
+                        if extent.is_finite() && extent > 0.0 {
+                            rt_cb.set_measured_viewport_extent_px(extent);
+                        }
+                    });
+                *resize_guard_eff.borrow_mut() = next_guard;
+            },
+        ));
+    }
+
     // Cleanup on drop.
     {
         let vid_for_drop = Rc::clone(&latest_vid);
         let rt_for_drop = runtime.clone();
         let stop_for_drop = stop_doc_drag_guards.clone();
         let touch_guard_drop = Rc::clone(&touch_move_guard);
+        let resize_guard_drop = Rc::clone(&resize_guard);
         use_drop(move || {
             stop_for_drop();
             let prev_touch = std::mem::replace(
@@ -364,6 +423,12 @@ pub fn DrawerViewport(props: DrawerViewportProps) -> Element {
                 WatcherGuard::noop(),
             );
             prev_touch.stop();
+            let prev_resize = std::mem::replace(
+                &mut *resize_guard_drop.borrow_mut(),
+                WatcherGuard::noop(),
+            );
+            prev_resize.stop();
+            rt_for_drop.clear_measured_viewport_extent_px();
             rt_for_drop.unregister_viewport_id(&vid_for_drop.borrow());
         });
     }
@@ -378,7 +443,7 @@ pub fn DrawerViewport(props: DrawerViewportProps) -> Element {
         .as_deref()
         .is_some_and(|s| s.contains("pointer-events:"));
 
-    let mut base = Vec::with_capacity(14);
+    let mut base = Vec::with_capacity(15);
     base.push(Attribute::new("id", viewport_id.clone(), None, false));
     if !is_open || is_closed_state || !runtime.is_modal() {
         base.push(Attribute::new("style", "pointer-events: none;", None, false));
@@ -400,6 +465,11 @@ pub fn DrawerViewport(props: DrawerViewportProps) -> Element {
     );
     push_attr_opt(&mut base, "data-nested", viewport_attrs.data_nested());
     push_attr_opt(&mut base, "data-modal", viewport_attrs.data_modal());
+    push_attr_opt(
+        &mut base,
+        "data-virtual-keyboard",
+        vkb_ctx.is_some_and(|v| v.enabled).then_some(""),
+    );
     if !force_mount && runtime.is_popup_hidden() {
         base.push(Attribute::new("hidden", true, None, false));
     }
@@ -465,6 +535,7 @@ pub fn DrawerViewport(props: DrawerViewportProps) -> Element {
             }
 
             let coords = data.client_coordinates();
+            let popup_id = rt.popup_element_id();
             let Some(arb_state) = GestureArbitrationState::from_pointer_down(
                 &data,
                 coords.x,
@@ -472,11 +543,16 @@ pub fn DrawerViewport(props: DrawerViewportProps) -> Element {
                 Some(pid),
                 is_touch,
                 &vid_for_down,
+                &popup_id,
                 rt.swipe_direction(),
             ) else {
                 *arb_for_down.borrow_mut() = None;
                 return;
             };
+
+            if !is_touch && !arb_state.is_interactive_target {
+                evt.prevent_default();
+            }
 
             *arb_for_down.borrow_mut() = Some(arb_state);
             let _ = rt.begin_pending_drag(coords.x, coords.y, Some(pid), is_touch);
@@ -492,6 +568,11 @@ pub fn DrawerViewport(props: DrawerViewportProps) -> Element {
                 return;
             }
             if rt.nested_open_count_peek() > 0 {
+                let pid = oxidase::dom::extract_pointer_id(&evt.data());
+                let captured_pid = rt.active_drag_pointer_id().or(Some(pid));
+                let vp_el = oxidase::dom::Document::current()
+                    .and_then(|doc| doc.element_by_id(&vid_for_move));
+                try_release_pointer_capture(Some(&evt), vp_el.as_ref(), captured_pid);
                 rt.cancel_drag();
                 *arb_for_move.borrow_mut() = None;
                 stop_for_move();
@@ -500,31 +581,87 @@ pub fn DrawerViewport(props: DrawerViewportProps) -> Element {
             let data = evt.data();
             let coords = data.client_coordinates();
             let pid = oxidase::dom::extract_pointer_id(&data);
+            let is_touch = data.pointer_type() == "touch";
 
-            let outcome = {
-                let mut guard = arb_for_move.borrow_mut();
-                match guard.as_mut() {
-                    Some(state) => {
-                        if let Some(expected) = state.pointer_id
-                            && expected != pid
-                        {
-                            return;
+            let mut end_after_move = false;
+            if !is_touch {
+                let held = data.held_buttons();
+                let has_primary = held.contains(dioxus::html::input_data::MouseButton::Primary);
+                let mut cancel_non_primary = false;
+                let mut finish_inactive_released = false;
+                let mut pointer_mismatch = false;
+
+                if let Some(state) = arb_for_move.borrow_mut().as_mut() {
+                    if let Some(expected) = state.pointer_id
+                        && expected != pid
+                    {
+                        pointer_mismatch = true;
+                    } else if !state.is_touch {
+                        if has_primary {
+                            state.saw_primary_buttons_on_move = true;
+                        } else if !held.is_empty() {
+                            cancel_non_primary = true;
+                        } else if state.saw_primary_buttons_on_move {
+                            if !rt.is_dragging() {
+                                finish_inactive_released = true;
+                            } else {
+                                end_after_move = true;
+                            }
                         }
-                        state.arbitrate_move(coords.x, coords.y, rt.swipe_direction(), true)
                     }
-                    None => GestureArbitrationOutcome::AllowSwipe,
                 }
-            };
 
-            match outcome {
-                GestureArbitrationOutcome::Yield => {
+                if pointer_mismatch {
+                    return;
+                }
+                if cancel_non_primary || finish_inactive_released {
+                    let captured_pid = rt.active_drag_pointer_id().or(Some(pid));
+                    let vp_el = oxidase::dom::Document::current()
+                        .and_then(|doc| doc.element_by_id(&vid_for_move));
+                    try_release_pointer_capture(Some(&evt), vp_el.as_ref(), captured_pid);
                     rt.cancel_drag();
                     *arb_for_move.borrow_mut() = None;
                     stop_for_move();
+                    if let Some(parent) = ctx.parent_nesting {
+                        parent.propagate_swiping_up(ctx.drawer_id, false, 0.0);
+                    }
                     return;
                 }
-                GestureArbitrationOutcome::Pending => return,
-                GestureArbitrationOutcome::AllowSwipe => {}
+            }
+
+            let already_dragging = rt.is_dragging();
+            if !already_dragging {
+                let outcome = {
+                    let mut guard = arb_for_move.borrow_mut();
+                    match guard.as_mut() {
+                        Some(state) => {
+                            if let Some(expected) = state.pointer_id
+                                && expected != pid
+                            {
+                                return;
+                            }
+                            state.arbitrate_move(coords.x, coords.y, rt.swipe_direction(), true)
+                        }
+                        None => GestureArbitrationOutcome::AllowSwipe,
+                    }
+                };
+
+                match outcome {
+                    GestureArbitrationOutcome::Yield => {
+                        let captured_pid = rt.active_drag_pointer_id().or(Some(pid));
+                        let vp_el = oxidase::dom::Document::current()
+                            .and_then(|doc| doc.element_by_id(&vid_for_move));
+                        try_release_pointer_capture(Some(&evt), vp_el.as_ref(), captured_pid);
+                        rt.cancel_drag();
+                        *arb_for_move.borrow_mut() = None;
+                        stop_for_move();
+                        return;
+                    }
+                    GestureArbitrationOutcome::Pending => return,
+                    GestureArbitrationOutcome::AllowSwipe => {}
+                }
+            } else if !is_touch {
+                evt.prevent_default();
             }
 
             match rt.advance_drag(coords.x, coords.y, Some(pid)) {
@@ -533,6 +670,9 @@ pub fn DrawerViewport(props: DrawerViewportProps) -> Element {
                     progress,
                     pointer_id,
                 } => {
+                    if !is_touch {
+                        evt.prevent_default();
+                    }
                     if let Some(parent) = ctx.parent_nesting {
                         let active =
                             offset_px.abs() >= MIN_SWIPE_THRESHOLD || progress > 0.0;
@@ -540,39 +680,43 @@ pub fn DrawerViewport(props: DrawerViewportProps) -> Element {
                     }
                     let vp_el = oxidase::dom::Document::current()
                         .and_then(|doc| doc.element_by_id(&vid_for_move));
-                    let _ = try_set_pointer_capture(&data, vp_el.as_ref());
+                    let captured = try_set_pointer_capture(&data, vp_el.as_ref()).is_some();
 
-                    let rt_sig_stream = runtime_sig;
-                    let next_move_guard = start_document_pointer_stream(move |point| {
-                        let rt_inner = rt_sig_stream.peek().clone();
-                        if rt_inner.is_dragging() {
-                            match rt_inner.advance_drag(point.x, point.y, pointer_id) {
-                                DrawerDragMoveOutcome::Started {
-                                    offset_px,
-                                    progress,
-                                    ..
-                                }
-                                | DrawerDragMoveOutcome::Moved {
-                                    offset_px,
-                                    progress,
-                                } => {
-                                    if let Some(parent) = ctx.parent_nesting {
-                                        let active = offset_px.abs() >= MIN_SWIPE_THRESHOLD
-                                            || progress > 0.0;
-                                        parent.propagate_swiping_up(
-                                            ctx.drawer_id,
-                                            active,
-                                            progress,
-                                        );
+                    if !captured {
+                        let rt_sig_stream = runtime_sig;
+                        let next_move_guard = start_document_pointer_stream(move |point| {
+                            let rt_inner = rt_sig_stream.peek().clone();
+                            if rt_inner.is_dragging() {
+                                match rt_inner.advance_drag(point.x, point.y, pointer_id) {
+                                    DrawerDragMoveOutcome::Started {
+                                        offset_px,
+                                        progress,
+                                        ..
                                     }
+                                    | DrawerDragMoveOutcome::Moved {
+                                        offset_px,
+                                        progress,
+                                    } => {
+                                        if let Some(parent) = ctx.parent_nesting {
+                                            let active = offset_px.abs() >= MIN_SWIPE_THRESHOLD
+                                                || progress > 0.0;
+                                            parent.propagate_swiping_up(
+                                                ctx.drawer_id,
+                                                active,
+                                                progress,
+                                            );
+                                        }
+                                    }
+                                    _ => {}
                                 }
-                                _ => {}
                             }
-                        }
-                    });
-                    let mut prev_move =
-                        std::mem::replace(&mut *move_guard_for_move.borrow_mut(), next_move_guard);
-                    prev_move.stop();
+                        });
+                        let mut prev_move = std::mem::replace(
+                            &mut *move_guard_for_move.borrow_mut(),
+                            next_move_guard,
+                        );
+                        prev_move.stop();
+                    }
 
                     let rt_sig_up = runtime_sig;
                     let stop_doc = stop_for_move.clone();
@@ -605,6 +749,9 @@ pub fn DrawerViewport(props: DrawerViewportProps) -> Element {
                     offset_px,
                     progress,
                 } => {
+                    if !is_touch && !already_dragging {
+                        evt.prevent_default();
+                    }
                     if let Some(parent) = ctx.parent_nesting {
                         let active =
                             offset_px.abs() >= MIN_SWIPE_THRESHOLD || progress > 0.0;
@@ -612,6 +759,10 @@ pub fn DrawerViewport(props: DrawerViewportProps) -> Element {
                     }
                 }
                 DrawerDragMoveOutcome::Aborted => {
+                    let captured_pid = rt.active_drag_pointer_id().or(Some(pid));
+                    let vp_el = oxidase::dom::Document::current()
+                        .and_then(|doc| doc.element_by_id(&vid_for_move));
+                    try_release_pointer_capture(Some(&evt), vp_el.as_ref(), captured_pid);
                     *arb_for_move.borrow_mut() = None;
                     stop_for_move();
                     if let Some(parent) = ctx.parent_nesting {
@@ -619,6 +770,21 @@ pub fn DrawerViewport(props: DrawerViewportProps) -> Element {
                     }
                 }
                 DrawerDragMoveOutcome::Pending | DrawerDragMoveOutcome::Ignored => {}
+            }
+
+            if end_after_move {
+                let captured_pid = rt.active_drag_pointer_id().or(Some(pid));
+                *arb_for_move.borrow_mut() = None;
+                stop_for_move();
+                if let Some(parent) = ctx.parent_nesting {
+                    parent.propagate_swiping_up(ctx.drawer_id, false, 0.0);
+                }
+                let vp_el = oxidase::dom::Document::current()
+                    .and_then(|doc| doc.element_by_id(&vid_for_move));
+                try_release_pointer_capture(Some(&evt), vp_el.as_ref(), captured_pid);
+                if let Some(release) = rt.finish_drag_with_details(Some(pid)) {
+                    apply_swipe_release_result(release, &rt, ctx);
+                }
             }
         })),
     );

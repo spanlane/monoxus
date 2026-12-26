@@ -1,6 +1,9 @@
 mod shared_menu;
+mod type_format;
 mod types_ref;
 
+#[allow(unused_imports)]
+pub use type_format::{format_collapsed_type, format_expanded_type};
 #[allow(unused_imports)]
 pub use types_ref::lookup_type_definition;
 
@@ -23,16 +26,16 @@ mod date_range_field;
 mod date_range_picker;
 mod dialog;
 mod drawer;
-mod dropdown_menu;
 mod field;
-mod hover_card;
 mod label;
+mod menu;
 mod menubar;
 mod meter;
 mod navigation_menu;
+mod otp_field;
 mod pagination;
-mod pin_input;
 mod popover;
+mod preview_card;
 mod progress;
 mod radio_group;
 mod range_calendar;
@@ -108,8 +111,6 @@ pub struct ComponentDoc {
     pub keywords: &'static str,
     pub anatomy: &'static str,
     pub source_path: &'static str,
-    pub aria_url: &'static str,
-    pub aria_label: &'static str,
     pub parts: &'static [PartDoc],
     pub keyboard: &'static [KeyboardDoc],
 }
@@ -134,16 +135,16 @@ static ALL_COMPONENT_DOCS: &[ComponentDoc] = &[
     date_range_picker::DATE_RANGE_PICKER_DOC,
     dialog::DIALOG_DOC,
     drawer::DRAWER_DOC,
-    dropdown_menu::DROPDOWN_MENU_DOC,
     field::FIELD_DOC,
-    hover_card::HOVER_CARD_DOC,
     label::LABEL_DOC,
+    menu::MENU_DOC,
     menubar::MENUBAR_DOC,
     meter::METER_DOC,
     navigation_menu::NAVIGATION_MENU_DOC,
+    otp_field::OTP_FIELD_DOC,
     pagination::PAGINATION_DOC,
-    pin_input::PIN_INPUT_DOC,
     popover::POPOVER_DOC,
+    preview_card::PREVIEW_CARD_DOC,
     progress::PROGRESS_DOC,
     radio_group::RADIO_GROUP_DOC,
     range_calendar::RANGE_CALENDAR_DOC,
@@ -178,18 +179,21 @@ pub fn is_fragment_part(part_name: &str) -> bool {
         part_name,
         "DialogRoot"
             | "DrawerRoot"
-            | "DrawerNestedRoot"
+            | "DrawerVirtualKeyboardProvider"
             | "AlertDialogRoot"
             | "PopoverRoot"
             | "TooltipRoot"
             | "TooltipProvider"
-            | "HoverCardRoot"
+            | "PreviewCardRoot"
             | "SelectRoot"
             | "ComboboxRoot"
-            | "DropdownMenuRoot"
+            | "MenuRoot"
             | "ContextMenuRoot"
             | "DatePickerRoot"
-            | "DateRangePickerRoot"
+            | "DateFieldRoot"
+            | "TimeFieldRoot"
+            | "CalendarTodayProvider"
+            | "FieldValidity"
             | "ToastProvider"
     ) || part_name.ends_with("Portal")
         || part_name.ends_with("Sub")
@@ -197,14 +201,8 @@ pub fn is_fragment_part(part_name: &str) -> bool {
 
 pub fn part_display_name(doc: &ComponentDoc, part: &PartDoc) -> String {
     match doc.slug {
-        "accessible-icon" | "aspect-ratio" | "button" | "label" | "meter" | "separator"
-        | "toggle" | "visually-hidden" => {
-            if part.name == "MeterRoot" {
-                "Meter".to_string()
-            } else {
-                part.name.to_string()
-            }
-        }
+        "accessible-icon" | "aspect-ratio" | "button" | "label" | "separator"
+        | "toggle" | "visually-hidden" => part.name.to_string(),
         _ => {
             let namespace: String = doc
                 .slug
@@ -223,6 +221,9 @@ pub fn part_display_name(doc: &ComponentDoc, part: &PartDoc) -> String {
                 })
                 .collect();
             if let Some(suffix) = part.name.strip_prefix(&namespace) {
+                if suffix == "Root" || part.name == "ResizablePanelGroup" {
+                    return namespace;
+                }
                 if !suffix.is_empty() {
                     return format!("{namespace}::{suffix}");
                 }
@@ -230,6 +231,8 @@ pub fn part_display_name(doc: &ComponentDoc, part: &PartDoc) -> String {
             let reexport_prefixes: &[&str] = match doc.slug {
                 "alert-dialog" => &["Dialog"],
                 "range-calendar" => &["Calendar"],
+                "date-range-field" => &["DateField"],
+                "time-range-field" => &["TimeField"],
                 "date-picker" => &["Popover", "DateField", "Calendar"],
                 "date-range-picker" => &[
                     "Popover",
@@ -241,10 +244,10 @@ pub fn part_display_name(doc: &ComponentDoc, part: &PartDoc) -> String {
                 _ => &[],
             };
             for prefix in reexport_prefixes {
-                if let Some(suffix) = part.name.strip_prefix(prefix) {
-                    if !suffix.is_empty() {
-                        return format!("{namespace}::{suffix}");
-                    }
+                if let Some(suffix) = part.name.strip_prefix(prefix)
+                    && !suffix.is_empty()
+                {
+                    return format!("{namespace}::{suffix}");
                 }
             }
             part.name.to_string()
@@ -256,10 +259,7 @@ pub fn component_to_markdown(doc: &ComponentDoc, demo_source: &str) -> String {
     let mut md = String::new();
     md.push_str(&format!("# {}\n\n", doc.title));
     md.push_str(&format!("{}\n\n", doc.description));
-    md.push_str(&format!(
-        "- Source: `{}`\n- Accessibility: [{}]({})\n\n",
-        doc.source_path, doc.aria_label, doc.aria_url
-    ));
+    md.push_str(&format!("- Source: `{}`\n\n", doc.source_path));
 
     if !demo_source.trim().is_empty() {
         md.push_str("## Example\n\n```rust\n");
@@ -283,9 +283,10 @@ pub fn component_to_markdown(doc: &ComponentDoc, demo_source: &str) -> String {
                 } else {
                     prop.default.unwrap_or("—").to_string()
                 };
+                let type_display = format_collapsed_type(prop.type_simple).replace('|', "\\|");
                 md.push_str(&format!(
                     "| `{}` | `{}` | `{}` | {} |\n",
-                    prop.name, prop.type_simple, def, prop.description
+                    prop.name, type_display, def, prop.description
                 ));
             }
             md.push('\n');

@@ -73,11 +73,15 @@ pub fn ComboboxTrigger(props: ComboboxTriggerProps) -> Element {
         .with_invalid(effective_invalid)
         .with_aria_describedby(effective_describedby);
     let is_disabled = attrs.is_disabled();
+    let is_read_only = attrs.is_read_only();
+    let is_inactive = is_disabled || is_read_only;
+    let in_content = ctx.runtime.is_input_in_content();
+    let label_id = ctx.runtime.label_id();
     let toggled_on_pointer = use_signal(|| false);
 
     // Prevent mousedown focus transfer so `<input>` never blurs on Web or Blitz Native.
     let on_mouse_down = EventHandler::new(move |evt: MouseEvent| {
-        if !is_disabled {
+        if !is_inactive && !in_content {
             evt.prevent_default();
         }
     });
@@ -85,7 +89,7 @@ pub fn ComboboxTrigger(props: ComboboxTriggerProps) -> Element {
     let pd_rt = ctx.runtime.clone();
     let mut pd_flag = toggled_on_pointer;
     let on_pointer_down = EventHandler::new(move |evt: PointerEvent| {
-        if is_disabled {
+        if is_inactive {
             return;
         }
         if evt.pointer_type() == "touch" {
@@ -98,21 +102,27 @@ pub fn ComboboxTrigger(props: ComboboxTriggerProps) -> Element {
         {
             return;
         }
-        evt.prevent_default();
+        if !in_content {
+            evt.prevent_default();
+        }
         pd_flag.set(true);
-        pd_rt.focus_input();
+        if !in_content {
+            pd_rt.focus_input();
+        }
         pd_rt.toggle_menu();
     });
 
     let pu_rt = ctx.runtime.clone();
     let mut pu_flag = toggled_on_pointer;
     let on_pointer_up = EventHandler::new(move |evt: PointerEvent| {
-        if is_disabled {
+        if is_inactive {
             return;
         }
         if evt.pointer_type() == "touch" {
             pu_flag.set(true);
-            pu_rt.focus_input();
+            if !in_content {
+                pu_rt.focus_input();
+            }
             pu_rt.toggle_menu();
         }
     });
@@ -120,31 +130,37 @@ pub fn ComboboxTrigger(props: ComboboxTriggerProps) -> Element {
     let clk_rt = ctx.runtime.clone();
     let mut clk_flag = toggled_on_pointer;
     let on_click = EventHandler::new(move |_evt: MouseEvent| {
-        if is_disabled {
+        if is_inactive {
             return;
         }
         if *clk_flag.peek() {
             clk_flag.set(false);
             return;
         }
-        clk_rt.focus_input();
+        if !in_content {
+            clk_rt.focus_input();
+        }
         clk_rt.toggle_menu();
     });
 
     let key_rt = ctx.runtime.clone();
     let on_key_down = EventHandler::new(move |evt: KeyboardEvent| {
-        if is_disabled || is_ime_composing_key(&evt) {
+        if is_inactive || is_ime_composing_key(&evt) {
             return;
         }
         match evt.key() {
             Key::Named(NamedKey::Enter) => {
                 evt.prevent_default();
-                key_rt.focus_input();
+                if !in_content {
+                    key_rt.focus_input();
+                }
                 key_rt.toggle_menu();
             }
             Key::Character(ref s) if s == " " => {
                 evt.prevent_default();
-                key_rt.focus_input();
+                if !in_content {
+                    key_rt.focus_input();
+                }
                 key_rt.toggle_menu();
             }
             _ => {}
@@ -171,26 +187,56 @@ pub fn ComboboxTrigger(props: ComboboxTriggerProps) -> Element {
     let aria_invalid = attrs.aria_invalid();
     let aria_describedby = attrs.aria_describedby().map(str::to_owned);
     let aria_required = attrs.aria_required();
+    let aria_readonly = attrs.aria_readonly();
     let data_state = attrs.data_state_str();
+    let data_open = attrs.data_open();
+    let data_closed = attrs.data_closed();
+    let data_popup_open = attrs.data_popup_open();
+    let data_popup_side = attrs.data_popup_side();
+    let data_list_empty = attrs.data_list_empty();
+    let data_pressed = attrs.data_pressed();
+    let data_placeholder = attrs.data_placeholder();
     let data_disabled = attrs.data_disabled();
+    let data_readonly = attrs.data_readonly();
+    let data_required = attrs.data_required();
     let data_invalid = attrs.data_invalid();
 
-    let mut base = Vec::with_capacity(20);
+    let mut base = Vec::with_capacity(32);
     base.push(Attribute::new("id", id_str, None, false));
     base.push(Attribute::new("type", "button", None, false));
+    if in_content {
+        base.push(Attribute::new("role", "combobox", None, false));
+        base.push(Attribute::new("tabindex", "0", None, false));
+    } else {
+        base.push(Attribute::new("tabindex", "-1", None, false));
+    }
     base.push(Attribute::new("aria-haspopup", aria_haspopup, None, false));
     base.push(Attribute::new("aria-expanded", aria_expanded, None, false));
     push_attr_opt(&mut base, "aria-controls", aria_controls);
     push_attr_opt(&mut base, "aria-invalid", aria_invalid);
     push_attr_opt(&mut base, "aria-describedby", aria_describedby);
+    push_attr_opt(&mut base, "aria-labelledby", label_id);
     push_attr_opt(&mut base, "aria-required", aria_required);
+    push_attr_opt(&mut base, "aria-readonly", aria_readonly);
     if is_disabled {
         base.push(Attribute::new("disabled", true, None, false));
     }
     base.push(Attribute::new("data-combobox-trigger", "", None, false));
     base.push(Attribute::new("data-state", data_state, None, false));
+    push_attr_opt(&mut base, "data-open", data_open);
+    push_attr_opt(&mut base, "data-closed", data_closed);
+    push_attr_opt(&mut base, "data-popup-open", data_popup_open);
+    push_attr_opt(&mut base, "data-popup-side", data_popup_side);
+    push_attr_opt(&mut base, "data-list-empty", data_list_empty);
+    push_attr_opt(&mut base, "data-pressed", data_pressed);
+    push_attr_opt(&mut base, "data-placeholder", data_placeholder);
     push_attr_opt(&mut base, "data-disabled", data_disabled);
+    push_attr_opt(&mut base, "data-readonly", data_readonly);
+    push_attr_opt(&mut base, "data-required", data_required);
     push_attr_opt(&mut base, "data-invalid", data_invalid);
+    if ctx.runtime.is_open() && ctx.runtime.is_modal() {
+        base.push(Attribute::new("style", "pointer-events: auto;", None, false));
+    }
     push_event_handler(&mut base, "onmousedown", Some(on_mouse_down));
     push_event_handler(&mut base, "onpointerdown", Some(on_pointer_down));
     push_event_handler(&mut base, "onpointerup", Some(on_pointer_up));

@@ -8,7 +8,7 @@ pub use self::components::CollapsibleRoot as Collapsible;
 pub use self::{components::*, runtime::*};
 
 pub use self::{
-    CollapsibleContent as Content, CollapsibleContentProps as ContentProps,
-    CollapsibleRoot as Root, CollapsibleRootProps as RootProps, CollapsibleTrigger as Trigger,
+    CollapsiblePanel as Panel, CollapsiblePanelProps as PanelProps, CollapsibleRoot as Root,
+    CollapsibleRootProps as RootProps, CollapsibleTrigger as Trigger,
     CollapsibleTriggerProps as TriggerProps,
 };

@@ -72,5 +72,5 @@ fi
 cargo nextest run --no-default-features --features native "$@"
 
 if [[ "$run_site" == true ]]; then
-    cargo test --manifest-path "$REPO_ROOT/site/Cargo.toml"
+    (cd "$REPO_ROOT/site" && cargo test --features server)
 fi

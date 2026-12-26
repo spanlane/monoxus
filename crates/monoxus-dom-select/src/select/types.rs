@@ -1,8 +1,11 @@
-use dioxus::prelude::Signal;
+pub use monoxus_core::select::{SelectGroupContext, SelectItemContext};
+pub use monoxus_dom_foundation::foundation::shared::{
+    CloseAutoFocusEvent, EscapeKeyDownEvent, FocusOutsideEvent, InteractOutsideEvent,
+    OpenAutoFocusEvent, Orientation, PointerDownOutsideEvent,
+};
+pub use ui_sdk::select::types::*;
 
 use super::runtime::SelectRuntime;
-
-pub use ui_sdk::select::types::*;
 
 #[derive(Clone)]
 pub struct SelectContext {
@@ -10,16 +13,6 @@ pub struct SelectContext {
     pub name: Option<String>,
 }
 
-#[derive(Clone, Copy, PartialEq)]
-pub struct SelectItemContext {
-    pub value: Signal<String>,
-    pub selected: Signal<bool>,
-    pub disabled: Signal<bool>,
-}
-
-#[derive(Clone, PartialEq)]
-pub struct SelectGroupContext {
-    pub group_id: String,
-    pub label_id: Signal<Option<String>>,
-    pub default_label_id: String,
+pub fn use_select_context() -> SelectContext {
+    dioxus::prelude::use_context::<SelectContext>()
 }

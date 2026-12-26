@@ -1,5 +1,7 @@
 // [KEEP-MONOXUS-BRAND]
-pub use ui_sdk::field::types::{FieldErrorLiveMode, FieldLegendVariant, FieldOrientation};
+pub use ui_sdk::field::types::{
+    FieldErrorLiveMode, FieldErrorMatch, FieldLegendVariant, FieldOrientation, FieldValidationMode,
+};
 
 /// Structural parts of the `monoxus::field` compound primitive.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, serde::Serialize, serde::Deserialize)]
@@ -11,10 +13,11 @@ pub enum FieldPart {
     Control,
     Description,
     Error,
+    Item,
 }
 
 /// Exhaustive ordered list of all `FieldPart` variants.
-pub const FIELD_PARTS: [FieldPart; 7] = [
+pub const FIELD_PARTS: [FieldPart; 8] = [
     FieldPart::Root,
     FieldPart::FieldSet,
     FieldPart::Legend,
@@ -22,6 +25,7 @@ pub const FIELD_PARTS: [FieldPart; 7] = [
     FieldPart::Control,
     FieldPart::Description,
     FieldPart::Error,
+    FieldPart::Item,
 ];
 
 impl FieldPart {
@@ -34,6 +38,7 @@ impl FieldPart {
             Self::Control => "control",
             Self::Description => "description",
             Self::Error => "error",
+            Self::Item => "item",
         }
     }
 
@@ -46,6 +51,7 @@ impl FieldPart {
             Self::Control => "data-monoxus-field-control",
             Self::Description => "data-monoxus-field-description",
             Self::Error => "data-monoxus-field-error",
+            Self::Item => "data-monoxus-field-item",
         }
     }
 }
@@ -60,6 +66,7 @@ impl From<ui_sdk::field::types::FieldPart> for FieldPart {
             ui_sdk::field::types::FieldPart::Control => Self::Control,
             ui_sdk::field::types::FieldPart::Description => Self::Description,
             ui_sdk::field::types::FieldPart::Error => Self::Error,
+            ui_sdk::field::types::FieldPart::Item => Self::Item,
         }
     }
 }
@@ -74,6 +81,7 @@ impl From<FieldPart> for ui_sdk::field::types::FieldPart {
             FieldPart::Control => Self::Control,
             FieldPart::Description => Self::Description,
             FieldPart::Error => Self::Error,
+            FieldPart::Item => Self::Item,
         }
     }
 }

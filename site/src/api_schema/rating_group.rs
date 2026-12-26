@@ -5,10 +5,8 @@ pub(super) const RATING_GROUP_DOC: ComponentDoc = ComponentDoc {
     title: "Rating Group",
     description: "Slider-based star rating primitive supporting whole and half-star increments, pointer hover preview, decimal keyboard input, RTL/vertical axes, and native form submission.",
     keywords: "rating group stars score half-star slider review feedback form",
-    anatomy: "use monoxus::RatingGroup;\nuse monoxus::rating_group::RatingGroupItemData;\n\nrsx! {\n    RatingGroup::Root {\n        max: 5,\n        allow_half: true,\n        default_value: 3.5,\n        render_items: move |items: Vec<RatingGroupItemData>| rsx! {\n            for item in items {\n                RatingGroup::Item { key: \"{item.index}\", index: item.index, \"★\" }\n            }\n        },\n    }\n}",
+    anatomy: "use monoxus::RatingGroup;\n\nrsx! {\n    RatingGroup {\n        RatingGroup::Item {}\n    }\n}",
     source_path: "crates/monoxus-dom-forms/src/rating_group/mod.rs",
-    aria_url: "https://www.w3.org/WAI/ARIA/apg/patterns/slider/",
-    aria_label: "WAI-ARIA Slider Pattern",
     parts: &[
         PartDoc {
             name: "RatingGroupRoot",
@@ -25,12 +23,12 @@ pub(super) const RATING_GROUP_DOC: ComponentDoc = ComponentDoc {
                 PropDoc { name: "disabled", type_simple: "bool", type_full: "bool", default: Some("false"), required: false, description: "Disables pointer and keyboard interaction." },
                 PropDoc { name: "read_only", type_simple: "bool", type_full: "bool", default: Some("false"), required: false, description: "Allows focus while preventing value changes." },
                 PropDoc { name: "required", type_simple: "bool", type_full: "bool", default: Some("false"), required: false, description: "Marks the rating control as required." },
-                PropDoc { name: "invalid", type_simple: "bool", type_full: "Option<bool>", default: None, required: false, description: "Marks the rating group invalid; inherits from FieldRoot when None." },
+                PropDoc { name: "invalid", type_simple: "bool", type_full: "Option<bool>", default: None, required: false, description: "Marks the rating group invalid; inherits from Field when None." },
                 PropDoc { name: "orientation", type_simple: "Orientation", type_full: "monoxus::foundation::shared::Orientation (Horizontal | Vertical)", default: Some("Orientation::Horizontal"), required: false, description: "Layout and pointer/keyboard axis." },
                 PropDoc { name: "dir", type_simple: "Direction", type_full: "Option<monoxus::foundation::shared::Direction> (Ltr | Rtl)", default: Some("Direction::Ltr"), required: false, description: "Reading direction override; inverts horizontal half-star hit testing in RTL." },
                 PropDoc { name: "name", type_simple: "String", type_full: "Option<String>", default: None, required: false, description: "Form submission name for the companion hidden input." },
                 PropDoc { name: "form", type_simple: "String", type_full: "Option<String>", default: None, required: false, description: "Associates the hidden input with an external <form> ID." },
-                PropDoc { name: "render_items", type_simple: "Callback<Vec<RatingGroupItemData>, Element>", type_full: "Option<Callback<Vec<RatingGroupItemData>, Element>>", default: None, required: false, description: "Render callback receiving live Vec<RatingGroupItemData> with index, value, and fill state." },
+                PropDoc { name: "render_items", type_simple: "Callback<Vec<RatingGroup::ItemData>, Element>", type_full: "Option<Callback<Vec<RatingGroup::ItemData>, Element>>", default: None, required: false, description: "Render callback receiving live Vec<RatingGroup::ItemData> with index, value, and fill state." },
                 PropDoc { name: "on_pointer_leave", type_simple: "EventHandler<PointerEvent>", type_full: "Option<EventHandler<PointerEvent>>", default: None, required: false, description: "Pointer-leave handler chained alongside hover-preview clearing." },
             ],
             data_attrs: &[
@@ -53,7 +51,7 @@ pub(super) const RATING_GROUP_DOC: ComponentDoc = ComponentDoc {
             data_attrs: &[
                 DataAttrDoc { name: "data-value", values: "<number>", description: "1-based numeric rating value represented by this item." },
                 DataAttrDoc { name: "data-state", values: "\"active\" | \"partial\" | \"inactive\"", description: "Current fill state reflecting committed or hovered value." },
-                DataAttrDoc { name: "data-orientation", values: "\"horizontal\" | \"vertical\"", description: "Orientation inherited from RatingGroupRoot." },
+                DataAttrDoc { name: "data-orientation", values: "\"horizontal\" | \"vertical\"", description: "Orientation inherited from RatingGroup." },
                 DataAttrDoc { name: "data-disabled", values: "\"\"", description: "Present when the item or root is disabled." },
                 DataAttrDoc { name: "data-readonly", values: "\"\"", description: "Present when the root is read-only." },
                 DataAttrDoc { name: "data-invalid", values: "\"\"", description: "Present when the root is invalid." },

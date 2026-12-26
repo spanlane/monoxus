@@ -184,6 +184,18 @@ impl RadioGroupRuntime {
         (self.read_only)()
     }
 
+    pub fn is_required(&self) -> bool {
+        (self.required)()
+    }
+
+    pub fn is_item_read_only(&self, item_read_only: bool) -> bool {
+        (self.read_only)() || item_read_only
+    }
+
+    pub fn is_item_required(&self, item_required: bool) -> bool {
+        (self.required)() || item_required
+    }
+
     pub fn is_invalid(&self) -> bool {
         (self.invalid)()
     }
@@ -195,6 +207,20 @@ impl RadioGroupRuntime {
             value,
             ChangeContext::new(ChangeReason::Selection, ChangeSource::Programmatic),
         );
+    }
+
+    /// Selects an item respecting both group-level and item-level `disabled`/`read_only` guards.
+    pub fn check_item_with_item_guards(
+        &self,
+        value: &str,
+        item_disabled: bool,
+        item_read_only: bool,
+        ctx: ChangeContext,
+    ) -> ChangeOutcome {
+        if self.is_item_disabled(item_disabled) || self.is_item_read_only(item_read_only) {
+            return ChangeOutcome::Unchanged;
+        }
+        self.check_item_with_context(value, ctx)
     }
 
     /// Selects an item with an explicit [`ChangeContext`], gating tab-stop update on acceptance.
@@ -252,9 +278,28 @@ impl RadioGroupRuntime {
         item_id: Option<String>,
         item_disabled: bool,
     ) -> RadioGroupItemAttributes {
+        self.item_attributes_with_options(value, item_id, item_disabled, false, false, true)
+    }
+
+    pub fn item_attributes_with_options(
+        &self,
+        value: &str,
+        item_id: Option<String>,
+        item_disabled: bool,
+        item_read_only: bool,
+        item_required: bool,
+        native_button: bool,
+    ) -> RadioGroupItemAttributes {
         let resolved = self.resolve_tab_stop();
-        self.state()
-            .item_attributes(value, item_id, item_disabled, resolved.as_deref())
+        self.state().item_attributes_with_options(
+            value,
+            item_id,
+            item_disabled,
+            item_read_only,
+            item_required,
+            native_button,
+            resolved.as_deref(),
+        )
     }
 
     pub fn indicator_attributes(
@@ -263,7 +308,25 @@ impl RadioGroupRuntime {
         indicator_id: Option<String>,
         item_disabled: bool,
     ) -> RadioGroupIndicatorAttributes {
+        self.indicator_attributes_with_options(value, indicator_id, item_disabled, false, false)
+    }
+
+    pub fn indicator_attributes_with_options(
+        &self,
+        value: &str,
+        indicator_id: Option<String>,
+        item_disabled: bool,
+        item_read_only: bool,
+        item_required: bool,
+    ) -> RadioGroupIndicatorAttributes {
         self.state()
-            .indicator_attributes(value, indicator_id, item_disabled)
+            .indicator_attributes_with_options(
+                value,
+                indicator_id,
+                item_disabled,
+                item_read_only,
+                item_required,
+            )
+            .with_invalid(self.is_invalid())
     }
 }

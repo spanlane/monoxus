@@ -12,28 +12,28 @@ Primitives reflect their interactive state and layout geometry through standard 
 | Attribute | Common Values | Emitted By |
 |---|---|---|
 | `data-state` | `"open"` / `"closed"`, `"active"` / `"inactive"`, `"checked"` / `"unchecked"` | `Dialog`, `Select`, `Tabs`, `Tooltip`, `Checkbox`, `Switch` |
-| `data-side` | `"top"` \| `"right"` \| `"bottom"` \| `"left"` | `TooltipContent`, `TooltipArrow`, `SelectContent`, `PopoverContent` |
-| `data-align` | `"start"` \| `"center"` \| `"end"` | `TooltipContent`, `TooltipArrow`, `SelectContent`, `PopoverContent` |
-| `data-orientation` | `"horizontal"` \| `"vertical"` | `TabsRoot`, `TabsList`, `TabsTrigger`, `TabsContent`, `Separator` |
-| `data-disabled` | `""` (empty string) when disabled, omitted when enabled | `Button`, `DialogTrigger`, `SelectTrigger`, `SelectItem`, `TabsTrigger`, `TooltipTrigger` |
-| `data-starting-style` / `data-ending-style` | `""` during enter first-frame or active exit transition; omitted when idle | `DialogOverlay`, `DialogContent`, `SelectContent`, `TooltipContent`, `PopoverContent` |
+| `data-side` | `"top"` \| `"right"` \| `"bottom"` \| `"left"` | `Tooltip::Positioner`, `Tooltip::Popup`, `Tooltip::Arrow`, `Select::Positioner`, `Popover::Positioner` |
+| `data-align` | `"start"` \| `"center"` \| `"end"` | `Tooltip::Positioner`, `Tooltip::Popup`, `Tooltip::Arrow`, `Select::Positioner`, `Popover::Positioner` |
+| `data-orientation` | `"horizontal"` \| `"vertical"` | `Tabs`, `Tabs::List`, `Tabs::Tab`, `Tabs::Panel`, `Separator` |
+| `data-disabled` | `""` (empty string) when disabled, omitted when enabled | `Button`, `Dialog::Trigger`, `Select::Trigger`, `Select::Item`, `Tabs::Tab`, `Tooltip::Trigger` |
+| `data-starting-style` / `data-ending-style` | `""` during enter first-frame or active exit transition; omitted when idle | `Dialog::Backdrop`, `Dialog::Popup`, `Select::Popup`, `Tooltip::Popup`, `Popover::Popup` |
 
 Because `data-disabled` is omitted entirely when enabled, `[data-disabled]` and `:not([data-disabled])` selectors match reliably without needing `[data-disabled="true"]`.
 
 ## CSS Custom Properties
 
-Floating and disclosure primitives expose measured geometry variables in both `--monoxus-*` and `--radix-*` compatibility namespaces:
+Floating and disclosure primitives expose measured geometry variables using short unprefixed names (`--transform-origin`, `--available-width`, `--available-height`, `--anchor-width`, `--anchor-height`) alongside primitive-scoped `--monoxus-*` and legacy `--radix-*` compatibility namespaces:
 
-- **Transform origin**: `--monoxus-<primitive>-transform-origin-x`, `--monoxus-<primitive>-transform-origin-y`, and `--radix-<primitive>-content-transform-origin`
-- **Available space**: `--monoxus-<primitive>-available-width`, `--monoxus-<primitive>-available-height`, and `--radix-<primitive>-content-available-{width,height}`
-- **Anchor dimensions**: `--monoxus-<primitive>-anchor-width`, `--monoxus-<primitive>-anchor-height`, and `--radix-<primitive>-trigger-{width,height}`
+- **Transform origin**: `--transform-origin`, `--monoxus-<primitive>-transform-origin-x`, `--monoxus-<primitive>-transform-origin-y`, and `--radix-<primitive>-content-transform-origin`
+- **Available space**: `--available-width`, `--available-height`, `--monoxus-<primitive>-available-width`, `--monoxus-<primitive>-available-height`, and `--radix-<primitive>-content-available-{width,height}`
+- **Anchor dimensions**: `--anchor-width`, `--anchor-height`, `--monoxus-<primitive>-anchor-width`, `--monoxus-<primitive>-anchor-height`, and `--radix-<primitive>-trigger-{width,height}`
 - **Content dimensions**: `--monoxus-<primitive>-content-width`, `--monoxus-<primitive>-content-height`
 
 ## Computed `z-index` Hoisting and `GlobalAttributes`
 
-Floating overlays (`PopoverContent`, `TooltipContent`, `SelectContent`, `HoverCardContent`, and menus) render inside a positioned wrapper (`[data-monoxus-floating-content-wrapper]`). Monoxus automatically reads the computed `z-index` from your `*Content` element and hoists it onto the wrapper:
+Floating overlays (`Popover::Positioner`, `Tooltip::Positioner`, `Select::Positioner`, `PreviewCard::Positioner`, and menus) render a positioned wrapper (`[data-monoxus-floating-content-wrapper]`) around your `*::Popup` surface. Monoxus automatically reads the computed `z-index` from your `*::Popup` element and hoists it onto the positioner:
 
-- Apply stacking classes such as `z-50` directly on `*Content`; you do not need to style the outer wrapper or add `relative` unless an `absolute` child (such as `TooltipArrow`) requires a positioned parent.
+- Apply stacking classes such as `z-50` directly on `*::Positioner` or `*::Popup`; you do not need to add `relative` unless an `absolute` child (such as `Tooltip::Arrow`) requires a positioned parent.
 - Explicit `class`, `style`, and extra `GlobalAttributes` (such as `data-*` or `aria-*`) are merged cleanly with primitive-owned styles and attributes.
 
 ## Plain CSS Example
@@ -74,23 +74,23 @@ use monoxus::Tabs;
 #[component]
 pub fn StyledTabs() -> Element {
     rsx! {
-        Tabs::Root { default_value: "general",
+        Tabs { default_value: "general",
             Tabs::List { class: "inline-flex gap-1 rounded-lg bg-zinc-100 p-1 dark:bg-zinc-900",
-                Tabs::Trigger {
+                Tabs::Tab {
                     value: "general",
                     class: "rounded-md px-3 py-1.5 text-sm font-medium text-zinc-600 data-[state=active]:bg-white data-[state=active]:text-zinc-950 data-[disabled]:opacity-50",
                     "General"
                 }
-                Tabs::Trigger {
+                Tabs::Tab {
                     value: "security",
                     class: "rounded-md px-3 py-1.5 text-sm font-medium text-zinc-600 data-[state=active]:bg-white data-[state=active]:text-zinc-950 data-[disabled]:opacity-50",
                     "Security"
                 }
             }
-            Tabs::Content { value: "general", class: "mt-3 text-sm",
+            Tabs::Panel { value: "general", class: "mt-3 text-sm",
                 "General account settings."
             }
-            Tabs::Content { value: "security", class: "mt-3 text-sm",
+            Tabs::Panel { value: "security", class: "mt-3 text-sm",
                 "Password and two-factor authentication."
             }
         }

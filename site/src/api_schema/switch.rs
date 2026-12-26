@@ -5,14 +5,12 @@ pub(super) const SWITCH_DOC: ComponentDoc = ComponentDoc {
     title: "Switch",
     description: "A control that allows the user to toggle between checked (on) and unchecked (off) states using the WAI-ARIA `switch` role.",
     keywords: "switch toggle boolean role switch form input thumb",
-    anatomy: "use monoxus::Switch;\n\nrsx! {\n    Switch::Root { default_checked: false,\n        Switch::Thumb {}\n    }\n}",
+    anatomy: "use monoxus::Switch;\n\nrsx! {\n    Switch {\n        Switch::Thumb {}\n    }\n}",
     source_path: "crates/monoxus-dom-forms/src/switch/mod.rs",
-    aria_url: "https://www.w3.org/WAI/ARIA/apg/patterns/switch/",
-    aria_label: "WAI-ARIA Switch Pattern",
     parts: &[
         PartDoc {
             name: "SwitchRoot",
-            description: "Interactive `<button role=\"switch\">` control element (also aliased as Switch).",
+            description: "Interactive `<button role=\"switch\">` control element.",
             props: &[
                 PropDoc {
                     name: "checked",
@@ -95,6 +93,22 @@ pub(super) const SWITCH_DOC: ComponentDoc = ComponentDoc {
                     description: "Form value submitted when checked.",
                 },
                 PropDoc {
+                    name: "unchecked_value",
+                    type_simple: "String",
+                    type_full: "Option<String>",
+                    default: None,
+                    required: false,
+                    description: "Optional hidden input value submitted when the switch is unchecked.",
+                },
+                PropDoc {
+                    name: "native_button",
+                    type_simple: "bool",
+                    type_full: "bool",
+                    default: Some("true"),
+                    required: false,
+                    description: "Renders a native <button> when true, or a non-native <span> with tabindex and aria-disabled when false.",
+                },
+                PropDoc {
                     name: "form",
                     type_simple: "String",
                     type_full: "Option<String>",
@@ -113,6 +127,16 @@ pub(super) const SWITCH_DOC: ComponentDoc = ComponentDoc {
                     name: "data-state",
                     values: "\"checked\" | \"unchecked\"",
                     description: "Current checked state.",
+                },
+                DataAttrDoc {
+                    name: "data-checked",
+                    values: "\"\"",
+                    description: "Present when checked is true.",
+                },
+                DataAttrDoc {
+                    name: "data-unchecked",
+                    values: "\"\"",
+                    description: "Present when checked is false.",
                 },
                 DataAttrDoc {
                     name: "data-disabled",
@@ -139,7 +163,7 @@ pub(super) const SWITCH_DOC: ComponentDoc = ComponentDoc {
         },
         PartDoc {
             name: "SwitchThumb",
-            description: "Permanently mounted thumb element rendered inside SwitchRoot.",
+            description: "Permanently mounted thumb element rendered inside Switch.",
             props: &[],
             data_attrs: &[
                 DataAttrDoc {
@@ -151,6 +175,16 @@ pub(super) const SWITCH_DOC: ComponentDoc = ComponentDoc {
                     name: "data-state",
                     values: "\"checked\" | \"unchecked\"",
                     description: "Mirrors the owning switch checked state.",
+                },
+                DataAttrDoc {
+                    name: "data-checked",
+                    values: "\"\"",
+                    description: "Present when the owning switch is checked.",
+                },
+                DataAttrDoc {
+                    name: "data-unchecked",
+                    values: "\"\"",
+                    description: "Present when the owning switch is unchecked.",
                 },
                 DataAttrDoc {
                     name: "data-disabled",

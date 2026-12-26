@@ -18,7 +18,7 @@ Compound primitives generate deterministic element IDs and wire relationship att
 Overlay primitives (`Dialog`, `AlertDialog`, `Popover`, `Select`) coordinate focus and dismissal through `monoxus::foundation::overlay`:
 
 - **`FocusScope`**: Tracks active focus boundaries, supports `trap_focus` and `loop_focus`, pauses parent scopes when nested overlays open, and restores focus to the trigger on close.
-- **`FocusGuards`**: Installs sentinel boundaries around modal content so `Tab` and `Shift+Tab` cycle cleanly inside the active layer.
+- **`FocusGuards`**: Installs sentinel boundaries around modal content so `Tab` and `Shift + Tab` cycle cleanly inside the active layer.
 - **`DismissLayer`**: Handles `Escape` key dismissal, outside pointer-down detection, and nested branch registration (`OverlayBranchContext`) so interacting with child popovers does not prematurely close parent dialogs.
 
 ## RovingFocus

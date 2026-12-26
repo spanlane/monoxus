@@ -222,7 +222,7 @@ pub fn NavigationMenuRoot(props: NavigationMenuRootProps) -> Element {
 
     let root_attrs = ctx.root_attributes(Some(dom_id));
 
-    let mut base = Vec::with_capacity(7);
+    let mut base = Vec::with_capacity(8);
     base.push(Attribute::new(
         "id",
         root_attrs.id().to_owned(),
@@ -243,6 +243,7 @@ pub fn NavigationMenuRoot(props: NavigationMenuRootProps) -> Element {
         None,
         false,
     ));
+    push_attr_opt(&mut base, "data-open", root_attrs.data_open());
     push_attr_opt(&mut base, "data-nested", nested.then_some(""));
     base.push(Attribute::new(
         "data-monoxus-navigation-menu-root",

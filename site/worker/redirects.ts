@@ -21,13 +21,20 @@ export const REDIRECT_RULES: readonly RedirectRule[] = [
 	{ from: "/docs/roadmap", to: "/docs/overview/introduction", status: 308 },
 	{ from: "/docs/overview/roadmap", to: "/docs/overview/introduction", status: 308 },
 	{ from: "/docs/components", to: "/docs/components/button", status: 308 },
+	{ from: "/docs/components/dropdown-menu", to: "/docs/components/menu", status: 308 },
+	{ from: "/docs/components/dropdown-menu.md", to: "/docs/components/menu.md", status: 308 },
+	{ from: "/docs/components/hover-card", to: "/docs/components/preview-card", status: 308 },
+	{ from: "/docs/components/hover-card.md", to: "/docs/components/preview-card.md", status: 308 },
+	{ from: "/docs/components/pin-input", to: "/docs/components/otp-field", status: 308 },
+	{ from: "/docs/components/pin-input.md", to: "/docs/components/otp-field.md", status: 308 },
+	{ from: "/storybooxus", to: "/storybooxus/button", status: 308 },
 ];
 
 /**
  * Path patterns that `wrangler.jsonc` `assets.run_worker_first` must include
  * so every rule above reaches the Worker.
  */
-export const REDIRECT_PATHS = ["/docs", "/docs/*"] as const;
+export const REDIRECT_PATHS = ["/docs", "/docs/*", "/storybooxus", "/storybooxus/"] as const;
 
 export type Redirect = {
 	location: string;

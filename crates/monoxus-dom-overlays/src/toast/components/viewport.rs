@@ -265,6 +265,7 @@ pub fn ToastViewport(props: ToastViewportProps) -> Element {
             store.interaction_state.hovered = false;
             store.interaction_state.swiping = false;
             store.interaction_state.touch_active = false;
+            store.interaction_state.pointer_active = false;
             if !crate::toast::hotkey::is_focus_within_element(&viewport_id) {
                 store.interaction_state.focused = false;
             }
@@ -300,6 +301,7 @@ pub fn ToastViewport(props: ToastViewportProps) -> Element {
                             store.interaction_state.focused = false;
                             store.interaction_state.swiping = false;
                             store.interaction_state.touch_active = false;
+                            store.interaction_state.pointer_active = false;
                             store.clear_viewport_pointer_press();
                             store.sync_interaction_state();
                             if focus_was_inside {
@@ -453,6 +455,7 @@ pub fn ToastViewport(props: ToastViewportProps) -> Element {
                             s.interaction_state.hovered
                                 && !s.interaction_state.swiping
                                 && !s.interaction_state.touch_active
+                                && !s.interaction_state.pointer_active
                         });
                         if !should_check {
                             return;
@@ -736,10 +739,9 @@ pub fn ToastViewport(props: ToastViewportProps) -> Element {
             ListenerCallback::<PlatformEventData>::new(move |_: Event<PlatformEventData>| {
                 if let Some(mut sig) = try_toast_store_signal(tid_for_leave.as_deref()) {
                     let _ = sig.try_write().map(|mut s| s.handle_viewport_mouse_leave());
-                    if sig
-                        .try_peek()
-                        .is_ok_and(|s| !s.interaction_state.swiping)
-                    {
+                    if sig.try_peek().is_ok_and(|s| {
+                        !s.interaction_state.swiping && !s.interaction_state.pointer_active
+                    }) {
                         schedule_viewport_pointer_press_release(tid_for_leave.clone());
                     }
                 }
@@ -845,9 +847,10 @@ pub fn ToastViewport(props: ToastViewportProps) -> Element {
                 spawn_root_task(async move {
                     let _ = futures_util::future::select(
                         Box::pin(oxidase::frame::next_frame()),
-                        Box::pin(futures_timer::Delay::new(std::time::Duration::from_millis(
-                            10,
-                        ))),
+                        Box::pin(monoxus_core::toast::clock_delay(
+                            monoxus_dom_foundation::foundation::host::dom_host(),
+                            std::time::Duration::from_millis(10),
+                        )),
                     )
                     .await;
                     if !crate::toast::hotkey::is_focus_within_any_viewport_for_toaster(

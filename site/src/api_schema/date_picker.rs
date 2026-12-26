@@ -12,8 +12,10 @@ pub(super) const POPOVER_PORTAL_PART: PartDoc = PartDoc {
     description: "Teleports the calendar popover content to a PortalHost.",
     props: &[
         PropDoc { name: "host", type_simple: "PortalHost", type_full: "Option<PortalHost>", default: Some("PortalHost::Default"), required: false, description: "Target portal host override." },
+        PropDoc { name: "container", type_simple: "PortalHost", type_full: "Option<PortalHost>", default: None, required: false, description: "Alias for target portal host override." },
         PropDoc { name: "disabled", type_simple: "bool", type_full: "bool", default: Some("false"), required: false, description: "Renders portal children inline without teleporting when true." },
         PropDoc { name: "force_mount", type_simple: "bool", type_full: "bool", default: Some("false"), required: false, description: "Keeps the portal mounted when closed." },
+        PropDoc { name: "keep_mounted", type_simple: "bool", type_full: "bool", default: Some("false"), required: false, description: "Keeps portal children mounted in the DOM with `hidden` when closed." },
     ],
     data_attrs: &[
         DataAttrDoc { name: "data-portal-anchor", values: "\"\"", description: "Marker on the inline anchor wrapper." },
@@ -55,10 +57,8 @@ pub(super) const DATE_PICKER_DOC: ComponentDoc = ComponentDoc {
     title: "Date Picker",
     description: "Composite date picker combining a segmented DateField input with a floating Popover calendar dialog, synchronized value/placeholder state, and automatic close-on-select behavior.",
     keywords: "date picker calendar popover input field dialog floating schedule",
-    anatomy: "use monoxus::DatePicker;\n\nrsx! {\n    DatePicker::Root {\n        DatePicker::Label { \"Date\" }\n        div {\n            DatePicker::Input {\n                render_children: move |segments| rsx! {\n                    for seg in segments {\n                        DatePicker::Segment { key: \"{seg.index}\", part: seg.kind(), index: Some(seg.index) }\n                    }\n                }\n            }\n            DatePicker::Trigger { \"Pick\" }\n        }\n        DatePicker::Portal {\n            DatePicker::Content {\n                DatePicker::Calendar {\n                    render_children: move |snap| rsx! {\n                        DatePicker::Header {\n                            DatePicker::PrevButton {}\n                            DatePicker::Heading {}\n                            DatePicker::NextButton {}\n                        }\n                        for (month_idx, month) in snap.months.iter().enumerate() {\n                            DatePicker::Grid { month_idx,\n                                DatePicker::GridHead {\n                                    DatePicker::GridRow {\n                                        for weekday in &snap.weekdays {\n                                            DatePicker::HeadCell { \"{weekday}\" }\n                                        }\n                                    }\n                                }\n                                DatePicker::GridBody {\n                                    for week in &month.weeks {\n                                        DatePicker::GridRow {\n                                            for date in week {\n                                                DatePicker::Cell { date: *date, month: month.value,\n                                                    DatePicker::Day {}\n                                                }\n                                            }\n                                        }\n                                    }\n                                }\n                            }\n                        }\n                    }\n                }\n            }\n        }\n    }\n}",
+    anatomy: "use monoxus::DatePicker;\n\nrsx! {\n    DatePicker {\n        DatePicker::Label {}\n        DatePicker::Input {\n            DatePicker::Segment {}\n        }\n        DatePicker::Trigger {}\n        DatePicker::Portal {\n            DatePicker::Content {\n                DatePicker::Calendar {\n                    DatePicker::Header {\n                        DatePicker::PrevButton {}\n                        DatePicker::Heading {}\n                        DatePicker::NextButton {}\n                    }\n                    DatePicker::Grid {\n                        DatePicker::GridHead {\n                            DatePicker::GridRow {\n                                DatePicker::HeadCell {}\n                            }\n                        }\n                        DatePicker::GridBody {\n                            DatePicker::GridRow {\n                                DatePicker::Cell {\n                                    DatePicker::Day {}\n                                }\n                            }\n                        }\n                    }\n                }\n            }\n        }\n    }\n}",
     source_path: "crates/monoxus-dom-datetime/src/date_picker/mod.rs",
-    aria_url: "https://www.w3.org/WAI/ARIA/apg/patterns/dialog-modal/examples/datepicker-dialog/",
-    aria_label: "WAI-ARIA Date Picker Dialog Pattern",
     parts: &[
         PartDoc {
             name: "DatePickerRoot",
@@ -91,7 +91,7 @@ pub(super) const DATE_PICKER_DOC: ComponentDoc = ComponentDoc {
                 PropDoc { name: "required", type_simple: "bool", type_full: "bool", default: Some("false"), required: false, description: "Marks the embedded date field as required." },
                 PropDoc { name: "read_only_segments", type_simple: "Vec<EditableSegmentKind>", type_full: "Vec<EditableSegmentKind>", default: Some("Vec::new()"), required: false, description: "Specific segments locked as read-only." },
                 PropDoc { name: "validate", type_simple: "Callback<DateValue, Option<Vec<String>>>", type_full: "Option<Callback<DateValue, Option<Vec<String>>>>", default: None, required: false, description: "Custom validator returning optional error messages." },
-                PropDoc { name: "on_invalid", type_simple: "EventHandler<FieldInvalidEvent>", type_full: "Option<EventHandler<FieldInvalidEvent>>", default: None, required: false, description: "Called when field validation transitions to invalid." },
+                PropDoc { name: "on_invalid", type_simple: "EventHandler<DatePicker::InvalidEvent>", type_full: "Option<EventHandler<DatePicker::InvalidEvent>>", default: None, required: false, description: "Called when field validation transitions to invalid." },
                 PropDoc { name: "error_message_id", type_simple: "String", type_full: "Option<String>", default: None, required: false, description: "External error message ID linked via aria-describedby when invalid." },
                 PropDoc { name: "is_date_disabled", type_simple: "Callback<CalendarDate, bool>", type_full: "Option<Callback<CalendarDate, bool>>", default: None, required: false, description: "Disables matching dates in the calendar and marks them invalid in the field." },
                 PropDoc { name: "is_date_unavailable", type_simple: "Callback<CalendarDate, bool>", type_full: "Option<Callback<CalendarDate, bool>>", default: None, required: false, description: "Marks matching dates unavailable in the calendar and invalid in the field." },
@@ -119,7 +119,7 @@ pub(super) const DATE_PICKER_DOC: ComponentDoc = ComponentDoc {
             name: "DatePickerTrigger",
             description: "Button (`data-segment=\"trigger\"`) that toggles the calendar popover and participates in DateField arrow-key traversal.",
             props: &[
-                PropDoc { name: "disabled", type_simple: "bool", type_full: "bool", default: Some("false"), required: false, description: "Disables the trigger independently of DatePickerRoot." },
+                PropDoc { name: "disabled", type_simple: "bool", type_full: "bool", default: Some("false"), required: false, description: "Disables the trigger independently of DatePicker." },
             ],
             data_attrs: &[
                 DataAttrDoc { name: "data-state", values: "\"open\" | \"closed\"", description: "Current popover open state." },
@@ -135,8 +135,8 @@ pub(super) const DATE_PICKER_DOC: ComponentDoc = ComponentDoc {
             props: &[
                 PropDoc { name: "force_mount", type_simple: "bool", type_full: "bool", default: Some("false"), required: false, description: "Keeps content mounted when closed." },
                 PropDoc { name: "keep_mounted", type_simple: "bool", type_full: "bool", default: Some("false"), required: false, description: "Keeps content mounted with `hidden` after exit transitions complete." },
-                PropDoc { name: "side", type_simple: "PlacementSide", type_full: "Option<PlacementSide>", default: Some("PlacementSide::Bottom"), required: false, description: "Preferred side relative to trigger." },
-                PropDoc { name: "align", type_simple: "PlacementAlign", type_full: "Option<PlacementAlign>", default: Some("PlacementAlign::Center"), required: false, description: "Preferred alignment along the trigger axis." },
+                PropDoc { name: "side", type_simple: "DatePicker::Side", type_full: "Option<DatePicker::Side>", default: Some("DatePicker::Side::Bottom"), required: false, description: "Preferred side relative to trigger." },
+                PropDoc { name: "align", type_simple: "DatePicker::Align", type_full: "Option<DatePicker::Align>", default: Some("DatePicker::Align::Center"), required: false, description: "Preferred alignment along the trigger axis." },
                 PropDoc { name: "side_offset", type_simple: "f32", type_full: "Option<f32>", default: None, required: false, description: "Distance in pixels from the trigger." },
                 PropDoc { name: "align_offset", type_simple: "f32", type_full: "Option<f32>", default: None, required: false, description: "Offset in pixels along the alignment axis." },
                 PropDoc { name: "avoid_collisions", type_simple: "bool", type_full: "Option<bool>", default: Some("true"), required: false, description: "Flips/shifts placement to stay within viewport bounds." },
@@ -146,10 +146,11 @@ pub(super) const DATE_PICKER_DOC: ComponentDoc = ComponentDoc {
                 PropDoc { name: "sticky", type_simple: "StickyStrategy", type_full: "Option<StickyStrategy>", default: None, required: false, description: "Sticky alignment strategy (Partial | Always)." },
                 PropDoc { name: "hide_when_detached", type_simple: "bool", type_full: "Option<bool>", default: None, required: false, description: "Hides content when the trigger is scrolled out of view." },
                 PropDoc { name: "custom_anchor", type_simple: "String", type_full: "Option<String>", default: None, required: false, description: "Custom anchor element ID." },
-                PropDoc { name: "open_focus", type_simple: "PopoverOpenFocusPolicy", type_full: "Option<PopoverOpenFocusPolicy>", default: None, required: false, description: "Focus policy on open; defaults to focusing the active calendar day cell." },
-                PropDoc { name: "close_focus", type_simple: "PopoverCloseFocusPolicy", type_full: "Option<PopoverCloseFocusPolicy>", default: Some("PopoverCloseFocusPolicy::Trigger"), required: false, description: "Focus restoration policy on close." },
-                PropDoc { name: "scroll_lock", type_simple: "PopoverScrollLockPolicy", type_full: "Option<PopoverScrollLockPolicy>", default: None, required: false, description: "Document scroll lock policy while open." },
-                PropDoc { name: "outside_interaction", type_simple: "PopoverOutsideInteractionPolicy", type_full: "Option<PopoverOutsideInteractionPolicy>", default: None, required: false, description: "Outside interaction policy while open." },
+                PropDoc { name: "position_method", type_simple: "FloatingPositionMethod", type_full: "Option<FloatingPositionMethod>", default: Some("FloatingPositionMethod::Absolute"), required: false, description: "CSS positioning strategy for the floating content wrapper (Absolute on Web, coerced to Fixed on Blitz Native)." },
+                PropDoc { name: "open_focus", type_simple: "DatePicker::OpenFocusPolicy", type_full: "Option<DatePicker::OpenFocusPolicy>", default: None, required: false, description: "Focus policy on open; defaults to focusing the active calendar day cell." },
+                PropDoc { name: "close_focus", type_simple: "DatePicker::CloseFocusPolicy", type_full: "Option<DatePicker::CloseFocusPolicy>", default: Some("DatePicker::CloseFocusPolicy::Trigger"), required: false, description: "Focus restoration policy on close." },
+                PropDoc { name: "scroll_lock", type_simple: "DatePicker::ScrollLockPolicy", type_full: "Option<DatePicker::ScrollLockPolicy>", default: None, required: false, description: "Document scroll lock policy while open." },
+                PropDoc { name: "outside_interaction", type_simple: "DatePicker::OutsideInteractionPolicy", type_full: "Option<DatePicker::OutsideInteractionPolicy>", default: None, required: false, description: "Outside interaction policy while open." },
                 PropDoc { name: "prevent_body_pointer_events", type_simple: "bool", type_full: "Option<bool>", default: None, required: false, description: "Overrides body pointer-events blocking when modal." },
                 PropDoc { name: "escape_key_down_behavior", type_simple: "DismissBehavior", type_full: "Option<DismissBehavior>", default: Some("DismissBehavior::Close"), required: false, description: "4-way policy for Escape dismissal." },
                 PropDoc { name: "interact_outside_behavior", type_simple: "DismissBehavior", type_full: "Option<DismissBehavior>", default: Some("DismissBehavior::Close"), required: false, description: "4-way policy for outside pointer dismissal." },
@@ -172,10 +173,17 @@ pub(super) const DATE_PICKER_DOC: ComponentDoc = ComponentDoc {
             css_vars: &[
                 CssVarDoc { name: "--monoxus-popover-floating-x", description: "Resolved X coordinate in pixels." },
                 CssVarDoc { name: "--monoxus-popover-floating-y", description: "Resolved Y coordinate in pixels." },
+                CssVarDoc { name: "--monoxus-popover-transform-origin-x", description: "Transform origin X in pixels." },
+                CssVarDoc { name: "--monoxus-popover-transform-origin-y", description: "Transform origin Y in pixels." },
                 CssVarDoc { name: "--monoxus-popover-available-width", description: "Available horizontal space in pixels." },
                 CssVarDoc { name: "--monoxus-popover-available-height", description: "Available vertical space in pixels." },
                 CssVarDoc { name: "--monoxus-popover-anchor-width", description: "Trigger width in pixels." },
                 CssVarDoc { name: "--monoxus-popover-anchor-height", description: "Trigger height in pixels." },
+                CssVarDoc { name: "--monoxus-popover-content-width", description: "Content width in pixels." },
+                CssVarDoc { name: "--monoxus-popover-content-height", description: "Content height in pixels." },
+                CssVarDoc { name: "--monoxus-popover-content-transform-origin", description: "Combined transform-origin value." },
+                CssVarDoc { name: "--monoxus-popover-content-available-width", description: "Combined available width." },
+                CssVarDoc { name: "--monoxus-popover-content-available-height", description: "Combined available height." },
             ],
         },
         PartDoc {
@@ -184,10 +192,10 @@ pub(super) const DATE_PICKER_DOC: ComponentDoc = ComponentDoc {
             props: &[
                 PropDoc { name: "force_mount", type_simple: "bool", type_full: "bool", default: Some("false"), required: false, description: "Keeps content mounted when closed." },
                 PropDoc { name: "keep_mounted", type_simple: "bool", type_full: "bool", default: Some("false"), required: false, description: "Keeps content mounted with `hidden` after exit transitions complete." },
-                PropDoc { name: "open_focus", type_simple: "PopoverOpenFocusPolicy", type_full: "Option<PopoverOpenFocusPolicy>", default: None, required: false, description: "Focus policy on open." },
-                PropDoc { name: "close_focus", type_simple: "PopoverCloseFocusPolicy", type_full: "Option<PopoverCloseFocusPolicy>", default: Some("PopoverCloseFocusPolicy::Trigger"), required: false, description: "Focus restoration policy on close." },
-                PropDoc { name: "scroll_lock", type_simple: "PopoverScrollLockPolicy", type_full: "Option<PopoverScrollLockPolicy>", default: None, required: false, description: "Document scroll lock policy while open." },
-                PropDoc { name: "outside_interaction", type_simple: "PopoverOutsideInteractionPolicy", type_full: "Option<PopoverOutsideInteractionPolicy>", default: None, required: false, description: "Outside interaction policy while open." },
+                PropDoc { name: "open_focus", type_simple: "DatePicker::OpenFocusPolicy", type_full: "Option<DatePicker::OpenFocusPolicy>", default: None, required: false, description: "Focus policy on open." },
+                PropDoc { name: "close_focus", type_simple: "DatePicker::CloseFocusPolicy", type_full: "Option<DatePicker::CloseFocusPolicy>", default: Some("DatePicker::CloseFocusPolicy::Trigger"), required: false, description: "Focus restoration policy on close." },
+                PropDoc { name: "scroll_lock", type_simple: "DatePicker::ScrollLockPolicy", type_full: "Option<DatePicker::ScrollLockPolicy>", default: None, required: false, description: "Document scroll lock policy while open." },
+                PropDoc { name: "outside_interaction", type_simple: "DatePicker::OutsideInteractionPolicy", type_full: "Option<DatePicker::OutsideInteractionPolicy>", default: None, required: false, description: "Outside interaction policy while open." },
                 PropDoc { name: "prevent_body_pointer_events", type_simple: "bool", type_full: "Option<bool>", default: None, required: false, description: "Overrides body pointer-events blocking when modal." },
                 PropDoc { name: "escape_key_down_behavior", type_simple: "DismissBehavior", type_full: "Option<DismissBehavior>", default: Some("DismissBehavior::Close"), required: false, description: "4-way policy for Escape dismissal." },
                 PropDoc { name: "interact_outside_behavior", type_simple: "DismissBehavior", type_full: "Option<DismissBehavior>", default: Some("DismissBehavior::Close"), required: false, description: "4-way policy for outside pointer dismissal." },
@@ -209,9 +217,9 @@ pub(super) const DATE_PICKER_DOC: ComponentDoc = ComponentDoc {
         POPOVER_CLOSE_PART,
         PartDoc {
             name: "DatePickerCalendar",
-            description: "Embedded Calendar view automatically synchronized with its ancestor DatePickerRoot value, placeholder, predicates, and configuration.",
+            description: "Embedded Calendar view automatically synchronized with its ancestor DatePicker value, placeholder, predicates, and configuration.",
             props: &[
-                PropDoc { name: "render_children", type_simple: "Callback<CalendarSnapshot, Element>", type_full: "Option<Callback<CalendarSnapshot, Element>>", default: None, required: false, description: "Render callback receiving CalendarSnapshot." },
+                PropDoc { name: "render_children", type_simple: "Callback<Calendar::Snapshot, Element>", type_full: "Option<Callback<Calendar::Snapshot, Element>>", default: None, required: false, description: "Render callback receiving Calendar::Snapshot." },
             ],
             data_attrs: &[
                 DataAttrDoc { name: "data-calendar-root", values: "\"\"", description: "Identifies the embedded calendar root." },
@@ -236,9 +244,9 @@ pub(super) const DATE_PICKER_DOC: ComponentDoc = ComponentDoc {
         CALENDAR_YEAR_SELECT_PART,
     ],
     keyboard: &[
-        KeyboardDoc { key: "ArrowLeft / ArrowRight", description: "Moves focus between segments and seamlessly between the last segment and DatePickerTrigger." },
-        KeyboardDoc { key: "ArrowUp / ArrowDown / 0-9", description: "Edits date segments inside DatePickerInput, or navigates days inside DatePickerCalendar." },
-        KeyboardDoc { key: "Enter / Space", description: "Opens the calendar popover from DatePickerTrigger, or selects the focused day in DatePickerCalendar." },
-        KeyboardDoc { key: "Escape", description: "Closes the calendar popover and restores focus to DatePickerTrigger." },
+        KeyboardDoc { key: "ArrowLeft / ArrowRight", description: "Moves focus between segments and seamlessly between the last segment and DatePicker::Trigger." },
+        KeyboardDoc { key: "ArrowUp / ArrowDown / 0-9", description: "Edits date segments inside DatePicker::Input, or navigates days inside DatePicker::Calendar." },
+        KeyboardDoc { key: "Enter / Space", description: "Opens the calendar popover from DatePicker::Trigger, or selects the focused day in DatePicker::Calendar." },
+        KeyboardDoc { key: "Escape", description: "Closes the calendar popover and restores focus to DatePicker::Trigger." },
     ],
 };

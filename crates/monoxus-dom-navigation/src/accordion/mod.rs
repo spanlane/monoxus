@@ -8,8 +8,8 @@ pub use self::components::AccordionRoot as Accordion;
 pub use self::{components::*, runtime::*};
 
 pub use self::{
-    AccordionContent as Content, AccordionContentProps as ContentProps, AccordionHeader as Header,
-    AccordionHeaderProps as HeaderProps, AccordionItem as Item, AccordionItemProps as ItemProps,
+    AccordionHeader as Header, AccordionHeaderProps as HeaderProps, AccordionItem as Item,
+    AccordionItemProps as ItemProps, AccordionPanel as Panel, AccordionPanelProps as PanelProps,
     AccordionRoot as Root, AccordionRootProps as RootProps, AccordionTrigger as Trigger,
     AccordionTriggerProps as TriggerProps,
 };

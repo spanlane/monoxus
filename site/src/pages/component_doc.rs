@@ -4,10 +4,9 @@ use dioxus::prelude::*;
 
 use crate::api_schema::{component_to_markdown, find_component_doc, part_display_name};
 use crate::components::{
-    ComponentPreview, CssVariablesTable, DataAttributesTable, DocPageHeader, DocPageShell,
-    KeyboardTable, PageHead, PropsTable,
+    CssVariablesTable, DataAttributesTable, DocPageHeader, DocPageShell, KeyboardTable, PageHead,
+    PreviewAlign, PropsTable, StoryPreviewCard,
 };
-use crate::demos::demo_source;
 use crate::docs_data::{TocItem, highlighted_anatomy};
 use crate::routes::Route;
 
@@ -20,7 +19,7 @@ pub fn ComponentDocPage(slug: String) -> Element {
             PageHead {
                 title: "Component Not Found — Monoxus".to_string(),
                 description: format!("No component reference page exists for \"{slug}\" yet."),
-                robots: Some("noindex, follow".to_string()),
+                robots: "noindex, follow".to_string(),
             }
             DocPageShell {
                 toc: Vec::new(),
@@ -50,18 +49,32 @@ pub fn ComponentDocPage(slug: String) -> Element {
         };
     };
 
-    let mut toc = vec![
-        TocItem {
-            id: "anatomy",
-            title: Cow::Borrowed("Anatomy"),
+    let component_stories = crate::stories::stories_for_component(doc.title);
+
+    let mut toc = vec![TocItem {
+        id: "anatomy",
+        title: Cow::Borrowed("Anatomy"),
+        level: 2,
+    }];
+    if component_stories.len() > 1 {
+        toc.push(TocItem {
+            id: "examples",
+            title: Cow::Borrowed("Examples"),
             level: 2,
-        },
-        TocItem {
-            id: "api-reference",
-            title: Cow::Borrowed("API Reference"),
-            level: 2,
-        },
-    ];
+        });
+        for story in component_stories.iter().skip(1) {
+            toc.push(TocItem {
+                id: story.slug(),
+                title: Cow::Borrowed(story.meta().title),
+                level: 3,
+            });
+        }
+    }
+    toc.push(TocItem {
+        id: "api-reference",
+        title: Cow::Borrowed("API Reference"),
+        level: 2,
+    });
     for part in doc.parts.iter() {
         toc.push(TocItem {
             id: part.name,
@@ -77,7 +90,11 @@ pub fn ComponentDocPage(slug: String) -> Element {
         });
     }
 
-    let markdown_content = component_to_markdown(doc, demo_source(doc.slug));
+    let markdown_source: String = component_stories
+        .first()
+        .map(|s| storybooxus::StoryContext::headless(s.instantiate()).render_codegen(None, false))
+        .unwrap_or_default();
+    let markdown_content = component_to_markdown(doc, &markdown_source);
     let source_url = format!(
         "https://github.com/spanlane/monoxus/blob/main/{}",
         doc.source_path
@@ -88,7 +105,7 @@ pub fn ComponentDocPage(slug: String) -> Element {
         PageHead {
             title: format!("{} — Monoxus", doc.title),
             description: doc.description.to_string(),
-            canonical_path: Some(current_path.clone()),
+            canonical_path: current_path.clone(),
         }
         DocPageShell {
             toc,
@@ -98,14 +115,18 @@ pub fn ComponentDocPage(slug: String) -> Element {
                 title: doc.title.to_string(),
                 description: doc.description.to_string(),
                 markdown_content,
-                source_url: Some(source_url),
-                aria_url: (!doc.aria_url.is_empty()).then(|| doc.aria_url.to_string()),
-                aria_label: (!doc.aria_label.is_empty()).then(|| doc.aria_label.to_string()),
+                source_url,
+                storybooxus_href: crate::stories::find_story(doc.slug)
+                    .map(|_| format!("/storybooxus/{}", doc.slug)),
             }
 
             // Hero Demo + Collapsible Source
-            ComponentPreview {
+            StoryPreviewCard {
                 slug: doc.slug.to_string(),
+                align: match doc.slug {
+                    "accordion" | "collapsible" => PreviewAlign::Start,
+                    _ => PreviewAlign::Center,
+                },
             }
 
             // Anatomy
@@ -124,6 +145,47 @@ pub fn ComponentDocPage(slug: String) -> Element {
                     class: "code-block-scroll mt-4 overflow-x-auto overscroll-x-contain rounded-card-sm border border-border-card bg-zinc-50 p-4 font-mono text-[13px] leading-relaxed text-foreground dark:bg-neutral-900/80",
                     code {
                         dangerous_inner_html: "{highlighted_anatomy}",
+                    }
+                }
+            }
+
+            // Examples (story-backed components)
+            if component_stories.len() > 1 {
+                section {
+                    id: "examples",
+                    class: "mt-12 scroll-mt-24 space-y-10",
+                    h2 {
+                        class: "border-b border-border-card pb-2 text-2xl font-semibold tracking-tight text-foreground",
+                        "Examples"
+                    }
+                    for story in component_stories.iter().skip(1) {
+                        {
+                            let example_slug = story.slug().to_string();
+                            let example_title = story.meta().title;
+                            let example_desc = story.meta().description;
+                            rsx! {
+                                div {
+                                    key: "{example_slug}",
+                                    id: "{example_slug}",
+                                    class: "scroll-mt-24 space-y-2",
+                                    h3 {
+                                        class: "text-lg font-semibold tracking-tight text-foreground",
+                                        "{example_title}"
+                                    }
+                                    p {
+                                        class: "text-sm leading-6 text-foreground-alt",
+                                        "{example_desc}"
+                                    }
+                                    StoryPreviewCard {
+                                        slug: example_slug.clone(),
+                                        align: match doc.slug {
+                                            "accordion" | "collapsible" => PreviewAlign::Start,
+                                            _ => PreviewAlign::Center,
+                                        },
+                                    }
+                                }
+                            }
+                        }
                     }
                 }
             }

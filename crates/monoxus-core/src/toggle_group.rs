@@ -21,10 +21,9 @@ use crate::host::{HostHandle, NOOP_HOST, use_monoxus_host_or};
 #[derive(Clone)]
 pub struct ToggleGroupRuntime {
     pub mode: Signal<ToggleGroupMode>,
-    pub single_value: Signal<String>,
-    pub multiple_values: Signal<Vec<String>>,
-    pub single_ctl: ControllableSignal<String>,
-    pub multiple_ctl: ControllableSignal<Vec<String>>,
+    pub values: Signal<Vec<String>>,
+    pub values_ctl: ControllableSignal<Vec<String>>,
+    pub is_value_initialized: Signal<bool>,
     pub single_controlled: Signal<bool>,
     pub multiple_controlled: Signal<bool>,
     pub roving: RovingFocusRuntime,
@@ -38,6 +37,21 @@ pub struct ToggleGroupRuntime {
     pub invalid: Signal<bool>,
     pub root_id: Signal<String>,
     pub root_dom_id: Signal<String>,
+}
+
+/// Shared reactive context provided by `ToggleGroupRoot` to descendant `Toggle` and
+/// `ToggleGroupItem` controls.
+#[derive(Clone)]
+pub struct ToggleGroupContext {
+    pub runtime: ToggleGroupRuntime,
+}
+
+pub fn provide_toggle_group_context(ctx: ToggleGroupContext) {
+    use_context_provider(|| ctx);
+}
+
+pub fn try_use_toggle_group_context() -> Option<ToggleGroupContext> {
+    try_consume_context::<ToggleGroupContext>()
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -60,22 +74,71 @@ pub fn use_toggle_group_runtime_with_host(
     root_dom_id: String,
     host: HostHandle,
 ) -> ToggleGroupRuntime {
-    let has_explicit_default_value = default_value.is_some();
-    let has_explicit_default_values = default_values.is_some();
-    let single_ctl = use_controllable_signal_config_with_host(
-        ControllableConfig::new(value, default_value.unwrap_or_default())
-            .with_explicit_default(has_explicit_default_value)
-            .with_on_change(on_value_change)
-            .with_on_change_details(on_value_change_details)
-            .with_component("ToggleGroupRoot")
-            .with_prop("value"),
-        host,
-    );
-    let multiple_ctl = use_controllable_signal_config_with_host(
-        ControllableConfig::new(values, default_values.unwrap_or_default())
-            .with_explicit_default(has_explicit_default_values)
-            .with_on_change(on_values_change)
-            .with_on_change_details(on_values_change_details)
+    let single_is_controlled = value.is_some();
+    let multiple_is_controlled = values.is_some();
+    let is_value_initialized_now = value.is_some()
+        || default_value.is_some()
+        || values.is_some()
+        || default_values.is_some();
+    let has_explicit_default = default_values.is_some() || default_value.is_some();
+
+    let controlled_vec: Option<Vec<String>> = if let Some(vs) = values {
+        Some(vs)
+    } else {
+        value.map(|v| if v.is_empty() { Vec::new() } else { vec![v] })
+    };
+    let default_vec: Vec<String> = if let Some(dvs) = default_values {
+        dvs
+    } else if let Some(dv) = default_value {
+        if dv.is_empty() { Vec::new() } else { vec![dv] }
+    } else {
+        Vec::new()
+    };
+
+    let mut on_val_slot = use_hook(|| CopyValue::new(on_value_change));
+    on_val_slot.set(on_value_change);
+    let mut on_val_details_slot = use_hook(|| CopyValue::new(on_value_change_details));
+    on_val_details_slot.set(on_value_change_details);
+    let mut on_vals_slot = use_hook(|| CopyValue::new(on_values_change));
+    on_vals_slot.set(on_values_change);
+    let mut on_vals_details_slot = use_hook(|| CopyValue::new(on_values_change_details));
+    on_vals_details_slot.set(on_values_change_details);
+
+    let has_any_change = on_value_change.is_some() || on_values_change.is_some();
+    let has_any_details = on_value_change_details.is_some() || on_values_change_details.is_some();
+
+    let unified_on_change = has_any_change.then(|| {
+        EventHandler::new(move |next: Vec<String>| {
+            if let Ok(Some(cb)) = on_vals_slot.try_read().map(|g| *g) {
+                cb.call(next.clone());
+            }
+            if let Ok(Some(cb)) = on_val_slot.try_read().map(|g| *g) {
+                cb.call(next.into_iter().next().unwrap_or_default());
+            }
+        })
+    });
+
+    let unified_on_details = has_any_details.then(|| {
+        EventHandler::new(move |ev: ChangeEvent<Vec<String>>| {
+            if let Ok(Some(cb)) = on_vals_details_slot.try_read().map(|g| *g) {
+                cb.call(ev.clone());
+            }
+            if let Ok(Some(cb)) = on_val_details_slot.try_read().map(|g| *g) {
+                let single_next = ev.value().first().cloned().unwrap_or_default();
+                let single_ev = ChangeEvent::new(single_next, ev.to_context());
+                cb.call(single_ev.clone());
+                if single_ev.is_canceled() {
+                    ev.cancel();
+                }
+            }
+        })
+    });
+
+    let values_ctl = use_controllable_signal_config_with_host(
+        ControllableConfig::new(controlled_vec, default_vec)
+            .with_explicit_default(has_explicit_default)
+            .with_on_change(unified_on_change)
+            .with_on_change_details(unified_on_details)
             .with_component("ToggleGroupRoot")
             .with_prop("values"),
         host,
@@ -90,12 +153,11 @@ pub fn use_toggle_group_runtime_with_host(
 
     let mut rt = ToggleGroupRuntime {
         mode: use_signal(|| mode),
-        single_value: single_ctl.signal(),
-        multiple_values: multiple_ctl.signal(),
-        single_ctl,
-        multiple_ctl,
-        single_controlled: use_signal(|| single_ctl.is_controlled()),
-        multiple_controlled: use_signal(|| multiple_ctl.is_controlled()),
+        values: values_ctl.signal(),
+        values_ctl,
+        is_value_initialized: use_signal(|| is_value_initialized_now),
+        single_controlled: use_signal(|| single_is_controlled),
+        multiple_controlled: use_signal(|| multiple_is_controlled),
         roving,
         current_tab_stop: roving.current_tab_stop,
         registry: roving.registry,
@@ -111,8 +173,9 @@ pub fn use_toggle_group_runtime_with_host(
 
     sync_signal(&mut rt.root_id, root_id);
     sync_signal(&mut rt.mode, mode);
-    sync_signal(&mut rt.single_controlled, single_ctl.is_controlled());
-    sync_signal(&mut rt.multiple_controlled, multiple_ctl.is_controlled());
+    sync_signal(&mut rt.is_value_initialized, is_value_initialized_now);
+    sync_signal(&mut rt.single_controlled, single_is_controlled);
+    sync_signal(&mut rt.multiple_controlled, multiple_is_controlled);
     sync_signal(&mut rt.orientation, orientation);
     sync_signal(&mut rt.dir, dir);
     sync_signal(&mut rt.roving_focus, roving_focus);
@@ -166,27 +229,39 @@ impl ToggleGroupRuntime {
         self.roving
     }
 
+    pub fn values(&self) -> Vec<String> {
+        self.values.read().clone()
+    }
+
+    pub fn single_value(&self) -> String {
+        self.values.read().first().cloned().unwrap_or_default()
+    }
+
+    pub fn multiple_values(&self) -> Vec<String> {
+        self.values.read().clone()
+    }
+
+    pub fn is_value_initialized(&self) -> bool {
+        *self.is_value_initialized.read()
+    }
+
     pub fn state(&self) -> ToggleGroup {
         let scope = ScopeHandle::root("toggle-group").child((self.root_id)());
+        let values = self.values();
+        let single = values.first().cloned().unwrap_or_default();
         ToggleGroup::new(scope, (self.mode)())
             .with_orientation((self.orientation)())
             .with_direction((self.dir)())
             .with_roving_focus((self.roving_focus)())
             .with_loop_focus((self.loop_focus)())
             .with_disabled((self.disabled)())
-            .with_single_value((self.single_value)())
-            .with_multiple_values((self.multiple_values)())
+            .with_single_value(single)
+            .with_multiple_values(values)
             .with_current_tab_stop((self.roving.current_tab_stop)())
     }
 
     pub fn is_item_pressed(&self, value: &str) -> bool {
-        match (self.mode)() {
-            ToggleGroupMode::Single => {
-                let current = (self.single_value)();
-                !current.is_empty() && current == value
-            }
-            ToggleGroupMode::Multiple => (self.multiple_values)().iter().any(|v| v == value),
-        }
+        self.values.read().iter().any(|v| v == value)
     }
 
     pub fn is_effective_disabled(&self, item_disabled: bool) -> bool {
@@ -236,33 +311,71 @@ impl ToggleGroupRuntime {
     }
 
     pub fn toggle_item_with_context(&self, value: &str, ctx: ChangeContext) -> ChangeOutcome {
+        let currently_pressed = self.values_ctl.peek().iter().any(|v| v == value);
+        self.set_item_pressed_with_context(value, !currently_pressed, ctx)
+    }
+
+    pub fn set_item_pressed_with_context(
+        &self,
+        value: &str,
+        next_pressed: bool,
+        ctx: ChangeContext,
+    ) -> ChangeOutcome {
         if *self.disabled.peek() {
             return ChangeOutcome::Unchanged;
         }
-        let outcome = match *self.mode.peek() {
+        let current = self.values_ctl.peek();
+        let currently_pressed = current.iter().any(|v| v == value);
+        if currently_pressed == next_pressed {
+            return ChangeOutcome::Unchanged;
+        }
+        let next = match *self.mode.peek() {
             ToggleGroupMode::Single => {
-                let current = self.single_ctl.peek();
-                let next = if current == value {
-                    String::new()
+                if next_pressed {
+                    vec![value.to_string()]
                 } else {
-                    value.to_string()
-                };
-                self.single_ctl.set_with_context(next, ctx)
+                    Vec::new()
+                }
             }
             ToggleGroupMode::Multiple => {
-                let mut list = self.multiple_ctl.peek();
-                if let Some(pos) = list.iter().position(|v| v == value) {
-                    list.remove(pos);
-                } else {
+                let mut list = current;
+                if next_pressed {
                     list.push(value.to_string());
+                } else {
+                    list.retain(|v| v != value);
                 }
-                self.multiple_ctl.set_with_context(list, ctx)
+                list
             }
         };
+        let outcome = self.values_ctl.set_with_context(next, ctx);
         if outcome.is_accepted() {
             self.roving.set_current_tab_stop(Some(value.to_string()));
         }
         outcome
+    }
+
+    pub fn set_values_with_context(
+        &self,
+        next: Vec<String>,
+        ctx: ChangeContext,
+    ) -> ChangeOutcome {
+        if *self.disabled.peek() {
+            return ChangeOutcome::Unchanged;
+        }
+        self.values_ctl.set_with_context(next, ctx)
+    }
+
+    pub fn set_single_value_with_context(
+        &self,
+        next: String,
+        ctx: ChangeContext,
+    ) -> ChangeOutcome {
+        let vec_next = if next.is_empty() {
+            Vec::new()
+        } else {
+            vec![next]
+        };
+        self.set_values_with_context(vec_next, ctx)
     }
 
     pub fn focus_item(&self, value: &str) {
@@ -298,5 +411,74 @@ impl ToggleGroupRuntime {
         let resolved = self.resolve_tab_stop();
         self.state()
             .item_attributes(value, item_id, item_disabled, resolved.as_deref())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn unified_toggle_group_runtime_preserves_state_across_dynamic_mode_switch() {
+        let mut dom = VirtualDom::new(|| {
+            let mut rt = use_toggle_group_runtime_with_host(
+                ToggleGroupMode::Single,
+                None,
+                Some("left".to_string()),
+                None,
+                None,
+                None,
+                None,
+                None,
+                None,
+                ToggleGroupOrientation::Horizontal,
+                Direction::Ltr,
+                true,
+                true,
+                false,
+                "tg-1".to_string(),
+                "tg-1".to_string(),
+                NOOP_HOST,
+            );
+
+            assert!(rt.is_value_initialized());
+            assert!(rt.is_item_pressed("left"));
+            assert_eq!(rt.single_value(), "left");
+            assert_eq!(rt.multiple_values(), vec!["left".to_string()]);
+
+            let ctx = ChangeContext::new(ChangeReason::Toggle, ChangeSource::Mouse);
+            // Switch dynamically to Multiple: "left" stays pressed, pressing "center" adds it
+            rt.mode.set(ToggleGroupMode::Multiple);
+            assert!(rt.is_item_pressed("left"));
+            assert!(
+                rt.set_item_pressed_with_context("center", true, ctx)
+                    .is_accepted()
+            );
+            assert_eq!(rt.values(), vec!["left".to_string(), "center".to_string()]);
+
+            // Switch back to Single: existing selection preserved until next single press
+            rt.mode.set(ToggleGroupMode::Single);
+            assert!(rt.is_item_pressed("left"));
+            assert!(
+                rt.set_item_pressed_with_context("right", true, ctx)
+                    .is_accepted()
+            );
+            assert_eq!(rt.values(), vec!["right".to_string()]);
+            assert_eq!(rt.single_value(), "right");
+
+            // Unpressing in single mode clears selection
+            assert!(
+                rt.set_item_pressed_with_context("right", false, ctx)
+                    .is_accepted()
+            );
+            assert!(rt.values().is_empty());
+
+            // Context provider/consumer
+            provide_toggle_group_context(ToggleGroupContext { runtime: rt });
+            assert!(try_use_toggle_group_context().is_some());
+
+            rsx! { div {} }
+        });
+        dom.rebuild_in_place();
     }
 }

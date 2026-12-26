@@ -1,8 +1,9 @@
-use std::{borrow::Cow, rc::Rc};
+use std::rc::Rc;
 
 use dioxus::prelude::*;
 use ui_sdk::kernel::ChangeEvent;
 
+use monoxus_core::calendar::{CalendarRuntimeInit, use_calendar_runtime_with_host};
 use monoxus_dom_foundation::{
     agent::{
         ActionDescriptor, AgentHints, AgentSurface, ComponentSnapshot, DispatchExecResult,
@@ -10,24 +11,18 @@ use monoxus_dom_foundation::{
     },
     foundation::{
         compose::{collect_user_attrs, merge_props, push_attr_opt, push_event_handler},
-        config::use_locale_context,
         date_time::{
             CalendarDate, CalendarLocale, MonthFormat, Weekday, WeekdayFormat, YearFormat,
         },
-        shared::{Direction, ScopeHandle, use_direction_context, use_stable_id},
-        state::{ControllableConfig, sync_signal, use_controllable_signal_config},
+        host::dom_host,
+        shared::Direction,
     },
     visually_hidden::VisuallyHidden,
 };
 
 use super::super::{
-    relationships::CalendarRelationships,
-    runtime::{
-        CalendarContext, CalendarRuntime, CalendarSharedContext, calendar_locale_tag,
-        use_calendar_base_runtime, use_today_context,
-    },
-    state::CalendarDefinition,
-    types::{CalendarKind, CalendarMode, CalendarSnapshot},
+    runtime::{CalendarRuntime, calendar_locale_tag},
+    types::{CalendarMode, CalendarSnapshot},
 };
 
 #[derive(Clone, PartialEq, Props)]
@@ -201,139 +196,53 @@ pub(crate) fn render_calendar_root(props: CalendarRootProps) -> Element {
         children,
     } = props;
 
-    let resolved_dir = use_direction_context(dir);
-    let resolved_locale = use_locale_context(locale);
-    let pinned_today = use_today_context(today);
-    let stable_id = use_stable_id(id.clone().map(Cow::Owned)).into_owned();
-    let scope = use_hook(|| ScopeHandle::root("calendar").child(stable_id.clone()));
-    let rels = use_hook(|| CalendarRelationships::new(scope.clone()));
-    let dom_root_id = id.unwrap_or_else(|| rels.root_id().to_string());
-
-    let value_ctl = use_controllable_signal_config(
-        ControllableConfig::new(value, default_value)
-            .with_explicit_default(default_value.is_some())
-            .with_on_change(on_value_change)
-            .with_on_change_details(on_value_change_details)
-            .with_component("CalendarRoot")
-            .with_prop("value"),
-    );
-    let value_sig = value_ctl.signal();
-
-    let has_explicit_default_values = default_values.is_some();
-    let values_ctl = use_controllable_signal_config(
-        ControllableConfig::new(values, default_values.unwrap_or_default())
-            .with_explicit_default(has_explicit_default_values)
-            .with_on_change(on_values_change)
-            .with_on_change_details(on_values_change_details)
-            .with_component("CalendarRoot")
-            .with_prop("values"),
-    );
-    let values_sig = values_ctl.signal();
-
-    let initial_single = *value_sig.peek();
-    let initial_multiple = values_sig.peek().clone();
-    let initial_default_from_value = match mode {
-        CalendarMode::Single => initial_single,
-        CalendarMode::Multiple => initial_multiple.last().copied(),
+    let default_label = if calendar_label.trim().is_empty() {
+        String::from("Calendar")
+    } else {
+        calendar_label.clone()
     };
 
-    let def = CalendarDefinition::new(scope.clone())
-        .with_mode(mode)
-        .with_min_value(min_value)
-        .with_max_value(max_value)
-        .with_disabled(disabled)
-        .with_read_only(read_only)
-        .with_prevent_deselect(prevent_deselect)
-        .with_paged_navigation(paged_navigation)
-        .with_fixed_weeks(fixed_weeks)
-        .with_number_of_months(number_of_months)
-        .with_week_starts_on(week_starts_on)
-        .with_weekday_format(weekday_format)
-        .with_month_format(month_format)
-        .with_year_format(year_format)
-        .with_locale(resolved_locale)
-        .with_calendar_label(calendar_label.clone())
-        .with_direction(resolved_dir)
-        .with_disable_days_outside_month(disable_days_outside_month)
-        .with_max_days(max_days);
-
-    let base = use_calendar_base_runtime(
-        CalendarKind::Calendar,
-        rels.clone(),
-        dom_root_id,
-        def.config.clone(),
-        placeholder,
-        default_placeholder,
-        initial_default_from_value,
-        pinned_today,
-        initial_focus,
-        is_date_disabled,
-        is_date_unavailable,
-        on_placeholder_change,
-        on_placeholder_change_details,
+    let runtime = use_calendar_runtime_with_host(
+        CalendarRuntimeInit {
+            id,
+            mode,
+            value,
+            default_value,
+            on_value_change,
+            on_value_change_details,
+            values,
+            default_values,
+            on_values_change,
+            on_values_change_details,
+            on_date_select,
+            max_days,
+            placeholder,
+            default_placeholder,
+            today,
+            on_placeholder_change,
+            on_placeholder_change_details,
+            min_value,
+            max_value,
+            disabled,
+            read_only,
+            prevent_deselect,
+            paged_navigation,
+            fixed_weeks,
+            number_of_months,
+            week_starts_on,
+            weekday_format,
+            month_format,
+            year_format,
+            locale,
+            calendar_label,
+            dir,
+            disable_days_outside_month,
+            initial_focus,
+            is_date_disabled,
+            is_date_unavailable,
+        },
+        dom_host(),
     );
-
-    let mut def_sig = use_signal(|| def.clone());
-    let mut on_date_select_slot = use_hook(|| CopyValue::new(on_date_select));
-    on_date_select_slot.set(on_date_select);
-
-    use_effect(use_reactive(&def, move |next_def| {
-        sync_signal(&mut def_sig, next_def);
-    }));
-
-    let runtime = CalendarRuntime {
-        base: base.clone(),
-        def: def_sig,
-        value: value_sig,
-        value_ctl,
-        values: values_sig,
-        values_ctl,
-        on_date_select: on_date_select_slot,
-    };
-
-    // Sync external value/placeholder updates.
-    let mut last_single_seen = use_hook(|| CopyValue::new(initial_single));
-    let mut last_multiple_seen = use_hook(|| CopyValue::new(initial_multiple));
-    {
-        let mut rt = runtime.clone();
-        use_effect(move || {
-            let mode = rt.def.read().mode;
-            match mode {
-                CalendarMode::Single => {
-                    let current = *rt.value.read();
-                    if *last_single_seen.read() != current {
-                        last_single_seen.set(current);
-                        if let Some(d) = current
-                            && *rt.placeholder.peek() != d
-                        {
-                            rt.set_placeholder(d);
-                        }
-                    }
-                }
-                CalendarMode::Multiple => {
-                    let current = rt.values.read().clone();
-                    if *last_multiple_seen.read() != current {
-                        last_multiple_seen.set(current.clone());
-                        if let Some(last) = current.last().copied()
-                            && *rt.placeholder.peek() != last
-                        {
-                            rt.set_placeholder(last);
-                        }
-                    }
-                }
-            }
-            let ph = *rt.placeholder.read();
-            let in_view = rt.months.peek().iter().any(|m| m.value.is_same_month(ph));
-            if !in_view {
-                rt.rebuild_months_from(ph);
-            }
-        });
-    }
-
-    use_context_provider(|| CalendarContext {
-        runtime: runtime.clone(),
-    });
-    use_context_provider(|| CalendarSharedContext { runtime: base });
 
     {
         fn build_cal_snap(rt: &CalendarRuntime) -> ComponentSnapshot {
@@ -387,11 +296,6 @@ pub(crate) fn render_calendar_root(props: CalendarRootProps) -> Element {
         let rt_for_surface = runtime.clone();
         let rt_for_dispatch = runtime.clone();
         let rt_for_reader = runtime.clone();
-        let default_label = if calendar_label.trim().is_empty() {
-            String::from("Calendar")
-        } else {
-            calendar_label
-        };
 
         use_agent_surface(
             agent.as_ref(),
@@ -554,8 +458,8 @@ pub(crate) fn render_calendar_root(props: CalendarRootProps) -> Element {
         children
     };
     let internal_children = render_calendar_internal_children(
-        rels.accessible_heading_id(),
-        rels.live_region_id(),
+        runtime.rels.accessible_heading_id(),
+        runtime.rels.live_region_id(),
         &snapshot.full_label,
         &announcement_text,
         body,

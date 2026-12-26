@@ -15,6 +15,7 @@ pub struct SliderTrackProps {
     pub id: Option<String>,
     #[props(default)]
     pub child: Option<Callback<Vec<Attribute>, Element>>,
+    #[props(default)]
     pub children: Element,
     #[props(default, into)]
     pub class: Option<String>,
@@ -56,7 +57,7 @@ pub fn SliderTrack(props: SliderTrackProps) -> Element {
     });
 
     let base_style = attrs.style();
-    let mut base = Vec::with_capacity(6);
+    let mut base = Vec::with_capacity(8);
     base.push(Attribute::new("id", track_id, None, false));
     if !base_style.is_empty() {
         base.push(Attribute::new("style", base_style, None, false));
@@ -68,6 +69,8 @@ pub fn SliderTrack(props: SliderTrackProps) -> Element {
         false,
     ));
     push_attr_opt(&mut base, "data-disabled", attrs.data_disabled());
+    push_attr_opt(&mut base, "data-dragging", attrs.data_dragging);
+    push_attr_opt(&mut base, "data-readonly", attrs.data_readonly);
     base.push(Attribute::new("data-monoxus-slider-track", "", None, false));
     push_event_handler(
         &mut base,

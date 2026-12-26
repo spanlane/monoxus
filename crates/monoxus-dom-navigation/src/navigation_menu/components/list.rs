@@ -108,11 +108,19 @@ pub fn NavigationMenuList(props: NavigationMenuListProps) -> Element {
         }
     };
 
+    let has_indicator = ctx.indicator_config.read().is_some();
+    let track_style = if has_indicator {
+        "display: block; position: relative;"
+    } else {
+        "display: contents;"
+    };
+    let track_marker = has_indicator.then_some(track_attrs.data_monoxus_navigation_menu_track());
+
     rsx! {
         div {
             id: "{track_attrs.id()}",
-            style: "{track_attrs.style()}",
-            "data-monoxus-navigation-menu-track": "{track_attrs.data_monoxus_navigation_menu_track()}",
+            style: "{track_style}",
+            "data-monoxus-navigation-menu-track": track_marker,
             {list_el}
             NavigationMenuIndicatorSlot {}
         }

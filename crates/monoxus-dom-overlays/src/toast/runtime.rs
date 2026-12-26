@@ -1,10 +1,16 @@
 use super::state::{ToastStore, fire_on_remove_if_needed};
 use super::types::*;
-use monoxus_dom_foundation::foundation::browser::spawn_root_task;
 use dioxus::prelude::*;
+use monoxus_core::toast::{
+    MANAGER_STORE_PREFIX, bind_toaster_options, clock_delay, next_toast_manager_id,
+    promise_state_to_options, promise_state_to_update,
+};
+pub use monoxus_core::toast::TIME_BEFORE_UNMOUNT;
+use monoxus_dom_foundation::foundation::browser::spawn_root_task;
+use monoxus_dom_foundation::foundation::host::dom_host;
 use serde::{Deserialize, Serialize};
 use std::cell::RefCell;
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::rc::Rc;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::Duration;
@@ -12,9 +18,7 @@ use std::time::Duration;
 pub use oxidase::WatcherGuard;
 
 const LOCAL_PROVIDER_STORE_PREFIX: &str = "__monoxus-toast-local-";
-const MANAGER_STORE_PREFIX: &str = "__monoxus-toast-mgr-";
 
-static NEXT_TOAST_MANAGER_ID: AtomicU64 = AtomicU64::new(1);
 static NEXT_LOCAL_PROVIDER_ID: AtomicU64 = AtomicU64::new(1);
 
 /// Options bag historically passed to browser monitor bindings.
@@ -386,17 +390,22 @@ pub fn stop_toast_browser_monitor(watcher: WatcherGuard) {
     watcher.stop();
 }
 
-/// Delay duration before evicted toast is removed from store to allow exit animations.
-pub const TIME_BEFORE_UNMOUNT: Duration = Duration::from_millis(200);
-
 /// Canonical global signal store powering imperative `toast::*` calls across the application
 /// when no isolated `toaster_id` or `ToastManager` is specified.
 pub static TOAST_STORE: GlobalSignal<ToastStore> = GlobalSignal::new(ToastStore::default);
 
+#[derive(Default)]
+struct NamedToastStoreRegistryState {
+    stores: BTreeMap<String, Signal<ToastStore>>,
+    mounted_providers: HashMap<Option<String>, usize>,
+    timer_epochs: HashMap<Option<String>, u64>,
+}
+
 /// Per-`VirtualDom` registry holding isolated named [`Signal<ToastStore>`] instances keyed by
-/// `toaster_id`, `ToastManager` ID, or provider-local ID.
+/// `toaster_id`, `ToastManager` ID, or provider-local ID, as well as per-`toaster_id`
+/// `ToastProvider` mount counts and timer cancellation epochs.
 #[derive(Clone, Default)]
-struct NamedToastStoreRegistry(Rc<RefCell<BTreeMap<String, Signal<ToastStore>>>>);
+struct NamedToastStoreRegistry(Rc<RefCell<NamedToastStoreRegistryState>>);
 
 fn named_toast_store_registry() -> Option<NamedToastStoreRegistry> {
     let rt = dioxus::core::Runtime::try_current()?;
@@ -419,7 +428,7 @@ pub(crate) fn allocate_local_provider_store() -> (String, Signal<ToastStore>) {
         Signal::new(ToastStore::with_toaster_id(local_id.clone()))
     };
     if let Some(reg) = named_toast_store_registry() {
-        reg.0.borrow_mut().insert(local_id.clone(), sig);
+        reg.0.borrow_mut().stores.insert(local_id.clone(), sig);
     }
     (local_id, sig)
 }
@@ -428,8 +437,50 @@ pub(crate) fn allocate_local_provider_store() -> (String, Signal<ToastStore>) {
 /// watchers stop addressing it cleanly.
 pub(crate) fn unregister_local_provider_store(local_id: &str) {
     if let Some(reg) = named_toast_store_registry() {
-        reg.0.borrow_mut().remove(local_id);
+        reg.0.borrow_mut().stores.remove(local_id);
     }
+}
+
+/// Registers a mounted `ToastProvider` instance for `toaster_id` (or `None` for the global store).
+pub(crate) fn register_toast_provider_mount(toaster_id: Option<&str>) {
+    let key = normalize_toaster_id(toaster_id);
+    if let Some(reg) = named_toast_store_registry() {
+        let mut state = reg.0.borrow_mut();
+        *state.mounted_providers.entry(key).or_insert(0) += 1;
+    }
+}
+
+/// Unregisters a mounted `ToastProvider` instance for `toaster_id`.
+/// When the last provider for `toaster_id` unmounts (`1 -> 0`), advances its timer epoch and wakes
+/// pending toast timers so in-flight auto-dismiss tasks abort cleanly without firing callbacks on
+/// dropped component scopes.
+pub(crate) fn unregister_toast_provider_mount(toaster_id: Option<&str>) {
+    let key = normalize_toaster_id(toaster_id);
+    let mut should_notify = false;
+    if let Some(reg) = named_toast_store_registry() {
+        let mut state = reg.0.borrow_mut();
+        if let Some(count) = state.mounted_providers.get_mut(&key) {
+            if *count > 1 {
+                *count -= 1;
+            } else {
+                state.mounted_providers.remove(&key);
+                let epoch = state.timer_epochs.entry(key).or_insert(0);
+                *epoch = epoch.wrapping_add(1);
+                should_notify = true;
+            }
+        }
+    }
+    if should_notify {
+        notify_toast_timers();
+    }
+}
+
+/// Returns the current timer cancellation epoch for `toaster_id` within the active `VirtualDom`.
+pub(crate) fn current_timer_epoch(toaster_id: Option<&str>) -> u64 {
+    let key = normalize_toaster_id(toaster_id);
+    named_toast_store_registry()
+        .and_then(|reg| reg.0.borrow().timer_epochs.get(&key).copied())
+        .unwrap_or(0)
 }
 
 /// Resolves the reactive [`Signal<ToastStore>`] for `toaster_id` without lazily re-creating
@@ -440,7 +491,7 @@ pub(crate) fn try_toast_store_signal(toaster_id: Option<&str>) -> Option<Signal<
         return Some(TOAST_STORE.signal());
     };
     let reg = named_toast_store_registry()?;
-    if let Some(&existing) = reg.0.borrow().get(&tid) {
+    if let Some(&existing) = reg.0.borrow().stores.get(&tid) {
         return Some(existing);
     }
     if tid.starts_with(LOCAL_PROVIDER_STORE_PREFIX) {
@@ -453,7 +504,7 @@ pub(crate) fn try_toast_store_signal(toaster_id: Option<&str>) -> Option<Signal<
     } else {
         Signal::new(ToastStore::with_toaster_id(tid.clone()))
     };
-    reg.0.borrow_mut().insert(tid, sig);
+    reg.0.borrow_mut().stores.insert(tid, sig);
     Some(sig)
 }
 
@@ -466,7 +517,7 @@ pub fn toast_store_signal(toaster_id: Option<&str>) -> Signal<ToastStore> {
         return TOAST_STORE.signal();
     };
     if let Some(reg) = named_toast_store_registry() {
-        if let Some(&existing) = reg.0.borrow().get(&tid) {
+        if let Some(&existing) = reg.0.borrow().stores.get(&tid) {
             return existing;
         }
         let sig = if let Some(rt) = dioxus::core::Runtime::try_current() {
@@ -476,7 +527,7 @@ pub fn toast_store_signal(toaster_id: Option<&str>) -> Signal<ToastStore> {
         } else {
             Signal::new(ToastStore::with_toaster_id(tid.clone()))
         };
-        reg.0.borrow_mut().insert(tid, sig);
+        reg.0.borrow_mut().stores.insert(tid, sig);
         return sig;
     }
     TOAST_STORE.signal()
@@ -492,7 +543,7 @@ pub(crate) fn all_toast_store_signals() -> Vec<(Option<String>, Signal<ToastStor
     if dioxus::core::Runtime::try_current().is_some() {
         stores.push((None, TOAST_STORE.signal()));
         if let Some(reg) = named_toast_store_registry() {
-            for (tid, &sig) in reg.0.borrow().iter() {
+            for (tid, &sig) in reg.0.borrow().stores.iter() {
                 stores.push((Some(tid.clone()), sig));
             }
         }
@@ -1223,7 +1274,7 @@ pub struct ToastManager {
 /// `NamedToastStoreRegistry`.
 #[must_use]
 pub fn create_toast_manager() -> ToastManager {
-    let id = NEXT_TOAST_MANAGER_ID.fetch_add(1, Ordering::Relaxed);
+    let id = next_toast_manager_id();
     ToastManager {
         toaster_id: Some(format!("{MANAGER_STORE_PREFIX}{id}")),
     }
@@ -1273,14 +1324,7 @@ impl ToastManager {
     }
 
     fn bind_options(&self, options: Option<ToastOptions>) -> Option<ToastOptions> {
-        match &self.toaster_id {
-            Some(tid) => {
-                let mut opts = options.unwrap_or_default();
-                opts.toaster_id = Some(tid.clone());
-                Some(opts)
-            }
-            None => options,
-        }
+        bind_toaster_options(self.toaster_id.as_deref(), options)
     }
 
     /// Returns the reactive [`Signal<ToastStore>`] backing this manager.
@@ -1497,14 +1541,7 @@ impl ScopedToaster {
     }
 
     fn bind_options(&self, options: Option<ToastOptions>) -> Option<ToastOptions> {
-        match &self.toaster_id {
-            Some(tid) => {
-                let mut opts = options.unwrap_or_default();
-                opts.toaster_id = Some(tid.clone());
-                Some(opts)
-            }
-            None => options,
-        }
+        bind_toaster_options(self.toaster_id.as_deref(), options)
     }
 
     pub fn store_signal(&self) -> Signal<ToastStore> {
@@ -1664,14 +1701,19 @@ pub mod toast {
     use super::*;
 
     async fn wait_for_unmount_delay() {
+        #[cfg(target_arch = "wasm32")]
+        let unmount_delay = Duration::from_millis(600);
+        #[cfg(not(target_arch = "wasm32"))]
+        let unmount_delay = TIME_BEFORE_UNMOUNT;
+
         if oxidase::frame::is_host_driven() {
-            futures_timer::Delay::new(TIME_BEFORE_UNMOUNT).await;
+            clock_delay(dom_host(), unmount_delay).await;
             return;
         }
 
-        let mut delay = Box::pin(futures_timer::Delay::new(TIME_BEFORE_UNMOUNT));
+        let mut delay = Box::pin(clock_delay(dom_host(), unmount_delay));
         let mut accumulated = Duration::ZERO;
-        while accumulated < TIME_BEFORE_UNMOUNT {
+        while accumulated < unmount_delay {
             match futures_util::future::select(
                 Box::pin(oxidase::frame::next_frame()),
                 delay.as_mut(),
@@ -1774,6 +1816,7 @@ pub mod toast {
         id: ToastId,
         generation: u64,
         emptied: bool,
+        spawn_epoch: u64,
     ) {
         if emptied {
             let fallback_vp = default_fallback_viewport_id(toaster_id.as_deref());
@@ -1785,6 +1828,9 @@ pub mod toast {
         }
         spawn_root_task(async move {
             wait_for_unmount_delay().await;
+            if current_timer_epoch(toaster_id.as_deref()) != spawn_epoch {
+                return;
+            }
             let removed = try_toast_store_signal(toaster_id.as_deref())
                 .and_then(|mut sig| {
                     sig.try_write()
@@ -1805,7 +1851,11 @@ pub mod toast {
         toaster_id: Option<&str>,
         id: ToastId,
         generation: u64,
+        spawn_epoch: u64,
     ) -> ExpireAttempt {
+        if current_timer_epoch(toaster_id) != spawn_epoch {
+            return ExpireAttempt::Abort;
+        }
         let Some(mut store_sig) = try_toast_store_signal(toaster_id) else {
             return ExpireAttempt::Abort;
         };
@@ -1844,13 +1894,18 @@ pub mod toast {
             id,
             generation,
             emptied,
+            spawn_epoch,
         );
         ExpireAttempt::Expired
     }
 
     fn spawn_toast_timer(toaster_id: Option<String>, id: ToastId, generation: u64) {
+        let spawn_epoch = current_timer_epoch(toaster_id.as_deref());
         spawn_root_task(async move {
             loop {
+                if current_timer_epoch(toaster_id.as_deref()) != spawn_epoch {
+                    break;
+                }
                 let seen_seq = current_toast_timer_seq();
                 let step = inspect_toast_timer(toaster_id.as_deref(), id, generation);
 
@@ -1859,19 +1914,30 @@ pub mod toast {
                         TimerPollStep::Exit => break,
                         TimerPollStep::WaitPaused => {
                             wait_toast_timer_change(seen_seq).await;
+                            if current_timer_epoch(toaster_id.as_deref()) != spawn_epoch {
+                                break;
+                            }
                         }
                         TimerPollStep::Expire => {
-                            match try_expire_toast(toaster_id.as_deref(), id, generation) {
+                            match try_expire_toast(
+                                toaster_id.as_deref(),
+                                id,
+                                generation,
+                                spawn_epoch,
+                            ) {
                                 ExpireAttempt::Expired | ExpireAttempt::Abort => break,
                                 ExpireAttempt::Retry => continue,
                             }
                         }
                         TimerPollStep::WaitRemaining(rem) => {
                             futures_util::future::select(
-                                Box::pin(futures_timer::Delay::new(rem)),
+                                Box::pin(clock_delay(dom_host(), rem)),
                                 Box::pin(wait_toast_timer_change(seen_seq)),
                             )
                             .await;
+                            if current_timer_epoch(toaster_id.as_deref()) != spawn_epoch {
+                                break;
+                            }
                         }
                     }
                 } else {
@@ -1883,16 +1949,24 @@ pub mod toast {
                                 Box::pin(wait_toast_timer_change(seen_seq)),
                             )
                             .await;
+                            if current_timer_epoch(toaster_id.as_deref()) != spawn_epoch {
+                                break;
+                            }
                         }
                         TimerPollStep::Expire => {
-                            match try_expire_toast(toaster_id.as_deref(), id, generation) {
+                            match try_expire_toast(
+                                toaster_id.as_deref(),
+                                id,
+                                generation,
+                                spawn_epoch,
+                            ) {
                                 ExpireAttempt::Expired | ExpireAttempt::Abort => break,
                                 ExpireAttempt::Retry => continue,
                             }
                         }
                         TimerPollStep::WaitRemaining(rem) => {
                             let timer_or_change = futures_util::future::select(
-                                Box::pin(futures_timer::Delay::new(rem)),
+                                Box::pin(clock_delay(dom_host(), rem)),
                                 Box::pin(wait_toast_timer_change(seen_seq)),
                             );
                             match futures_util::future::select(
@@ -1902,6 +1976,9 @@ pub mod toast {
                             .await
                             {
                                 futures_util::future::Either::Left((frame, _)) => {
+                                    if current_timer_epoch(toaster_id.as_deref()) != spawn_epoch {
+                                        break;
+                                    }
                                     let Some(mut store_sig) =
                                         try_toast_store_signal(toaster_id.as_deref())
                                     else {
@@ -1940,11 +2017,15 @@ pub mod toast {
                                             id,
                                             generation,
                                             emptied,
+                                            spawn_epoch,
                                         );
                                         break;
                                     }
                                 }
                                 futures_util::future::Either::Right(_) => {
+                                    if current_timer_epoch(toaster_id.as_deref()) != spawn_epoch {
+                                        break;
+                                    }
                                     continue;
                                 }
                             }
@@ -2165,26 +2246,14 @@ pub mod toast {
         ErrR: Into<ToastPromiseState>,
     {
         let normalized_tid = normalize_toaster_id(toaster_id);
-        let loading_cfg: ToastPromiseState = loading_state.into();
-        let loading_title = loading_cfg.title.unwrap_or_default();
-        let loading_opts = ToastOptions {
-            toaster_id: normalized_tid.clone(),
-            description: loading_cfg.description,
-            duration: loading_cfg.timeout,
-            priority: loading_cfg.priority.unwrap_or_default(),
-            action: loading_cfg.action,
-            cancel: loading_cfg.cancel,
-            on_dismiss: loading_cfg.on_dismiss,
-            on_auto_close: loading_cfg.on_auto_close,
-            on_remove: loading_cfg.on_remove,
-            dismissible: loading_cfg.dismissible,
-            close_button: loading_cfg.close_button,
-            position: loading_cfg.position,
-            positioner_props: loading_cfg.positioner_props,
-            test_id: loading_cfg.test_id,
-            custom_renderer: loading_cfg.custom_renderer,
-            ..Default::default()
-        };
+        let default_duration = try_toast_store_signal(normalized_tid.as_deref())
+            .and_then(|sig| sig.try_peek().ok().map(|s| s.config.duration))
+            .unwrap_or_else(|| ToastConfig::default().duration);
+        let (_, loading_title, loading_opts) = promise_state_to_options(
+            loading_state.into(),
+            normalized_tid.as_deref(),
+            default_duration,
+        );
 
         let id = dispatch_typed(ToastType::Loading, loading_title, Some(loading_opts));
         let outcome = future.await;
@@ -2213,53 +2282,8 @@ pub mod toast {
         };
 
         // Explicitly supply `duration` so `loading`'s timeout is NEVER inherited.
-        let resolved_timeout = resolved.timeout.unwrap_or(store_default_duration);
-        let mut patch = ToastUpdate::new()
-            .with_type(resolved.toast_type.unwrap_or(default_type))
-            .with_duration(resolved_timeout);
-        patch.toaster_id = normalized_tid;
-        if let Some(title) = resolved.title {
-            patch.title = Some(title);
-        }
-        if let Some(desc) = resolved.description {
-            patch.description = Some(Some(desc));
-        }
-        if let Some(priority) = resolved.priority {
-            patch.priority = Some(priority);
-        }
-        if let Some(action) = resolved.action {
-            patch.action = Some(Some(action));
-        }
-        if let Some(cancel) = resolved.cancel {
-            patch.cancel = Some(Some(cancel));
-        }
-        if let Some(cb) = resolved.on_dismiss {
-            patch.on_dismiss = Some(Some(cb));
-        }
-        if let Some(cb) = resolved.on_auto_close {
-            patch.on_auto_close = Some(Some(cb));
-        }
-        if let Some(cb) = resolved.on_remove {
-            patch.on_remove = Some(Some(cb));
-        }
-        if let Some(d) = resolved.dismissible {
-            patch.dismissible = Some(Some(d));
-        }
-        if let Some(cb) = resolved.close_button {
-            patch.close_button = Some(Some(cb));
-        }
-        if let Some(pos) = resolved.position {
-            patch.position = Some(Some(pos));
-        }
-        if let Some(pp) = resolved.positioner_props {
-            patch.positioner_props = Some(Some(pp));
-        }
-        if let Some(tid) = resolved.test_id {
-            patch.test_id = Some(Some(tid));
-        }
-        if let Some(r) = resolved.custom_renderer {
-            patch.custom_renderer = Some(Some(r));
-        }
+        let patch =
+            promise_state_to_update(resolved, default_type, store_default_duration, normalized_tid);
 
         update(id, patch);
         outcome

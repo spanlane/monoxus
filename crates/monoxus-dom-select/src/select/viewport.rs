@@ -11,7 +11,12 @@ use monoxus_dom_foundation::foundation::{
     keyboard::{NavKey, is_ime_composing_key, translate_nav_key},
 };
 
-use super::{runtime::SelectRuntime, types::SelectItemData};
+use super::{
+    attrs::{SelectListAttributes, SelectScrollArrowAttributes},
+    positioner::SelectPositionerContext,
+    runtime::SelectRuntime,
+    types::SelectItemData,
+};
 
 pub fn apply_document_order(items: &mut [SelectItemData], order: &[String]) {
     if !order.is_empty() {
@@ -217,45 +222,24 @@ pub fn scroll_item_within_viewport(viewport_id: &str, item_id: &str) {
     scroll_item_within_container(viewport_id, viewport_id, item_id);
 }
 
-async fn try_scroll_item_within_container(
+fn try_scroll_item_within_container(
     viewport_id: &str,
     fallback_content_id: &str,
     item_id: &str,
 ) -> bool {
-    let doc = oxidase::dom::document();
-
     let has_viewport_geometry =
-        monoxus_dom_foundation::foundation::browser::get_element_client_rect(viewport_id).is_some();
+        monoxus_dom_foundation::foundation::browser::get_element_client_rect(viewport_id)
+            .is_some_and(|r| r.height > 0.0);
     let container_id = if has_viewport_geometry {
         viewport_id
     } else {
         fallback_content_id
     };
-    let Some(container_rect) = monoxus_dom_foundation::foundation::browser::get_element_client_rect(container_id)
-    else {
-        return false;
-    };
-    let Some(item_rect) = monoxus_dom_foundation::foundation::browser::get_element_client_rect(item_id) else {
-        return false;
-    };
-    if item_rect.height <= 0.0 || container_rect.height <= 0.0 {
-        return false;
-    }
-
-    const EDGE_INSET: f64 = 1.0;
-    let visible_bottom = container_rect.bottom() - EDGE_INSET;
-    let delta_y = if item_rect.top() < container_rect.top() {
-        item_rect.top() - container_rect.top()
-    } else if item_rect.bottom() > visible_bottom {
-        item_rect.bottom() - visible_bottom
-    } else {
-        return true;
-    };
-
-    let Some(container_el) = doc.element_by_id(container_id) else {
-        return false;
-    };
-    container_el.scroll_by(0.0, delta_y).await.is_ok()
+    monoxus_dom_foundation::foundation::browser::try_scroll_item_in_container_viewport(
+        container_id,
+        item_id,
+        monoxus_dom_foundation::foundation::browser::ViewportScrollAlignment::Nearest,
+    )
 }
 
 pub(crate) fn scroll_item_within_container(
@@ -268,8 +252,7 @@ pub(crate) fn scroll_item_within_container(
     let item_id = item_id.to_owned();
     monoxus_dom_foundation::foundation::browser::spawn_root_task(async move {
         for attempt in 0..3 {
-            if try_scroll_item_within_container(&viewport_id, &fallback_content_id, &item_id).await
-            {
+            if try_scroll_item_within_container(&viewport_id, &fallback_content_id, &item_id) {
                 break;
             }
             if attempt < 2 {
@@ -277,135 +260,6 @@ pub(crate) fn scroll_item_within_container(
             }
         }
     });
-}
-
-#[derive(Clone, PartialEq, Props)]
-pub struct SelectViewportProps {
-    #[props(default, into)]
-    pub id: Option<String>,
-    #[props(default, into)]
-    pub class: Option<String>,
-    #[props(default, into)]
-    pub style: Option<String>,
-    #[props(default)]
-    pub child: Option<Callback<Vec<Attribute>, Element>>,
-    #[props(extends = GlobalAttributes)]
-    pub attributes: Vec<Attribute>,
-    pub children: Element,
-}
-
-#[component]
-pub fn SelectViewport(props: SelectViewportProps) -> Element {
-    let SelectViewportProps {
-        id,
-        class,
-        style,
-        child,
-        attributes,
-        children,
-    } = props;
-    let ctx = use_context::<super::types::SelectContext>();
-    let vp_id = id.unwrap_or_else(|| ctx.runtime.default_viewport_id());
-    ctx.runtime.set_viewport_id(vp_id.clone());
-
-    let scroll_guard = use_hook(|| Rc::new(RefCell::new(WatcherGuard::noop())));
-    let resize_guard = use_hook(|| Rc::new(RefCell::new(WatcherGuard::noop())));
-    let is_open = ctx.runtime.is_open();
-    let reg_sig = ctx.runtime.state.registry;
-
-    {
-        let rt = ctx.runtime.clone();
-        let sg = Rc::clone(&scroll_guard);
-        let rg = Rc::clone(&resize_guard);
-        use_effect(use_reactive(
-            (&vp_id, &is_open, &reg_sig),
-            move |(id, open, _)| {
-                if !open {
-                    let prev_s = std::mem::replace(&mut *sg.borrow_mut(), WatcherGuard::noop());
-                    prev_s.stop();
-                    let prev_r = std::mem::replace(&mut *rg.borrow_mut(), WatcherGuard::noop());
-                    prev_r.stop();
-                    return;
-                }
-                rt.sync_viewport_scroll_state();
-                let rt_scroll = rt.clone();
-                let next_s =
-                    monoxus_dom_foundation::foundation::browser::start_element_scroll_monitor(&id, move || {
-                        rt_scroll.sync_viewport_scroll_state();
-                    });
-                let prev_s = std::mem::replace(&mut *sg.borrow_mut(), next_s);
-                prev_s.stop();
-
-                let rt_resize = rt.clone();
-                let next_r = monoxus_dom_foundation::foundation::browser::start_resize_monitor(
-                    &id,
-                    ResizeObserverBox::BorderBox,
-                    move |_| {
-                        rt_resize.sync_viewport_scroll_state();
-                    },
-                );
-                let prev_r = std::mem::replace(&mut *rg.borrow_mut(), next_r);
-                prev_r.stop();
-            },
-        ));
-    }
-
-    {
-        let drop_rt = ctx.runtime.clone();
-        let drop_vp_id = vp_id.clone();
-        let sg = Rc::clone(&scroll_guard);
-        let rg = Rc::clone(&resize_guard);
-        use_drop(move || {
-            let prev_s = std::mem::replace(&mut *sg.borrow_mut(), WatcherGuard::noop());
-            prev_s.stop();
-            let prev_r = std::mem::replace(&mut *rg.borrow_mut(), WatcherGuard::noop());
-            prev_r.stop();
-            if drop_rt.current_viewport_id() == drop_vp_id {
-                drop_rt.set_viewport_id(drop_rt.relationships().viewport_id());
-            }
-        });
-    }
-
-    let default_style =
-        "position: relative; flex: 1 1 auto; min-height: 0; overflow-x: hidden; overflow-y: auto;";
-
-    let mut base = Vec::with_capacity(4);
-    base.push(Attribute::new("id", vp_id, None, false));
-    base.push(Attribute::new("style", default_style, None, false));
-    push_event_handler(
-        &mut base,
-        "onscroll",
-        Some(EventHandler::new({
-            let rt = ctx.runtime.clone();
-            move |_evt: ScrollEvent| {
-                rt.sync_viewport_scroll_state();
-            }
-        })),
-    );
-    push_event_handler(
-        &mut base,
-        "onmounted",
-        Some(EventHandler::new({
-            let rt = ctx.runtime.clone();
-            move |_evt: MountedEvent| {
-                rt.sync_viewport_scroll_state();
-            }
-        })),
-    );
-
-    let user = collect_user_attrs(class, style, attributes);
-    let merged = merge_props(base, user);
-
-    if let Some(child) = child {
-        return child.call(merged);
-    }
-
-    rsx! {
-        div {
-            ..merged,
-            {children}
-        }
-    }
 }
 
 fn start_auto_scroll_loop(
@@ -442,8 +296,219 @@ fn stop_auto_scroll_loop(mut gen_slot: CopyValue<u64>) {
     let _ = gen_slot.try_write().map(|mut g| *g = next_gen);
 }
 
+pub(super) const SELECT_HIDE_SCROLLBAR_CSS: &str = "[data-monoxus-select-hide-scrollbar]{scrollbar-width:none;-ms-overflow-style:none;}[data-monoxus-select-hide-scrollbar]::-webkit-scrollbar{display:none;}";
+
 #[derive(Clone, PartialEq, Props)]
-pub struct SelectScrollUpButtonProps {
+pub struct SelectListProps {
+    #[props(default, into)]
+    pub id: Option<String>,
+    #[props(default, into)]
+    pub class: Option<String>,
+    #[props(default, into)]
+    pub style: Option<String>,
+    #[props(default)]
+    pub child: Option<Callback<Vec<Attribute>, Element>>,
+    #[props(extends = GlobalAttributes)]
+    pub attributes: Vec<Attribute>,
+    pub children: Element,
+}
+
+/// Scrollable listbox container (`role="listbox"`) rendered inside [`crate::select::SelectPopup`].
+#[component]
+pub fn SelectList(props: SelectListProps) -> Element {
+    let SelectListProps {
+        id,
+        class,
+        style,
+        child,
+        attributes,
+        children,
+    } = props;
+    let ctx = use_context::<super::types::SelectContext>();
+    let list_id = id
+        .filter(|s| !s.trim().is_empty())
+        .unwrap_or_else(|| ctx.runtime.relationships().list_id());
+    ctx.runtime.register_list();
+    ctx.runtime.set_viewport_id(list_id.clone());
+
+    let scroll_guard = use_hook(|| Rc::new(RefCell::new(WatcherGuard::noop())));
+    let resize_guard = use_hook(|| Rc::new(RefCell::new(WatcherGuard::noop())));
+    let is_open = ctx.runtime.is_open();
+    let reg_sig = ctx.runtime.state.registry;
+
+    {
+        let rt = ctx.runtime.clone();
+        let sg = Rc::clone(&scroll_guard);
+        let rg = Rc::clone(&resize_guard);
+        use_effect(use_reactive(
+            (&list_id, &is_open, &reg_sig),
+            move |(id, open, _)| {
+                if !open {
+                    let prev_s = std::mem::replace(&mut *sg.borrow_mut(), WatcherGuard::noop());
+                    prev_s.stop();
+                    let prev_r = std::mem::replace(&mut *rg.borrow_mut(), WatcherGuard::noop());
+                    prev_r.stop();
+                    return;
+                }
+                rt.sync_viewport_scroll_state();
+                let rt_scroll = rt.clone();
+                let next_s =
+                    monoxus_dom_foundation::foundation::browser::start_element_scroll_monitor(
+                        &id,
+                        move || {
+                            rt_scroll.sync_viewport_scroll_state();
+                        },
+                    );
+                let prev_s = std::mem::replace(&mut *sg.borrow_mut(), next_s);
+                prev_s.stop();
+
+                let rt_resize = rt.clone();
+                let next_r = monoxus_dom_foundation::foundation::browser::start_resize_monitor(
+                    &id,
+                    ResizeObserverBox::BorderBox,
+                    move |_| {
+                        rt_resize.sync_viewport_scroll_state();
+                    },
+                );
+                let prev_r = std::mem::replace(&mut *rg.borrow_mut(), next_r);
+                prev_r.stop();
+            },
+        ));
+    }
+
+    {
+        let drop_rt = ctx.runtime.clone();
+        let drop_list_id = list_id.clone();
+        let sg = Rc::clone(&scroll_guard);
+        let rg = Rc::clone(&resize_guard);
+        use_drop(move || {
+            let prev_s = std::mem::replace(&mut *sg.borrow_mut(), WatcherGuard::noop());
+            prev_s.stop();
+            let prev_r = std::mem::replace(&mut *rg.borrow_mut(), WatcherGuard::noop());
+            prev_r.stop();
+            drop_rt.unregister_list();
+            if drop_rt.current_viewport_id() == drop_list_id {
+                drop_rt.set_viewport_id(drop_rt.relationships().viewport_id());
+            }
+        });
+    }
+
+    let hl = ctx.runtime.highlighted_value();
+    let activedescendant = hl.as_ref().map(|v| ctx.runtime.relationships().item_id(v));
+    let is_multiple = ctx.runtime.select().is_multiple();
+    let is_read_only = ctx.runtime.is_read_only();
+    let is_empty = ctx.runtime.state.items.read().is_empty()
+        && ctx.runtime.state.registry.read().ordered_item_ids.is_empty();
+
+    let attrs = SelectListAttributes::new(list_id, is_multiple, is_read_only)
+        .with_aria_activedescendant(activedescendant)
+        .with_empty(is_empty);
+
+    let positioner_ctx = try_consume_context::<SelectPositionerContext>();
+    let item_aligned_active = positioner_ctx
+        .map(|p| *p.item_aligned_active.read())
+        .unwrap_or_else(|| ctx.runtime.item_aligned_active());
+    let hide_scrollbar = ctx.runtime.should_hide_native_scrollbar();
+    let default_style = match (item_aligned_active, hide_scrollbar) {
+        (true, true) => {
+            "position: relative; flex: 1 1 auto; min-height: 0; max-height: 100%; overflow-x: hidden; overflow-y: auto; scrollbar-width: none; -ms-overflow-style: none;"
+        }
+        (true, false) => {
+            "position: relative; flex: 1 1 auto; min-height: 0; max-height: 100%; overflow-x: hidden; overflow-y: auto;"
+        }
+        (false, true) => {
+            "position: relative; flex: 1 1 auto; min-height: 0; overflow-x: hidden; overflow-y: auto; scrollbar-width: none; -ms-overflow-style: none;"
+        }
+        (false, false) => {
+            "position: relative; flex: 1 1 auto; min-height: 0; overflow-x: hidden; overflow-y: auto;"
+        }
+    };
+
+    let mut base = Vec::with_capacity(11);
+    base.push(Attribute::new("id", attrs.id().to_owned(), None, false));
+    base.push(Attribute::new("role", attrs.role(), None, false));
+    base.push(Attribute::new(
+        "tabindex",
+        attrs.tabindex().to_string(),
+        None,
+        false,
+    ));
+    push_attr_opt(
+        &mut base,
+        "aria-activedescendant",
+        attrs.aria_activedescendant().map(str::to_owned),
+    );
+    push_attr_opt(
+        &mut base,
+        "aria-multiselectable",
+        attrs.aria_multiselectable(),
+    );
+    push_attr_opt(&mut base, "aria-readonly", attrs.aria_readonly());
+    push_attr_opt(&mut base, "data-empty", attrs.data_empty());
+    base.push(Attribute::new("style", default_style, None, false));
+    if hide_scrollbar {
+        base.push(Attribute::new(
+            "data-monoxus-select-hide-scrollbar",
+            "",
+            None,
+            false,
+        ));
+    }
+    push_event_handler(
+        &mut base,
+        "onscroll",
+        Some(EventHandler::new({
+            let rt = ctx.runtime.clone();
+            move |_evt: ScrollEvent| {
+                rt.sync_viewport_scroll_state();
+            }
+        })),
+    );
+    push_event_handler(
+        &mut base,
+        "onmounted",
+        Some(EventHandler::new({
+            let rt = ctx.runtime.clone();
+            move |_evt: MountedEvent| {
+                rt.sync_viewport_scroll_state();
+            }
+        })),
+    );
+
+    let user = collect_user_attrs(class, style, attributes);
+    let merged = merge_props(base, user);
+
+    if let Some(child) = child {
+        let rendered_child = child.call(merged);
+        if hide_scrollbar {
+            return rsx! {
+                style { "{SELECT_HIDE_SCROLLBAR_CSS}" }
+                {rendered_child}
+            };
+        }
+        return rendered_child;
+    }
+
+    if hide_scrollbar {
+        return rsx! {
+            style { "{SELECT_HIDE_SCROLLBAR_CSS}" }
+            div {
+                ..merged,
+                {children}
+            }
+        };
+    }
+
+    rsx! {
+        div {
+            ..merged,
+            {children}
+        }
+    }
+}
+
+#[derive(Clone, PartialEq, Props)]
+pub struct SelectScrollUpArrowProps {
     #[props(default, into)]
     pub id: Option<String>,
     #[props(default, into)]
@@ -451,7 +516,7 @@ pub struct SelectScrollUpButtonProps {
     #[props(default, into)]
     pub style: Option<String>,
     #[props(default = false)]
-    pub force_mount: bool,
+    pub keep_mounted: bool,
     #[props(default)]
     pub child: Option<Callback<Vec<Attribute>, Element>>,
     #[props(extends = GlobalAttributes)]
@@ -460,37 +525,74 @@ pub struct SelectScrollUpButtonProps {
     pub children: Option<Element>,
 }
 
+/// Base UI scroll-up indicator rendered at the top of a scrollable select list.
 #[component]
-pub fn SelectScrollUpButton(props: SelectScrollUpButtonProps) -> Element {
-    let SelectScrollUpButtonProps {
+pub fn SelectScrollUpArrow(props: SelectScrollUpArrowProps) -> Element {
+    let SelectScrollUpArrowProps {
         id,
         class,
         style,
-        force_mount,
+        keep_mounted,
         child,
         attributes,
         children,
     } = props;
     let ctx = use_context::<super::types::SelectContext>();
+    let positioner_ctx = try_consume_context::<SelectPositionerContext>();
     let gen_slot = use_hook(|| CopyValue::new(0_u64));
-    use_drop(move || {
-        stop_auto_scroll_loop(gen_slot);
-    });
+    {
+        let reg_rt = ctx.runtime.clone();
+        use_hook(move || reg_rt.register_scroll_arrow());
+    }
+    {
+        let drop_rt = ctx.runtime.clone();
+        use_drop(move || {
+            stop_auto_scroll_loop(gen_slot);
+            drop_rt.unregister_scroll_arrow();
+        });
+    }
 
-    let can_scroll = ctx.runtime.can_scroll_up();
-    if !can_scroll && !force_mount {
+    let is_touch = ctx.runtime.last_open_was_touch();
+    let visible = !is_touch && ctx.runtime.can_scroll_up();
+    if !visible && !keep_mounted {
         return rsx! {};
     }
 
-    let mut base = Vec::with_capacity(8);
+    let data_side = positioner_ctx
+        .map(|p| *p.data_side.read())
+        .unwrap_or_else(|| {
+            if ctx.runtime.item_aligned_active() {
+                "none"
+            } else {
+                ctx.runtime.side().as_str()
+            }
+        });
+    let attrs = SelectScrollArrowAttributes::up(data_side, visible)
+        .with_starting_style(ctx.runtime.data_starting_style().is_some())
+        .with_ending_style(ctx.runtime.data_ending_style().is_some());
+
+    let mut base = Vec::with_capacity(13);
     push_attr_opt(&mut base, "id", id);
-    base.push(Attribute::new("aria-hidden", "true", None, false));
+    base.push(Attribute::new("aria-hidden", attrs.aria_hidden(), None, false));
     base.push(Attribute::new(
-        "data-monoxus-select-scroll-up-button",
-        "",
+        "data-direction",
+        attrs.data_direction(),
         None,
         false,
     ));
+    base.push(Attribute::new("data-side", attrs.data_side(), None, false));
+    push_attr_opt(&mut base, "data-visible", attrs.data_visible());
+    push_attr_opt(&mut base, "data-starting-style", attrs.data_starting_style());
+    push_attr_opt(&mut base, "data-ending-style", attrs.data_ending_style());
+    base.push(Attribute::new(
+        "style",
+        "position: absolute; top: 0; left: 0; right: 0; z-index: 1;",
+        None,
+        false,
+    ));
+    if !visible {
+        base.push(Attribute::new("hidden", true, None, false));
+    }
     push_event_handler(
         &mut base,
         "onpointerenter",
@@ -546,18 +648,25 @@ pub fn SelectScrollUpButton(props: SelectScrollUpButtonProps) -> Element {
         return child.call(merged);
     }
 
+    if let Some(c) = children {
+        return rsx! {
+            div {
+                ..merged,
+                {c}
+            }
+        };
+    }
+
     rsx! {
         div {
             ..merged,
-            if let Some(c) = children {
-                {c}
-            }
+            "▲"
         }
     }
 }
 
 #[derive(Clone, PartialEq, Props)]
-pub struct SelectScrollDownButtonProps {
+pub struct SelectScrollDownArrowProps {
     #[props(default, into)]
     pub id: Option<String>,
     #[props(default, into)]
@@ -565,7 +674,7 @@ pub struct SelectScrollDownButtonProps {
     #[props(default, into)]
     pub style: Option<String>,
     #[props(default = false)]
-    pub force_mount: bool,
+    pub keep_mounted: bool,
     #[props(default)]
     pub child: Option<Callback<Vec<Attribute>, Element>>,
     #[props(extends = GlobalAttributes)]
@@ -574,37 +683,74 @@ pub struct SelectScrollDownButtonProps {
     pub children: Option<Element>,
 }
 
+/// Base UI scroll-down indicator rendered at the bottom of a scrollable select list.
 #[component]
-pub fn SelectScrollDownButton(props: SelectScrollDownButtonProps) -> Element {
-    let SelectScrollDownButtonProps {
+pub fn SelectScrollDownArrow(props: SelectScrollDownArrowProps) -> Element {
+    let SelectScrollDownArrowProps {
         id,
         class,
         style,
-        force_mount,
+        keep_mounted,
         child,
         attributes,
         children,
     } = props;
     let ctx = use_context::<super::types::SelectContext>();
+    let positioner_ctx = try_consume_context::<SelectPositionerContext>();
     let gen_slot = use_hook(|| CopyValue::new(0_u64));
-    use_drop(move || {
-        stop_auto_scroll_loop(gen_slot);
-    });
+    {
+        let reg_rt = ctx.runtime.clone();
+        use_hook(move || reg_rt.register_scroll_arrow());
+    }
+    {
+        let drop_rt = ctx.runtime.clone();
+        use_drop(move || {
+            stop_auto_scroll_loop(gen_slot);
+            drop_rt.unregister_scroll_arrow();
+        });
+    }
 
-    let can_scroll = ctx.runtime.can_scroll_down();
-    if !can_scroll && !force_mount {
+    let is_touch = ctx.runtime.last_open_was_touch();
+    let visible = !is_touch && ctx.runtime.can_scroll_down();
+    if !visible && !keep_mounted {
         return rsx! {};
     }
 
-    let mut base = Vec::with_capacity(8);
+    let data_side = positioner_ctx
+        .map(|p| *p.data_side.read())
+        .unwrap_or_else(|| {
+            if ctx.runtime.item_aligned_active() {
+                "none"
+            } else {
+                ctx.runtime.side().as_str()
+            }
+        });
+    let attrs = SelectScrollArrowAttributes::down(data_side, visible)
+        .with_starting_style(ctx.runtime.data_starting_style().is_some())
+        .with_ending_style(ctx.runtime.data_ending_style().is_some());
+
+    let mut base = Vec::with_capacity(13);
     push_attr_opt(&mut base, "id", id);
-    base.push(Attribute::new("aria-hidden", "true", None, false));
+    base.push(Attribute::new("aria-hidden", attrs.aria_hidden(), None, false));
     base.push(Attribute::new(
-        "data-monoxus-select-scroll-down-button",
-        "",
+        "data-direction",
+        attrs.data_direction(),
         None,
         false,
     ));
+    base.push(Attribute::new("data-side", attrs.data_side(), None, false));
+    push_attr_opt(&mut base, "data-visible", attrs.data_visible());
+    push_attr_opt(&mut base, "data-starting-style", attrs.data_starting_style());
+    push_attr_opt(&mut base, "data-ending-style", attrs.data_ending_style());
+    base.push(Attribute::new(
+        "style",
+        "position: absolute; bottom: 0; left: 0; right: 0; z-index: 1;",
+        None,
+        false,
+    ));
+    if !visible {
+        base.push(Attribute::new("hidden", true, None, false));
+    }
     push_event_handler(
         &mut base,
         "onpointerenter",
@@ -660,12 +806,19 @@ pub fn SelectScrollDownButton(props: SelectScrollDownButtonProps) -> Element {
         return child.call(merged);
     }
 
+    if let Some(c) = children {
+        return rsx! {
+            div {
+                ..merged,
+                {c}
+            }
+        };
+    }
+
     rsx! {
         div {
             ..merged,
-            if let Some(c) = children {
-                {c}
-            }
+            "▼"
         }
     }
 }

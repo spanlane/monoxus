@@ -5,7 +5,7 @@ use monoxus_dom_foundation::foundation::{
     shared::use_stable_id,
 };
 use crate::menu::{
-    MenuGroupAttributes, MenuGroupContext, MenuHeadingAttributes, MenuPart, MenuRootContext,
+    MenuGroupAttributes, MenuGroupContext, MenuGroupLabelAttributes, MenuPart, MenuRootContext,
 };
 
 #[derive(Props, Clone, PartialEq)]
@@ -72,7 +72,7 @@ pub fn MenuGroup(props: MenuGroupProps) -> Element {
 }
 
 #[derive(Props, Clone, PartialEq)]
-pub struct MenuGroupHeadingProps {
+pub struct MenuGroupLabelProps {
     #[props(default, into)]
     pub id: Option<String>,
     #[props(default, into)]
@@ -86,9 +86,9 @@ pub struct MenuGroupHeadingProps {
     pub children: Element,
 }
 
-/// Heading inside [`MenuGroup`] registering its ID with the enclosing group's `aria-labelledby` (`3B D-6`).
+/// Accessible label inside [`MenuGroup`] or [`MenuRadioGroup`](crate::menu::MenuRadioGroup) wiring `aria-labelledby`.
 #[component]
-pub fn MenuGroupHeading(props: MenuGroupHeadingProps) -> Element {
+pub fn MenuGroupLabel(props: MenuGroupLabelProps) -> Element {
     let root = use_context::<MenuRootContext>();
     let group = try_use_context::<MenuGroupContext>();
     let fallback_id = use_stable_id(None);
@@ -124,11 +124,12 @@ pub fn MenuGroupHeading(props: MenuGroupHeadingProps) -> Element {
         }
     });
 
-    let attrs = MenuHeadingAttributes::new(resolved_id, root.variant, MenuPart::GroupHeading);
-    let part_attr = MenuPart::GroupHeading.static_data_attr_name(root.variant);
+    let attrs = MenuGroupLabelAttributes::new(resolved_id, root.variant);
+    let part_attr = MenuPart::GroupLabel.static_data_attr_name(root.variant);
 
     let base = vec![
         Attribute::new("id", attrs.id, None, false),
+        Attribute::new("role", attrs.role, None, false),
         Attribute::new(part_attr, "", None, false),
     ];
 

@@ -5,10 +5,8 @@ pub(super) const PAGINATION_DOC: ComponentDoc = ComponentDoc {
     title: "Pagination",
     description: "Accessible navigation primitive for multi-page datasets with automatic ellipsis computation, roving focus, RTL/vertical orientation support, and render_children snapshot projection.",
     keywords: "pagination pages navigation ellipsis roving focus prev next table list",
-    anatomy: "use monoxus::Pagination;\nuse monoxus::pagination::{PageItem, PaginationSnapshot};\n\nrsx! {\n    Pagination::Root {\n        count: 100,\n        per_page: 10,\n        render_children: move |snap: PaginationSnapshot| rsx! {\n            Pagination::PrevButton { \"Prev\" }\n            for item in snap.pages {\n                match item {\n                    PageItem::Page { value, key } => rsx! {\n                        Pagination::Page { key: \"{key}\", page: monoxus::pagination::PageData::new(value) }\n                    },\n                    PageItem::Ellipsis { key } => rsx! { span { key: \"{key}\", \"...\" } },\n                }\n            }\n            Pagination::NextButton { \"Next\" }\n        },\n    }\n}",
+    anatomy: "use monoxus::Pagination;\n\nrsx! {\n    Pagination {\n        Pagination::PrevButton {}\n        Pagination::Page {}\n        Pagination::NextButton {}\n    }\n}",
     source_path: "crates/monoxus-dom-navigation/src/pagination/mod.rs",
-    aria_url: "https://www.w3.org/WAI/ARIA/apg/patterns/landmarks/examples/navigation.html",
-    aria_label: "WAI-ARIA Navigation Landmark Pattern",
     parts: &[
         PartDoc {
             name: "PaginationRoot",
@@ -24,7 +22,7 @@ pub(super) const PAGINATION_DOC: ComponentDoc = ComponentDoc {
                 PropDoc { name: "loop_focus", type_simple: "bool", type_full: "bool", default: Some("false"), required: false, description: "Wraps roving keyboard focus from last item back to first when true." },
                 PropDoc { name: "orientation", type_simple: "Orientation", type_full: "monoxus::foundation::shared::Orientation (Horizontal | Vertical)", default: Some("Orientation::Horizontal"), required: false, description: "Roving focus axis exposed via data-orientation." },
                 PropDoc { name: "dir", type_simple: "Direction", type_full: "Option<monoxus::foundation::shared::Direction> (Ltr | Rtl)", default: Some("Direction::Ltr"), required: false, description: "Reading direction override; falls back to DirectionProvider context." },
-                PropDoc { name: "render_children", type_simple: "Callback<PaginationSnapshot, Element>", type_full: "Option<Callback<PaginationSnapshot, Element>>", default: None, required: false, description: "Render callback receiving the live PaginationSnapshot (pages, range, current_page, total_pages)." },
+                PropDoc { name: "render_children", type_simple: "Callback<Pagination::Snapshot, Element>", type_full: "Option<Callback<Pagination::Snapshot, Element>>", default: None, required: false, description: "Render callback receiving the live Pagination::Snapshot (pages, range, current_page, total_pages)." },
             ],
             data_attrs: &[
                 DataAttrDoc { name: "data-orientation", values: "\"horizontal\" | \"vertical\"", description: "Current pagination layout orientation." },
@@ -36,7 +34,7 @@ pub(super) const PAGINATION_DOC: ComponentDoc = ComponentDoc {
             name: "PaginationPage",
             description: "Page selection button emitting aria-current=\"page\" and data-selected when active.",
             props: &[
-                PropDoc { name: "page", type_simple: "PageData", type_full: "monoxus::pagination::PageData", default: None, required: true, description: "1-based page descriptor (PageData::new(value))." },
+                PropDoc { name: "page", type_simple: "Pagination::PageData", type_full: "monoxus::Pagination::PageData", default: None, required: true, description: "1-based page descriptor (Pagination::PageData::new(value))." },
                 PropDoc { name: "disabled", type_simple: "bool", type_full: "bool", default: Some("false"), required: false, description: "Disables selection of this page button." },
             ],
             data_attrs: &[

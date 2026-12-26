@@ -1,7 +1,7 @@
 use dioxus::prelude::*;
-use monoxus::alert_dialog::{
-    AlertDialogAction, AlertDialogCancel, AlertDialogRoot, DialogContent, DialogDescription,
-    DialogOverlay, DialogPortal, DialogTitle, DialogTrigger,
+use monoxus_dom_overlays_core::alert_dialog::{
+    AlertDialogRoot, DialogBackdrop, DialogClose, DialogDescription, DialogPopup, DialogPortal,
+    DialogTitle, DialogTrigger,
 };
 
 const ALERT_DIALOG_PLAYGROUND_STYLE: &str = r#"
@@ -96,7 +96,7 @@ pub fn AlertDialogPlayground() -> Element {
                             "Delete Account"
                         }
                         DialogPortal {
-                            DialogOverlay {
+                            DialogBackdrop {
                                 id: "alert-dialog-overlay",
                                 class: "fixed inset-0 z-50 bg-slate-900/60 backdrop-blur-sm cursor-not-allowed",
                                 style: "position: fixed; inset: 0; width: 100%; height: 100%;",
@@ -104,7 +104,7 @@ pub fn AlertDialogPlayground() -> Element {
                             div {
                                 class: "fixed inset-0 z-50 flex items-center justify-center p-4 pointer-events-none",
                                 style: "position: fixed; inset: 0; pointer-events: none;",
-                                DialogContent {
+                                DialogPopup {
                                     id: "alert-dialog-content",
                                     aria_labelledby: "alert-dialog-title".to_string(),
                                     aria_describedby: "alert-dialog-description".to_string(),
@@ -132,13 +132,13 @@ pub fn AlertDialogPlayground() -> Element {
 
                                     div {
                                         class: "flex justify-end gap-3 pt-2",
-                                        AlertDialogCancel {
+                                        DialogClose {
                                             id: "alert-dialog-cancel",
                                             on_click: move |_| outcome.set(String::from("Canceled deletion")),
                                             class: "inline-flex items-center justify-center rounded-lg border border-slate-300 bg-white px-4 py-2 text-sm font-medium text-slate-700 shadow-sm hover:bg-slate-50 transition-colors cursor-pointer",
                                             "Cancel"
                                         }
-                                        AlertDialogAction {
+                                        DialogClose {
                                             id: "alert-dialog-confirm",
                                             on_click: move |_| outcome.set(String::from("Confirmed permanent deletion")),
                                             class: "inline-flex items-center justify-center rounded-lg bg-red-600 px-4 py-2 text-sm font-semibold text-white shadow-sm hover:bg-red-700 transition-colors cursor-pointer",

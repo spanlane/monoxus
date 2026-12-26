@@ -1,5 +1,5 @@
 use dioxus::prelude::*;
-use monoxus::toast::*;
+use monoxus_dom_overlays::toast::*;
 use std::time::Duration;
 
 const BASE_UI_TOAST_STYLE: &str = r#"

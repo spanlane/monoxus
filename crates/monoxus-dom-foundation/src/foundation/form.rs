@@ -60,6 +60,8 @@ pub struct HiddenFormInputProps {
     #[props(default)]
     pub checked: Option<bool>,
     #[props(default = false)]
+    pub indeterminate: bool,
+    #[props(default = false)]
     pub disabled: bool,
     #[props(default = false)]
     pub required: bool,
@@ -92,12 +94,65 @@ impl From<&HiddenFormInputProps> for HiddenInputConfig {
     }
 }
 
+#[cfg(target_arch = "wasm32")]
+fn encode_js_string(input: &str) -> String {
+    let mut out = String::with_capacity(input.len() + 2);
+    out.push('"');
+    for ch in input.chars() {
+        match ch {
+            '"' => out.push_str("\\\""),
+            '\\' => out.push_str("\\\\"),
+            '\n' => out.push_str("\\n"),
+            '\r' => out.push_str("\\r"),
+            '\t' => out.push_str("\\t"),
+            '<' => out.push_str("\\u003c"),
+            '>' => out.push_str("\\u003e"),
+            '\u{2028}' => out.push_str("\\u2028"),
+            '\u{2029}' => out.push_str("\\u2029"),
+            c if (c as u32) < 0x20 => {
+                out.push_str(&format!("\\u{:04x}", c as u32));
+            }
+            c => out.push(c),
+        }
+    }
+    out.push('"');
+    out
+}
+
 /// Renders a single visually-clamped `<input>` sibling for native `<form>` `FormData`
 /// serialization, constraint validation, and focus forwarding.
 #[component]
 pub fn HiddenFormInput(props: HiddenFormInputProps) -> Element {
     let attrs = HiddenInputAttributes::from_props(&props);
     let focus_target = props.focus_target_id.clone().filter(|id| !id.is_empty());
+
+    let input_id_for_effect = attrs.id.clone();
+    let indeterminate = props.indeterminate;
+    let reset_epoch = props.reset_epoch;
+    use_effect(use_reactive(
+        (&input_id_for_effect, &indeterminate, &reset_epoch),
+        move |(id_opt, indet, _epoch)| {
+            #[cfg(target_arch = "wasm32")]
+            if let Some(id) = id_opt.filter(|s| !s.is_empty()) {
+                let js_id = encode_js_string(&id);
+                let val = if indet { "true" } else { "false" };
+                let script = format!(
+                    r#"(function(){{ var el = document.getElementById({js_id}); if (el) {{ el.indeterminate = {val}; }} }})();"#,
+                );
+                let _ = dioxus::document::eval(&script);
+            }
+            #[cfg(not(target_arch = "wasm32"))]
+            {
+                let _ = (id_opt, indet);
+            }
+        },
+    ));
+
+    let data_indeterminate = if cfg!(not(target_arch = "wasm32")) && props.indeterminate {
+        Some("")
+    } else {
+        None
+    };
 
     let on_focus = move |_evt: FocusEvent| {
         if let Some(ref target_id) = focus_target {
@@ -115,6 +170,7 @@ pub fn HiddenFormInput(props: HiddenFormInputProps) -> Element {
                     name: attrs.name.as_deref(),
                     value: "{attrs.value}",
                     checked: is_checked,
+                    "data-indeterminate": data_indeterminate,
                     disabled: attrs.disabled,
                     required: attrs.required,
                     readonly: attrs.read_only,
@@ -136,6 +192,7 @@ pub fn HiddenFormInput(props: HiddenFormInputProps) -> Element {
                     r#type: attrs.r#type,
                     name: attrs.name.as_deref(),
                     value: "{attrs.value}",
+                    "data-indeterminate": data_indeterminate,
                     disabled: attrs.disabled,
                     required: attrs.required,
                     readonly: attrs.read_only,
@@ -163,6 +220,8 @@ pub struct HiddenFormInputsProps {
     /// placeholder matching the `bits-ui` empty-multiple `Select` contract (`B12`).
     #[props(default = false)]
     pub emit_empty_placeholder: bool,
+    #[props(default = false)]
+    pub indeterminate: bool,
     #[props(default = false)]
     pub disabled: bool,
     #[props(default = false)]
@@ -403,6 +462,7 @@ mod tests {
             name: Some("terms".to_string()),
             value: "accepted".to_string(),
             checked: Some(true),
+            indeterminate: false,
             disabled: false,
             required: true,
             read_only: false,
@@ -445,6 +505,7 @@ mod tests {
             name: Some(String::new()),
             value: "42".to_string(),
             checked: Some(true),
+            indeterminate: false,
             disabled: true,
             required: false,
             read_only: true,

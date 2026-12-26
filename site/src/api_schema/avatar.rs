@@ -5,18 +5,16 @@ pub(super) const AVATAR_DOC: ComponentDoc = ComponentDoc {
     title: "Avatar",
     description: "Image element with an automatic fallback for representing a user or entity.",
     keywords: "avatar image fallback user profile initials loading status",
-    anatomy: "use monoxus::Avatar;\n\nrsx! {\n    Avatar::Root {\n        Avatar::Image { src: \"/avatar.png\", alt: \"User avatar\" }\n        Avatar::Fallback { delay_ms: 200, \"MX\" }\n    }\n}",
+    anatomy: "use monoxus::Avatar;\n\nrsx! {\n    Avatar {\n        Avatar::Image {}\n        Avatar::Fallback {}\n    }\n}",
     source_path: "crates/monoxus-dom-navigation/src/avatar/mod.rs",
-    aria_url: "https://developer.mozilla.org/en-US/docs/Web/HTML/Element/img",
-    aria_label: "MDN <img> Element",
     parts: &[
         PartDoc {
             name: "AvatarRoot",
-            description: "Container coordinating image loading status between AvatarImage and AvatarFallback (also aliased as Avatar).",
+            description: "Container coordinating image loading status between Avatar::Image and Avatar::Fallback.",
             props: &[PropDoc {
                 name: "loading_status",
-                type_simple: "AvatarImageLoadingStatus",
-                type_full: "Option<monoxus::avatar::AvatarImageLoadingStatus>",
+                type_simple: "Avatar::ImageLoadingStatus",
+                type_full: "Option<monoxus::Avatar::ImageLoadingStatus>",
                 default: None,
                 required: false,
                 description: "Controlled image loading status (Idle | Loading | Loaded | Error).",
@@ -37,7 +35,7 @@ pub(super) const AVATAR_DOC: ComponentDoc = ComponentDoc {
         },
         PartDoc {
             name: "AvatarImage",
-            description: "The avatar `<img>` element, rendered only after the image finishes loading (also aliased as Image).",
+            description: "The avatar `<img>` element, rendered only after the image finishes loading.",
             props: &[
                 PropDoc {
                     name: "src",
@@ -49,11 +47,19 @@ pub(super) const AVATAR_DOC: ComponentDoc = ComponentDoc {
                 },
                 PropDoc {
                     name: "on_loading_status_change",
-                    type_simple: "EventHandler<AvatarImageLoadingStatus>",
-                    type_full: "Option<EventHandler<AvatarImageLoadingStatus>>",
+                    type_simple: "EventHandler<Avatar::ImageLoadingStatus>",
+                    type_full: "Option<EventHandler<Avatar::ImageLoadingStatus>>",
                     default: None,
                     required: false,
                     description: "Invoked whenever the image loading status transitions.",
+                },
+                PropDoc {
+                    name: "keep_mounted",
+                    type_simple: "bool",
+                    type_full: "bool",
+                    default: Some("false"),
+                    required: false,
+                    description: "Keeps the <img> element mounted while loading or errored instead of waiting for load completion.",
                 },
             ],
             data_attrs: &[
@@ -64,23 +70,43 @@ pub(super) const AVATAR_DOC: ComponentDoc = ComponentDoc {
                 },
                 DataAttrDoc {
                     name: "data-status",
-                    values: "\"loaded\"",
+                    values: "\"idle\" | \"loading\" | \"loaded\" | \"error\"",
                     description: "Loading status of the rendered image.",
+                },
+                DataAttrDoc {
+                    name: "data-loading",
+                    values: "\"\"",
+                    description: "Present while loading when keep_mounted is true.",
+                },
+                DataAttrDoc {
+                    name: "data-error",
+                    values: "\"\"",
+                    description: "Present when image loading fails while keep_mounted is true.",
                 },
             ],
             css_vars: &[],
         },
         PartDoc {
             name: "AvatarFallback",
-            description: "Fallback element displayed when the image has not loaded or fails to load (also aliased as Fallback).",
-            props: &[PropDoc {
-                name: "delay_ms",
-                type_simple: "u64",
-                type_full: "Option<u64>",
-                default: None,
-                required: false,
-                description: "Delay in milliseconds before rendering the fallback to avoid flashing on fast loads.",
-            }],
+            description: "Fallback element displayed when the image has not loaded or fails to load.",
+            props: &[
+                PropDoc {
+                    name: "delay_ms",
+                    type_simple: "u64",
+                    type_full: "Option<u64>",
+                    default: None,
+                    required: false,
+                    description: "Delay in milliseconds before rendering the fallback to avoid flashing on fast loads.",
+                },
+                PropDoc {
+                    name: "delay",
+                    type_simple: "u64",
+                    type_full: "Option<u64>",
+                    default: None,
+                    required: false,
+                    description: "Alias for delay_ms specifying milliseconds to wait before showing the fallback.",
+                },
+            ],
             data_attrs: &[
                 DataAttrDoc {
                     name: "data-avatar-fallback",

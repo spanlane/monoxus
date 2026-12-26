@@ -38,7 +38,7 @@ pub(super) const RANGE_CALENDAR_DAY_PART: PartDoc = PartDoc {
     name: "RangeCalendarDay",
     description: "Interactive range day button tracking pointer hover and focus preview, click range selection, Escape cancelation, and roving keyboard navigation.",
     props: &[
-        PropDoc { name: "render_children", type_simple: "Callback<RangeCalendarCellSnapshot, Element>", type_full: "Option<Callback<RangeCalendarCellSnapshot, Element>>", default: None, required: false, description: "Custom render callback receiving RangeCalendarCellSnapshot." },
+        PropDoc { name: "render_children", type_simple: "Callback<RangeCalendar::CellSnapshot, Element>", type_full: "Option<Callback<RangeCalendar::CellSnapshot, Element>>", default: None, required: false, description: "Custom render callback receiving RangeCalendar::CellSnapshot." },
     ],
     data_attrs: &[
         DataAttrDoc { name: "data-range-calendar-day", values: "\"\"", description: "Identifies the range calendar day element." },
@@ -67,10 +67,8 @@ pub(super) const RANGE_CALENDAR_DOC: ComponentDoc = ComponentDoc {
     title: "Range Calendar",
     description: "Accessible contiguous date range selection calendar with live hover/focus preview highlighting, min/max span constraints, Escape cancelation, and shared Calendar grid sub-parts.",
     keywords: "range calendar date range selection start end highlight interval span",
-    anatomy: "use monoxus::RangeCalendar;\n\nrsx! {\n    RangeCalendar::Root {\n        render_children: move |snap| rsx! {\n            RangeCalendar::Header {\n                RangeCalendar::PrevButton {}\n                RangeCalendar::Heading {}\n                RangeCalendar::NextButton {}\n            }\n            for (month_idx, month) in snap.months.iter().enumerate() {\n                RangeCalendar::Grid { month_idx,\n                    RangeCalendar::GridHead {\n                        RangeCalendar::GridRow {\n                            for weekday in &snap.weekdays {\n                                RangeCalendar::HeadCell { \"{weekday}\" }\n                            }\n                        }\n                    }\n                    RangeCalendar::GridBody {\n                        for week in &month.weeks {\n                            RangeCalendar::GridRow {\n                                for date in week {\n                                    RangeCalendar::Cell { date: *date, month: month.value,\n                                        RangeCalendar::Day {}\n                                    }\n                                }\n                            }\n                        }\n                    }\n                }\n            }\n        }\n    }\n}",
+    anatomy: "use monoxus::RangeCalendar;\n\nrsx! {\n    RangeCalendar {\n        RangeCalendar::Header {\n            RangeCalendar::PrevButton {}\n            RangeCalendar::Heading {}\n            RangeCalendar::NextButton {}\n        }\n        RangeCalendar::Grid {\n            RangeCalendar::GridHead {\n                RangeCalendar::GridRow {\n                    RangeCalendar::HeadCell {}\n                }\n            }\n            RangeCalendar::GridBody {\n                RangeCalendar::GridRow {\n                    RangeCalendar::Cell {\n                        RangeCalendar::Day {}\n                    }\n                }\n            }\n        }\n    }\n}",
     source_path: "crates/monoxus-dom-datetime/src/range_calendar/mod.rs",
-    aria_url: "https://www.w3.org/WAI/ARIA/apg/patterns/grid/",
-    aria_label: "WAI-ARIA Grid Pattern",
     parts: &[
         PartDoc {
             name: "RangeCalendarRoot",
@@ -114,7 +112,7 @@ pub(super) const RANGE_CALENDAR_DOC: ComponentDoc = ComponentDoc {
                 PropDoc { name: "initial_focus", type_simple: "bool", type_full: "bool", default: Some("false"), required: false, description: "Automatically focuses the active day cell on mount." },
                 PropDoc { name: "is_date_disabled", type_simple: "Callback<CalendarDate, bool>", type_full: "Option<Callback<CalendarDate, bool>>", default: None, required: false, description: "Predicate returning true for disabled dates." },
                 PropDoc { name: "is_date_unavailable", type_simple: "Callback<CalendarDate, bool>", type_full: "Option<Callback<CalendarDate, bool>>", default: None, required: false, description: "Predicate returning true for unavailable dates." },
-                PropDoc { name: "render_children", type_simple: "Callback<RangeCalendarSnapshot, Element>", type_full: "Option<Callback<RangeCalendarSnapshot, Element>>", default: None, required: false, description: "Render callback receiving a reactive RangeCalendarSnapshot." },
+                PropDoc { name: "render_children", type_simple: "Callback<RangeCalendar::Snapshot, Element>", type_full: "Option<Callback<RangeCalendar::Snapshot, Element>>", default: None, required: false, description: "Render callback receiving a reactive RangeCalendar::Snapshot." },
             ],
             data_attrs: &[
                 DataAttrDoc { name: "data-range-calendar-root", values: "\"\"", description: "Identifies the range calendar root container." },
@@ -145,6 +143,6 @@ pub(super) const RANGE_CALENDAR_DOC: ComponentDoc = ComponentDoc {
         KeyboardDoc { key: "PageUp / PageDown", description: "Moves focus to the previous or next month." },
         KeyboardDoc { key: "Shift + PageUp / PageDown", description: "Moves focus to the previous or next year." },
         KeyboardDoc { key: "Enter / Space", description: "Sets the range start anchor or completes the range selection." },
-        KeyboardDoc { key: "Escape", description: "Cancels an in-progress partial range selection and restores the prior range." },
+        KeyboardDoc { key: "Escape", description: "Cancels an in-progress range selection and clears the selection." },
     ],
 };

@@ -1,31 +1,11 @@
-# `monoxus/site` Authoring Guide
+# `monoxus/site` Instructions
 
-Conventions for per-page and per-component files not enforced automatically by shared templates (`DocsLayout`, `DocPageHeader`, `ComponentPreview`, `PropsTable`).
-
-## API Schema (`src/api_schema/<slug>.rs`)
-
-- **Prop grouping**: Classify every prop with `PropGroup`: `Core` (component behavior/state/callbacks), `Common` (`class`, `style`, `id`, `child`, `on_mounted`, `attributes`), or `HtmlAria` (forwarded HTML/ARIA/data attributes).
-- **Types & defaults**: Set `type_simple` by stripping outer `Option<...>` (e.g., `bool`, `Side`) and `type_full` to the exact Rust type (`Option<bool>`). Write enum defaults as `Type::Variant` (e.g., `Side::Bottom`). Preserve exact `r#` raw identifiers (e.g., `r#type`, `r#for`).
-- **Source fidelity**: Verify `features`, `anatomy`, `data_attrs`, `css_vars`, and `keyboard` directly against `../src` and `ui-sdk`; never invent unsupported attributes or key bindings.
-- **Keyboard interactions**: List only non-trivial library-implemented keyboard behaviors (roving focus, focus trap, Escape dismissal, typeahead, keyboard-focus tooltip triggers, etc.); omit native browser defaults (`Space`/`Enter` on `<button>` or `<a>`), and set `keyboard: &[]` when none apply.
-
-## Interactive Demos (`src/demos/<slug>_demo.rs`)
-
-- **Idiomatic `monoxus`**: Prefer `Option<T>` controlled props + `on_*_change` callbacks (or uncontrolled `default_*` props). Omit manual `id` props unless a fixed DOM ID is required.
-- **Shared providers**: `TooltipRoot` per-root overrides preserve shared `TooltipProvider` skip-delay coordination; omit overrides when defaults suffice.
-- **Styling**: Use the site's semantic Tailwind tokens (`bg-surface`, `text-foreground`, `border-border`, etc.) so demos follow light/dark themes.
-
-## Markdown Docs (`content/**/*.md`)
-
-- **Overview prose**: Lead overview pages with the Web (WASM) + Blitz Native value proposition. Link project names (`[Dioxus]`, `[monoxus]`, `[ui-sdk]`, `[oxidase]`, `[Blitz]`) instead of using inline backticks. Avoid dumping raw `aria-*` / `data-*` attribute lists in overview prose.
-- **Scope**: Keep `Getting Started` focused on installation and a hands-on first example; place deeper state, styling, and composition concepts in `content/guides/`.
-
-## New Component Checklist & Verification
-
-1. Add `src/api_schema/<slug>.rs` and register it in `src/api_schema/mod.rs`.
-2. Add `src/demos/<slug>_demo.rs` and wire it in `src/demos/mod.rs`.
-3. Verify sidebar/search generation via `src/docs_data.rs` (and `build.rs`).
-4. Run checks from `monoxus/site`:
-   - `cargo test --test api_drift_test`
-   - `node --test worker/redirects.test.ts`
-   - `dx build --release --platform web && ./scripts/check_export.sh`
+- **Authoring & Documentation Conventions (SSoT)**: Follow [`DOCS_CONVENTIONS.md`](./DOCS_CONVENTIONS.md) for `src/api_schema/`, `src/api_schema/types_ref.rs`, `Anatomy` blueprints, `src/demos/`, canonical `src/stories/snippets/`, and `content/**/*.md`, and [`STORYBOOXUS_CONVENTIONS.md`](./STORYBOOXUS_CONVENTIONS.md) for all `src/stories/` Storybooxus authoring, Wave 2+ Base UI parity rules, 4-bucket coverage, pure headless RSX codegen, and `tests/story_verify_test/` static CSS/form guards.
+- **Live QA Harness**: Run `node scripts/qa_stories.mjs --component <slug>` (with optional `--gui-diff-ref` / `--modes raf,overlap,occlusion,behavioral,screenshots,gui-diff`) for live trajectory, overlap, occlusion, behavioral (disclosure, animating multi-trigger, real-pointer focus-return, sticky TOC, collapsible API table, scroll-anchored codeblock), screenshot, and `gui-diff` checks.
+- **Automated Drift Guards**: `tests/api_drift_test.rs` enforces source-prop parity against `../crates/monoxus-dom-*`, namespace alignment against `../src/namespaces.rs`, `types_ref.rs` collision-free lookups, zero hidden internal aliases / legacy flat part names, and clean `content/**/*.md` terminology.
+- **Canonical Verification (from `ui/monoxus/site`)**:
+  - `run-queue --slot cargo -- cargo test --features server`
+  - `run-queue --slot cargo -- cargo check --target wasm32-unknown-unknown --features web`
+  - `run-queue --slot cargo -- cargo clippy --all-targets --features server -- -D warnings`
+  - `node --test worker/redirects.test.ts` (when routes/redirects change)
+  - `node --test scripts/qa_stories.test.mjs && node scripts/qa_stories.mjs --component <slug>` (live QA harness)

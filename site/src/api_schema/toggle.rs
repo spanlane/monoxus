@@ -5,13 +5,11 @@ pub(super) const TOGGLE_DOC: ComponentDoc = ComponentDoc {
     title: "Toggle",
     description: "A two-state button that can be either pressed (on) or unpressed (off).",
     keywords: "toggle button pressed aria-pressed state toolbar",
-    anatomy: "use monoxus::Toggle;\n\nrsx! {\n    Toggle {\n        default_pressed: false,\n        \"Bold\"\n    }\n}",
+    anatomy: "use monoxus::Toggle;\n\nrsx! {\n    Toggle {}\n}",
     source_path: "crates/monoxus-dom-forms/src/toggle.rs",
-    aria_url: "https://www.w3.org/WAI/ARIA/apg/patterns/button/",
-    aria_label: "WAI-ARIA Toggle Button Pattern",
     parts: &[PartDoc {
         name: "Toggle",
-        description: "Two-state toggle button root element (also aliased as ToggleRoot).",
+        description: "Two-state toggle button root element.",
         props: &[
             PropDoc {
                 name: "pressed",
@@ -54,6 +52,22 @@ pub(super) const TOGGLE_DOC: ComponentDoc = ComponentDoc {
                 description: "Prevents interaction and sets disabled and data-disabled.",
             },
             PropDoc {
+                name: "value",
+                type_simple: "String",
+                type_full: "Option<String>",
+                default: None,
+                required: false,
+                description: "Unique identifier for this toggle when composed inside ToggleGroup.",
+            },
+            PropDoc {
+                name: "native_button",
+                type_simple: "bool",
+                type_full: "bool",
+                default: Some("true"),
+                required: false,
+                description: "Renders a native <button> when true, or a non-native <span> with role=\"button\", tabindex, and aria-disabled when false.",
+            },
+            PropDoc {
                 name: "invalid",
                 type_simple: "bool",
                 type_full: "Option<bool>",
@@ -72,6 +86,11 @@ pub(super) const TOGGLE_DOC: ComponentDoc = ComponentDoc {
                 name: "data-state",
                 values: "\"on\" | \"off\"",
                 description: "Current pressed state of the toggle.",
+            },
+            DataAttrDoc {
+                name: "data-pressed",
+                values: "\"\"",
+                description: "Present when the toggle is pressed.",
             },
             DataAttrDoc {
                 name: "data-disabled",

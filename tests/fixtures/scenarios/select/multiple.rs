@@ -1,7 +1,7 @@
 use dioxus::prelude::*;
-use monoxus::select::{
-    SelectContent, SelectItem, SelectItemData, SelectMode, SelectRoot, SelectTrigger, SelectValue,
-    SelectViewport,
+use monoxus_dom_select::select::{
+    SelectList, SelectPopup, SelectPositioner, SelectItem, SelectItemData, SelectMode, SelectRoot, SelectTrigger, SelectValue,
+
 };
 
 use super::shared::{BADGE_STYLE, ItemRow, MUTED_STYLE};
@@ -65,11 +65,12 @@ pub fn MultipleSelectSection() -> Element {
                         }
                         span { style: "color: #9333ea; font-size: 0.75rem;", "▼" }
                     }
-                    SelectContent {
+                    SelectPositioner {
+                        SelectPopup {
                         id: "select-multiple-content".to_string(),
                         class: "select-content-multiple".to_string(),
                         style: "z-index: 50; background: white; border: 1px solid #d8b4fe; border-radius: 0.375rem; box-shadow: 0 10px 15px -3px rgba(0,0,0,0.1); padding: 0.25rem; outline: none;",
-                        SelectViewport {
+                        SelectList {
                             SelectItem {
                                 value: "apple".to_string(),
                                 text: "Fresh Red Apple".to_string(),
@@ -89,6 +90,7 @@ pub fn MultipleSelectSection() -> Element {
                                 ItemRow { text: "Japan (Tokyo)", is_selected: vals_now.iter().any(|v| v == "japan") }
                             }
                         }
+                    }
                     }
                 }
             }

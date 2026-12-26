@@ -3,7 +3,7 @@ use std::rc::Rc;
 
 use dioxus::prelude::*;
 use monoxus_core::field::try_use_field_context;
-use ui_sdk::kernel::{ChangeContext, ChangeEvent, ChangeReason, ChangeSource};
+use ui_sdk::kernel::ChangeEvent;
 
 use monoxus_dom_foundation::agent::{
     ActionDescriptor, AgentHints, AgentSurface, ComponentSnapshot, DispatchExecResult,
@@ -16,21 +16,16 @@ use monoxus_dom_foundation::foundation::{
         merge_props_with_config, push_attr_opt, push_event_handler,
         resolve_invalid_and_describedby,
     },
-    keyboard::is_activation_key,
-    roving_focus::{RovingItemMeta, use_roving_focus_item},
     shared::{Direction, ScopeHandle, use_direction_context, use_stable_id},
     state::sync_signal,
 };
 
 use super::{
-    runtime::{ToggleGroupRuntime, use_toggle_group_runtime_with_details},
+    runtime::{
+        ToggleGroupContext, provide_toggle_group_context, use_toggle_group_runtime_with_details,
+    },
     types::{ToggleGroupMode, ToggleGroupOrientation},
 };
-
-#[derive(Clone)]
-pub struct ToggleGroupContext {
-    pub runtime: ToggleGroupRuntime,
-}
 
 #[derive(Props, Clone, PartialEq)]
 pub struct ToggleGroupRootProps {
@@ -42,6 +37,8 @@ pub struct ToggleGroupRootProps {
     pub style: Option<String>,
     #[props(default)]
     pub r#type: ToggleGroupMode,
+    #[props(default = false)]
+    pub multiple: bool,
     #[props(default, into)]
     pub value: Option<String>,
     #[props(default, into)]
@@ -88,7 +85,18 @@ pub struct ToggleGroupRootProps {
 #[component]
 pub fn ToggleGroupRoot(props: ToggleGroupRootProps) -> Element {
     let field_ctx = try_use_field_context();
-    let effective_disabled = props.disabled || field_ctx.is_some_and(|f| f.is_disabled());
+    let toolbar_ctx = monoxus_core::toolbar::try_use_toolbar_context();
+    let toolbar_group_ctx = monoxus_core::toolbar::try_use_toolbar_group_context();
+    let in_toolbar = toolbar_ctx.is_some();
+    let effective_disabled = props.disabled
+        || field_ctx.is_some_and(|f| f.is_disabled())
+        || toolbar_ctx.as_ref().is_some_and(|t| t.runtime.is_disabled())
+        || toolbar_group_ctx.is_some_and(|g| g.is_disabled());
+    let effective_roving_focus = if in_toolbar {
+        false
+    } else {
+        props.roving_focus
+    };
 
     let resolved_dir = use_direction_context(props.dir);
     let scope_id = use_stable_id(props.id.clone().map(Cow::Owned)).into_owned();
@@ -110,8 +118,14 @@ pub fn ToggleGroupRoot(props: ToggleGroupRootProps) -> Element {
         field_describedby.as_deref(),
     );
 
+    let effective_mode = if props.multiple {
+        ToggleGroupMode::Multiple
+    } else {
+        props.r#type
+    };
+
     let mut runtime = use_toggle_group_runtime_with_details(
-        props.r#type,
+        effective_mode,
         props.value.clone(),
         props.default_value.clone(),
         props.on_value_change,
@@ -122,7 +136,7 @@ pub fn ToggleGroupRoot(props: ToggleGroupRootProps) -> Element {
         props.on_values_change_details,
         props.orientation,
         resolved_dir,
-        props.roving_focus,
+        effective_roving_focus,
         props.loop_focus,
         effective_disabled,
         scope_id,
@@ -130,7 +144,7 @@ pub fn ToggleGroupRoot(props: ToggleGroupRootProps) -> Element {
     );
     sync_signal(&mut runtime.invalid, effective_invalid);
 
-    use_context_provider(|| ToggleGroupContext {
+    provide_toggle_group_context(ToggleGroupContext {
         runtime: runtime.clone(),
     });
 
@@ -155,13 +169,20 @@ pub fn ToggleGroupRoot(props: ToggleGroupRootProps) -> Element {
             let snap = match *agent_rt_surface.mode.peek() {
                 ToggleGroupMode::Single => ComponentSnapshot::new().with_field(
                     "value",
-                    SnapshotValue::text(agent_rt_surface.single_ctl.peek()),
+                    SnapshotValue::text(
+                        agent_rt_surface
+                            .values_ctl
+                            .peek()
+                            .into_iter()
+                            .next()
+                            .unwrap_or_default(),
+                    ),
                 ),
                 ToggleGroupMode::Multiple => ComponentSnapshot::new().with_field(
                     "values",
                     SnapshotValue::List(
                         agent_rt_surface
-                            .multiple_ctl
+                            .values_ctl
                             .peek()
                             .into_iter()
                             .map(SnapshotValue::Text)
@@ -194,8 +215,7 @@ pub fn ToggleGroupRoot(props: ToggleGroupRootProps) -> Element {
                                 .with_host_error("missing or invalid string argument 'value'");
                         };
                         let outcome = agent_rt_dispatch
-                            .single_ctl
-                            .set_with_context(val.clone(), dispatch.ctx);
+                            .set_single_value_with_context(val.clone(), dispatch.ctx);
                         let mut res = DispatchExecResult::ok().with_canceled(outcome.is_canceled());
                         if !outcome.is_canceled() {
                             res = res.with_expected("value", SnapshotValue::text(val.clone()));
@@ -221,9 +241,8 @@ pub fn ToggleGroupRoot(props: ToggleGroupRootProps) -> Element {
                         }
                         let expected: Vec<SnapshotValue> =
                             next.iter().cloned().map(SnapshotValue::Text).collect();
-                        let outcome = agent_rt_dispatch
-                            .multiple_ctl
-                            .set_with_context(next, dispatch.ctx);
+                        let outcome =
+                            agent_rt_dispatch.set_values_with_context(next, dispatch.ctx);
                         let mut res = DispatchExecResult::ok().with_canceled(outcome.is_canceled());
                         if !outcome.is_canceled() {
                             res = res.with_expected("values", SnapshotValue::List(expected));
@@ -241,8 +260,11 @@ pub fn ToggleGroupRoot(props: ToggleGroupRootProps) -> Element {
                     "value",
                     SnapshotValue::text(
                         agent_rt_reader
-                            .single_ctl
+                            .values_ctl
                             .try_peek_cloned()
+                            .unwrap_or_default()
+                            .into_iter()
+                            .next()
                             .unwrap_or_default(),
                     ),
                 ),
@@ -250,7 +272,7 @@ pub fn ToggleGroupRoot(props: ToggleGroupRootProps) -> Element {
                     "values",
                     SnapshotValue::List(
                         agent_rt_reader
-                            .multiple_ctl
+                            .values_ctl
                             .try_peek_cloned()
                             .unwrap_or_default()
                             .into_iter()
@@ -280,6 +302,7 @@ pub fn ToggleGroupRoot(props: ToggleGroupRootProps) -> Element {
         None,
         false,
     ));
+    push_attr_opt(&mut base, "data-multiple", root_attrs.data_multiple);
     push_attr_opt(&mut base, "data-disabled", root_attrs.data_disabled);
     push_attr_opt(&mut base, "data-invalid", root_attrs.data_invalid);
     base.push(Attribute::new(
@@ -307,173 +330,6 @@ pub fn ToggleGroupRoot(props: ToggleGroupRootProps) -> Element {
 
     rsx! {
         div {
-            ..merged,
-            {props.children}
-        }
-    }
-}
-
-#[derive(Props, Clone, PartialEq)]
-pub struct ToggleGroupItemProps {
-    #[props(default, into)]
-    pub id: Option<String>,
-    #[props(default, into)]
-    pub class: Option<String>,
-    #[props(default, into)]
-    pub style: Option<String>,
-    #[props(into)]
-    pub value: String,
-    #[props(default = false)]
-    pub disabled: bool,
-    #[props(default)]
-    pub on_click: Option<EventHandler<MouseEvent>>,
-    #[props(default)]
-    pub on_key_down: Option<EventHandler<KeyboardEvent>>,
-    #[props(default)]
-    pub on_blur: Option<EventHandler<FocusEvent>>,
-    #[props(default)]
-    pub on_mounted: Option<EventHandler<MountedEvent>>,
-    #[props(default)]
-    pub child: Option<Callback<Vec<Attribute>, Element>>,
-    #[props(extends = GlobalAttributes)]
-    pub attributes: Vec<Attribute>,
-    pub children: Element,
-}
-
-#[component]
-pub fn ToggleGroupItem(props: ToggleGroupItemProps) -> Element {
-    let ctx = use_context::<ToggleGroupContext>();
-    let runtime = ctx.runtime;
-
-    let item_id = props
-        .id
-        .clone()
-        .unwrap_or_else(|| runtime.state().relationships().item_id(&props.value));
-    let effective_disabled = runtime.is_effective_disabled(props.disabled);
-    let is_pressed = runtime.is_item_pressed(&props.value);
-
-    use_roving_focus_item(
-        runtime.roving,
-        &props.value,
-        RovingItemMeta::new(item_id.clone(), !effective_disabled, is_pressed),
-    );
-
-    let item_attrs = runtime
-        .item_attributes(&props.value, Some(item_id), props.disabled)
-        .with_invalid(runtime.is_invalid());
-
-    let mut base = Vec::with_capacity(18);
-    base.push(Attribute::new("id", item_attrs.id, None, false));
-    base.push(Attribute::new("type", "button", None, false));
-    push_attr_opt(&mut base, "role", item_attrs.role);
-    push_attr_opt(&mut base, "aria-checked", item_attrs.aria_checked);
-    push_attr_opt(&mut base, "aria-pressed", item_attrs.aria_pressed);
-    base.push(Attribute::new("tabindex", item_attrs.tabindex, None, false));
-    if item_attrs.disabled {
-        base.push(Attribute::new("disabled", true, None, false));
-    }
-    push_attr_opt(&mut base, "data-disabled", item_attrs.data_disabled);
-    push_attr_opt(&mut base, "data-invalid", item_attrs.data_invalid);
-    base.push(Attribute::new(
-        "data-state",
-        item_attrs.data_state.as_str(),
-        None,
-        false,
-    ));
-    base.push(Attribute::new(
-        "data-value",
-        item_attrs.data_value,
-        None,
-        false,
-    ));
-    base.push(Attribute::new(
-        "data-orientation",
-        item_attrs.data_orientation,
-        None,
-        false,
-    ));
-    base.push(Attribute::new(
-        "data-toggle-group-item",
-        item_attrs.data_toggle_group_item,
-        None,
-        false,
-    ));
-
-    {
-        let runtime = runtime.clone();
-        let val = props.value.clone();
-        push_event_handler(
-            &mut base,
-            "onclick",
-            Some(EventHandler::new(move |_evt: MouseEvent| {
-                if !effective_disabled {
-                    runtime.toggle_item_with_context(
-                        &val,
-                        ChangeContext::new(ChangeReason::Toggle, ChangeSource::Mouse),
-                    );
-                }
-            })),
-        );
-    }
-    {
-        let runtime = runtime.clone();
-        let val = props.value.clone();
-        push_event_handler(
-            &mut base,
-            "onkeydown",
-            Some(EventHandler::new(move |evt: KeyboardEvent| {
-                if effective_disabled {
-                    return;
-                }
-                if is_activation_key(&evt.key()) {
-                    evt.prevent_default();
-                    runtime.toggle_item_with_context(
-                        &val,
-                        ChangeContext::new(ChangeReason::Toggle, ChangeSource::Keyboard),
-                    );
-                    return;
-                }
-                runtime
-                    .roving
-                    .handle_keydown(Some(&val), &evt, None::<fn(&str)>);
-            })),
-        );
-    }
-    {
-        let runtime = runtime.clone();
-        let val = props.value.clone();
-        push_event_handler(
-            &mut base,
-            "onfocus",
-            Some(EventHandler::new(move |_evt: FocusEvent| {
-                runtime.roving.handle_item_focus(&val, !effective_disabled);
-            })),
-        );
-    }
-
-    let mut user = collect_user_attrs(props.class, props.style, props.attributes);
-    if !effective_disabled {
-        push_event_handler(&mut user, "onclick", props.on_click);
-    }
-    push_event_handler(&mut user, "onkeydown", props.on_key_down);
-    push_event_handler(&mut user, "onblur", props.on_blur);
-    push_event_handler(&mut user, "onmounted", props.on_mounted);
-
-    let merged = merge_props_with_config(
-        base,
-        user,
-        MergePropsConfig {
-            invariant_attrs: &[],
-            bookkeeping_events: &["onfocus"],
-        },
-    );
-
-    if let Some(child) = props.child {
-        return child.call(merged);
-    }
-
-    rsx! {
-        button {
             ..merged,
             {props.children}
         }

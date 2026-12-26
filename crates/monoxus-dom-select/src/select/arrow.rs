@@ -1,12 +1,12 @@
 use dioxus::prelude::*;
 
 use monoxus_dom_foundation::foundation::{
-    compose::{collect_user_attrs, merge_props, push_attr_opt},
+    compose::{collect_user_attrs, merge_props, push_attr_opt, push_bool_data_attr},
     overlay::{FloatingArrowSpec, compute_arrow_inline_style, render_floating_arrow},
     shared::use_stable_id,
 };
 
-use super::types::SelectContext;
+use super::{positioner::SelectPositionerContext, types::SelectContext};
 
 #[derive(Props, Clone, PartialEq)]
 pub struct SelectArrowProps {
@@ -41,6 +41,7 @@ pub fn SelectArrow(props: SelectArrowProps) -> Element {
         children,
     } = props;
     let ctx = use_context::<SelectContext>();
+    let positioner_ctx = try_consume_context::<SelectPositionerContext>();
     let arrow_id = use_stable_id(id.map(Into::into)).into_owned();
 
     ctx.runtime.register_arrow_id(&arrow_id);
@@ -53,12 +54,66 @@ pub fn SelectArrow(props: SelectArrowProps) -> Element {
         });
     }
 
+    // Base UI `SelectArrow.tsx:23-46`: hide arrow when `alignItemWithTrigger` is active.
+    let item_aligned_active = positioner_ctx
+        .map(|p| *p.item_aligned_active.read())
+        .unwrap_or_else(|| ctx.runtime.item_aligned_active());
+    if item_aligned_active {
+        return rsx! {};
+    }
+
+    let is_open = ctx.runtime.is_open();
+    let data_state = if is_open { "open" } else { "closed" };
+
+    // Canonical Base UI path inside `SelectPositioner`.
+    if let Some(pos_ctx) = positioner_ctx {
+        let side = *pos_ctx.side.read();
+        let align = *pos_ctx.align.read();
+        let arrow_x = *pos_ctx.arrow_x.read();
+        let arrow_y = *pos_ctx.arrow_y.read();
+        let uncentered = *pos_ctx.arrow_uncentered.read();
+
+        let mut pos_style = String::from("position: absolute;");
+        if let Some(x) = arrow_x {
+            pos_style.push_str(&format!(" left: {x}px;"));
+        }
+        if let Some(y) = arrow_y {
+            pos_style.push_str(&format!(" top: {y}px;"));
+        }
+
+        let mut base = Vec::with_capacity(11);
+        base.push(Attribute::new("id", arrow_id, None, false));
+        base.push(Attribute::new("aria-hidden", "true", None, false));
+        base.push(Attribute::new("style", pos_style, None, false));
+        base.push(Attribute::new("data-state", data_state, None, false));
+        push_bool_data_attr(&mut base, "data-open", is_open);
+        push_bool_data_attr(&mut base, "data-closed", !is_open);
+        base.push(Attribute::new("data-side", side.as_str(), None, false));
+        base.push(Attribute::new("data-align", align.as_str(), None, false));
+        push_bool_data_attr(&mut base, "data-uncentered", uncentered);
+        base.push(Attribute::new("data-monoxus-select-arrow", "", None, false));
+
+        let user = collect_user_attrs(class, style, attributes);
+        let merged = merge_props(base, user);
+
+        if let Some(child) = child {
+            return child.call(merged);
+        }
+
+        return rsx! {
+            div {
+                ..merged,
+                {children}
+            }
+        };
+    }
+
+    // Compat path: outside `SelectPositioner` (`SelectContent`).
     let placement = ctx.runtime.placement();
     let side = ctx.runtime.side();
     let align = ctx.runtime.align();
-    let is_open = ctx.runtime.is_open();
-    let data_state = if is_open { "open" } else { "closed" };
     let arrow_pos = placement.as_ref().map(|p| *p.arrow());
+    let uncentered = arrow_pos.is_some_and(|a| a.uncentered());
     let arrow_padding = ctx.runtime.arrow_padding();
 
     if let Some(child) = child {
@@ -73,7 +128,7 @@ pub fn SelectArrow(props: SelectArrowProps) -> Element {
             arrow_padding,
             false,
         );
-        let mut base = Vec::with_capacity(7);
+        let mut base = Vec::with_capacity(10);
         base.push(Attribute::new("id", arrow_id, None, false));
         push_attr_opt(
             &mut base,
@@ -81,8 +136,11 @@ pub fn SelectArrow(props: SelectArrowProps) -> Element {
             (!pos_style.is_empty()).then_some(pos_style),
         );
         base.push(Attribute::new("data-state", data_state, None, false));
+        push_bool_data_attr(&mut base, "data-open", is_open);
+        push_bool_data_attr(&mut base, "data-closed", !is_open);
         base.push(Attribute::new("data-side", side.as_str(), None, false));
         base.push(Attribute::new("data-align", align.as_str(), None, false));
+        push_bool_data_attr(&mut base, "data-uncentered", uncentered);
         base.push(Attribute::new("aria-hidden", "true", None, false));
         base.push(Attribute::new("data-monoxus-select-arrow", "", None, false));
 

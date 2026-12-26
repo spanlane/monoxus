@@ -5,13 +5,11 @@ pub(super) const LABEL_DOC: ComponentDoc = ComponentDoc {
     title: "Label",
     description: "Accessible form label that associates with controls via `for` or Field context and suppresses text selection on double-click.",
     keywords: "label form input htmlFor accessibility field control",
-    anatomy: "use monoxus::Label;\n\nrsx! {\n    Label {\n        r#for: \"email\",\n        \"Email address\"\n    }\n    input { id: \"email\", r#type: \"email\" }\n}",
+    anatomy: "use monoxus::Label;\n\nrsx! {\n    Label {}\n}",
     source_path: "crates/monoxus-dom-forms/src/label.rs",
-    aria_url: "https://developer.mozilla.org/en-US/docs/Web/HTML/Element/label",
-    aria_label: "MDN <label> Element",
     parts: &[PartDoc {
         name: "Label",
-        description: "Root `<label>` element with double-click text-selection suppression and Field context integration (also aliased as LabelRoot).",
+        description: "Root `<label>` element with double-click text-selection suppression and Field context integration.",
         props: &[
             PropDoc {
                 name: "r#for",
@@ -19,7 +17,7 @@ pub(super) const LABEL_DOC: ComponentDoc = ComponentDoc {
                 type_full: "Option<String>",
                 default: None,
                 required: false,
-                description: "ID of the associated form control; falls back to Field or FieldControl context when omitted.",
+                description: "ID of the associated form control; falls back to Field or Field::Control context when omitted.",
             },
             PropDoc {
                 name: "invalid",

@@ -41,13 +41,11 @@ impl std::fmt::Debug for DocumentPointerStreamGuard {
 pub fn start_document_pointer_stream(
     mut on_pointer_move: impl FnMut(Point2D) + 'static,
 ) -> DocumentPointerStreamGuard {
-    let runtime = dioxus::core::Runtime::try_current();
-    let scope_id = runtime.as_ref().and_then(|rt| rt.try_current_scope_id());
+    let live_scope = super::LiveScopeHandle::capture_current();
     match oxidase::dom::observer::observe_pointer_move(move |x, y| {
         let point = Point2D::new(x, y);
-        if let Some(rt) = &runtime {
-            let scope = scope_id.unwrap_or(dioxus::core::ScopeId::ROOT);
-            rt.in_scope(scope, || on_pointer_move(point));
+        if let Some(scope) = &live_scope {
+            scope.run(|| on_pointer_move(point));
         } else {
             on_pointer_move(point);
         }
@@ -72,14 +70,29 @@ pub fn document_has_text_selection() -> bool {
 pub fn start_document_pointer_up_observer(
     mut on_pointer_up: impl FnMut() + 'static,
 ) -> WatcherGuard {
-    let runtime = dioxus::core::Runtime::try_current();
-    let scope_id = runtime.as_ref().and_then(|rt| rt.try_current_scope_id());
+    let live_scope = super::LiveScopeHandle::capture_current();
     oxidase::dom::observe_pointer_up(move || {
-        if let Some(rt) = &runtime {
-            let scope = scope_id.unwrap_or(dioxus::core::ScopeId::ROOT);
-            rt.in_scope(scope, &mut on_pointer_up);
+        if let Some(scope) = &live_scope {
+            scope.run(&mut on_pointer_up);
         } else {
             on_pointer_up();
+        }
+    })
+    .unwrap_or_else(|_| WatcherGuard::noop())
+}
+
+/// Starts a passive document-wide `pointercancel` observer returning an RAII [`WatcherGuard`].
+#[doc(hidden)]
+#[allow(dead_code)]
+pub fn start_document_pointer_cancel_observer(
+    mut on_pointer_cancel: impl FnMut() + 'static,
+) -> WatcherGuard {
+    let live_scope = super::LiveScopeHandle::capture_current();
+    oxidase::dom::observe_pointer_cancel(move || {
+        if let Some(scope) = &live_scope {
+            scope.run(&mut on_pointer_cancel);
+        } else {
+            on_pointer_cancel();
         }
     })
     .unwrap_or_else(|_| WatcherGuard::noop())

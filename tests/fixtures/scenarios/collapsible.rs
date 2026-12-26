@@ -1,5 +1,5 @@
 use dioxus::prelude::*;
-use monoxus::collapsible::{CollapsibleContent, CollapsibleRoot, CollapsibleTrigger};
+use monoxus_dom_navigation::collapsible::{CollapsiblePanel, CollapsibleRoot, CollapsibleTrigger};
 
 #[component]
 pub fn CollapsiblePlayground() -> Element {
@@ -43,7 +43,7 @@ pub fn BasicCollapsibleScenario() -> Element {
                 class: "space-y-1",
                 h3 { class: "text-base font-semibold text-slate-900", "1. Basic Interactive Collapsible" }
                 p { class: "text-xs text-slate-500",
-                    "Standard disclosure toggle using CollapsibleRoot, CollapsibleTrigger, and CollapsibleContent."
+                    "Standard disclosure toggle using CollapsibleRoot, CollapsibleTrigger, and CollapsiblePanel."
                 }
             }
 
@@ -78,7 +78,7 @@ pub fn BasicCollapsibleScenario() -> Element {
                     }
                 }
 
-                CollapsibleContent {
+                CollapsiblePanel {
                     id: "collapsible-content".to_string(),
                     class: "pt-4 space-y-2 text-sm text-slate-600",
                     div {
@@ -126,7 +126,7 @@ pub fn DisabledCollapsibleScenario() -> Element {
                     }
                 }
 
-                CollapsibleContent {
+                CollapsiblePanel {
                     id: "collapsible-content-disabled".to_string(),
                     class: "pt-4 text-sm text-slate-500",
                     "This content cannot be opened because the trigger is disabled."
@@ -184,7 +184,7 @@ pub fn ControlledCollapsibleScenario() -> Element {
                     }
                 }
 
-                CollapsibleContent {
+                CollapsiblePanel {
                     id: "collapsible-content-controlled".to_string(),
                     class: "pt-4 space-y-2 text-sm text-slate-600",
                     div {
@@ -248,7 +248,7 @@ pub fn AnimatedDimensionsCollapsibleScenario() -> Element {
                         }
                     }
 
-                    CollapsibleContent {
+                    CollapsiblePanel {
                         id: "sw2b-collapsible-content".to_string(),
                         class: "sw2b-collapsible-animated".to_string(),
                         style: "width: 320px; box-sizing: border-box;".to_string(),

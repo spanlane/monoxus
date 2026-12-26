@@ -23,7 +23,9 @@ use monoxus_dom_foundation::foundation::{
 use crate::rating_group::{
     runtime::{RatingGroupContext, translate_keyboard_key, use_rating_group_runtime_with_details},
     state::{RatingGroupDefinition, clamp_rating_value, format_rating_value},
-    types::{Direction, Orientation, RatingGroupAriaValuetext, RatingGroupItemData},
+    types::{
+        Direction, OptionalRatingGroupAriaValuetext, Orientation, RatingGroupItemData,
+    },
 };
 
 /// Properties for [`RatingGroupRoot`].
@@ -71,8 +73,8 @@ pub struct RatingGroupRootProps {
     pub form: Option<String>,
     #[props(default, into)]
     pub aria_describedby: Option<String>,
-    #[props(default)]
-    pub aria_valuetext: Option<RatingGroupAriaValuetext>,
+    #[props(default, into)]
+    pub aria_valuetext: OptionalRatingGroupAriaValuetext,
     #[props(default)]
     pub child: Option<Callback<Vec<Attribute>, Element>>,
     #[props(default)]
@@ -190,7 +192,7 @@ pub fn RatingGroupRoot(props: RatingGroupRootProps) -> Element {
         props.on_value_change_details,
         attr_aria_label.clone(),
         effective_labelledby,
-        props.aria_valuetext.clone(),
+        props.aria_valuetext.clone().into_option(),
     );
     sync_signal(&mut runtime.invalid, effective_invalid);
     sync_signal(&mut runtime.aria_describedby, effective_describedby);

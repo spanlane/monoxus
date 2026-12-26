@@ -3,6 +3,7 @@
 @custom-variant dark (&:is(.dark *));
 
 :root {
+	color-scheme: light;
 	--header-height: 71px;
 
 	/* Colors (bits-ui monochrome high-contrast light palette) */
@@ -45,12 +46,15 @@
 	--hl-mac: #0184bc;
 	--hl-num: #b76b01;
 	--hl-attr: #e45649;
+	--hl-diff-add: #036819;
+	--hl-diff-del: #b32228;
 
 	/* Scrollbar thumb (contrast >= 3:1 against zinc-50) */
 	--scrollbar-thumb: rgba(24, 24, 27, 0.45);
 }
 
 .dark {
+	color-scheme: dark;
 	/* Colors (bits-ui monochrome high-contrast dark palette) */
 	--background: hsl(0 0% 5%);
 	--background-alt: hsl(0 0% 8%);
@@ -91,9 +95,19 @@
 	--hl-mac: #56b6c2;
 	--hl-num: #d19a66;
 	--hl-attr: #e06c75;
+	--hl-diff-add: #7acf7e;
+	--hl-diff-del: #ff8179;
 
 	/* Scrollbar thumb (contrast >= 3:1 against neutral-900) */
 	--scrollbar-thumb: rgba(244, 244, 245, 0.45);
+}
+
+@utility no-scrollbar {
+	-ms-overflow-style: none;
+	scrollbar-width: none;
+	&::-webkit-scrollbar {
+		display: none;
+	}
 }
 
 @theme inline {
@@ -151,6 +165,9 @@
 	--animate-scale-out: scale-out 0.14s ease;
 	--animate-fade-in: fade-in 0.18s ease;
 	--animate-fade-out: fade-out 0.14s ease;
+	--animate-toast-pulse-odd: toast-pulse-odd 280ms ease;
+	--animate-toast-pulse-even: toast-pulse-even 280ms ease;
+	--animate-shake: shake 180ms ease-in-out;
 
 	--font-sans: "Inter", ui-sans-serif, system-ui, -apple-system, sans-serif;
 	--font-mono: "JetBrains Mono", ui-monospace, SFMono-Regular, Menlo, monospace;
@@ -236,6 +253,39 @@
 		}
 		to {
 			opacity: 0;
+		}
+	}
+
+	@keyframes toast-pulse-odd {
+		0%,
+		100% {
+			scale: 1;
+		}
+		50% {
+			scale: 1.04;
+		}
+	}
+
+	@keyframes toast-pulse-even {
+		0%,
+		100% {
+			scale: 1;
+		}
+		50% {
+			scale: 1.04;
+		}
+	}
+
+	@keyframes shake {
+		0%,
+		100% {
+			translate: 0 0;
+		}
+		25% {
+			translate: -4px 0;
+		}
+		75% {
+			translate: 4px 0;
 		}
 	}
 }
@@ -375,6 +425,12 @@
 	.hl-attr {
 		color: var(--hl-attr);
 	}
+	.hl-diff-add {
+		color: var(--hl-diff-add);
+	}
+	.hl-diff-del {
+		color: var(--hl-diff-del);
+	}
 
 	/* Hide native scrollbars on Monoxus ScrollArea viewports on legacy WebKit */
 	@supports not (scrollbar-width: none) {
@@ -424,14 +480,13 @@
 		}
 	}
 
-	/* Shared Sonner-style stacked Toast viewport contract */
+	/* Base UI default stacked Toast viewport contract (scoped to .monoxus-toast-viewport) */
 	.monoxus-toast-viewport {
 		position: fixed;
 		width: var(--width, 356px);
 		max-width: calc(100vw - 32px);
 		margin: 0;
 		padding: 0;
-		list-style: none;
 		outline: none;
 		z-index: 60;
 		pointer-events: none;
@@ -457,19 +512,36 @@
 	.monoxus-toast-viewport[data-y-position="top"] {
 		top: var(--offset-top, 24px);
 		bottom: auto;
+		--lift: 1;
 	}
 
 	.monoxus-toast-viewport[data-y-position="bottom"] {
 		bottom: var(--offset-bottom, 24px);
 		top: auto;
+		--lift: -1;
 	}
 
-	.monoxus-toast-viewport li[data-sonner-toast] {
+	.monoxus-toast-viewport > [role="dialog"],
+	.monoxus-toast-viewport > [role="alertdialog"] {
+		--gap: 12px;
+		--peek: 12px;
+		--scale: calc(max(0, 1 - (var(--toast-index, 0) * 0.08)));
+		--shrink: calc(1 - var(--scale));
+		--height: var(--toast-frontmost-height, var(--toast-height, auto));
+		--offset-y: calc(
+			var(--lift, -1) * (var(--toast-offset-y, 0px) + var(--toast-index, 0) * var(--gap)) +
+				var(--toast-swipe-movement-y, 0px)
+		);
 		position: absolute;
+		left: 0;
+		right: 0;
 		width: 100%;
+		height: var(--height);
 		box-sizing: border-box;
-		pointer-events: auto !important;
+		pointer-events: auto;
 		touch-action: none;
+		-webkit-user-select: none;
+		user-select: none;
 		background-color: var(--background);
 		border: 1px solid var(--border-card);
 		border-radius: var(--radius-card-sm);
@@ -479,30 +551,39 @@
 		font-family: var(--font-sans);
 		font-size: 0.875rem;
 		line-height: 1.25rem;
-		transition:
-			transform 350ms cubic-bezier(0.16, 1, 0.3, 1),
-			opacity 300ms ease,
-			height 350ms ease;
-		z-index: var(--z-index, 1);
 		outline: none;
-		--y: translateY(calc(var(--lift, -1) * var(--gap, 14px) * var(--toasts-before, 0)))
-			scale(var(--scale, 1));
-		transform: var(--y);
+		z-index: calc(1000 - var(--toast-index, 0));
+		transform: translateX(var(--toast-swipe-movement-x, 0px))
+			translateY(
+				calc(
+					var(--toast-swipe-movement-y, 0px) +
+						var(--lift, -1) *
+						(var(--toast-index, 0) * var(--peek) + var(--shrink) * var(--toast-frontmost-height, 0px))
+				)
+			)
+			scale(var(--scale));
+		transition:
+			transform 350ms cubic-bezier(0.22, 1, 0.36, 1),
+			opacity 300ms ease,
+			height 200ms ease;
 	}
 
-	.monoxus-toast-viewport li[data-sonner-toast][data-y-position="bottom"] {
+	.monoxus-toast-viewport[data-y-position="bottom"] > [role="dialog"],
+	.monoxus-toast-viewport[data-y-position="bottom"] > [role="alertdialog"] {
 		bottom: 0;
 		top: auto;
-		--lift: -1;
+		transform-origin: bottom center;
 	}
 
-	.monoxus-toast-viewport li[data-sonner-toast][data-y-position="top"] {
+	.monoxus-toast-viewport[data-y-position="top"] > [role="dialog"],
+	.monoxus-toast-viewport[data-y-position="top"] > [role="alertdialog"] {
 		top: 0;
 		bottom: auto;
-		--lift: 1;
+		transform-origin: top center;
 	}
 
-	.monoxus-toast-viewport li[data-sonner-toast]:focus-visible {
+	.monoxus-toast-viewport > [role="dialog"]:focus-visible,
+	.monoxus-toast-viewport > [role="alertdialog"]:focus-visible {
 		box-shadow:
 			0 0 0 2px var(--background),
 			0 0 0 4px var(--foreground),
@@ -510,34 +591,41 @@
 	}
 
 	/* Semantic toast type accents (light + dark safe) */
-	.monoxus-toast-viewport li[data-sonner-toast][data-type="success"] {
+	.monoxus-toast-viewport > [role="dialog"][data-type="success"],
+	.monoxus-toast-viewport > [role="alertdialog"][data-type="success"] {
 		border-left: 3px solid #10b981;
 	}
 
-	.monoxus-toast-viewport li[data-sonner-toast][data-type="info"] {
+	.monoxus-toast-viewport > [role="dialog"][data-type="info"],
+	.monoxus-toast-viewport > [role="alertdialog"][data-type="info"] {
 		border-left: 3px solid #3b82f6;
 	}
 
-	.monoxus-toast-viewport li[data-sonner-toast][data-type="warning"] {
+	.monoxus-toast-viewport > [role="dialog"][data-type="warning"],
+	.monoxus-toast-viewport > [role="alertdialog"][data-type="warning"] {
 		border-left: 3px solid #f59e0b;
 	}
 
-	.monoxus-toast-viewport li[data-sonner-toast][data-type="error"] {
+	.monoxus-toast-viewport > [role="dialog"][data-type="error"],
+	.monoxus-toast-viewport > [role="alertdialog"][data-type="error"] {
 		border-left: 3px solid var(--destructive);
 	}
 
-	.monoxus-toast-viewport li[data-sonner-toast][data-type="loading"] {
+	.monoxus-toast-viewport > [role="dialog"][data-type="loading"],
+	.monoxus-toast-viewport > [role="alertdialog"][data-type="loading"] {
 		border-left: 3px solid var(--muted-foreground);
 	}
 
-	.monoxus-toast-viewport li[data-sonner-toast] [data-title] {
+	.monoxus-toast-viewport > [role="dialog"] [data-title],
+	.monoxus-toast-viewport > [role="alertdialog"] [data-title] {
 		font-weight: 600;
 		color: var(--foreground);
 		min-width: 0;
 		overflow-wrap: anywhere;
 	}
 
-	.monoxus-toast-viewport li[data-sonner-toast] [data-description] {
+	.monoxus-toast-viewport > [role="dialog"] [data-description],
+	.monoxus-toast-viewport > [role="alertdialog"] [data-description] {
 		margin-top: 4px;
 		color: var(--foreground-alt);
 		font-size: 0.8125rem;
@@ -546,7 +634,8 @@
 		overflow-wrap: anywhere;
 	}
 
-	.monoxus-toast-viewport li[data-sonner-toast] [data-button] {
+	.monoxus-toast-viewport > [role="dialog"] [data-button],
+	.monoxus-toast-viewport > [role="alertdialog"] [data-button] {
 		margin-top: 10px;
 		margin-right: 6px;
 		padding: 5px 10px;
@@ -564,18 +653,21 @@
 		transition: opacity 150ms ease;
 	}
 
-	.monoxus-toast-viewport li[data-sonner-toast] [data-button]:hover {
+	.monoxus-toast-viewport > [role="dialog"] [data-button]:hover,
+	.monoxus-toast-viewport > [role="alertdialog"] [data-button]:hover {
 		opacity: 0.9;
 	}
 
-	.monoxus-toast-viewport li[data-sonner-toast] [data-button]:focus-visible {
+	.monoxus-toast-viewport > [role="dialog"] [data-button]:focus-visible,
+	.monoxus-toast-viewport > [role="alertdialog"] [data-button]:focus-visible {
 		outline: none;
 		box-shadow:
 			0 0 0 2px var(--background),
 			0 0 0 4px var(--foreground);
 	}
 
-	.monoxus-toast-viewport li[data-sonner-toast] [data-cancel] {
+	.monoxus-toast-viewport > [role="dialog"] [data-cancel],
+	.monoxus-toast-viewport > [role="alertdialog"] [data-cancel] {
 		margin-top: 10px;
 		margin-right: 6px;
 		padding: 5px 10px;
@@ -593,18 +685,21 @@
 		transition: border-color 150ms ease;
 	}
 
-	.monoxus-toast-viewport li[data-sonner-toast] [data-cancel]:hover {
+	.monoxus-toast-viewport > [role="dialog"] [data-cancel]:hover,
+	.monoxus-toast-viewport > [role="alertdialog"] [data-cancel]:hover {
 		border-color: var(--border-input-hover);
 	}
 
-	.monoxus-toast-viewport li[data-sonner-toast] [data-cancel]:focus-visible {
+	.monoxus-toast-viewport > [role="dialog"] [data-cancel]:focus-visible,
+	.monoxus-toast-viewport > [role="alertdialog"] [data-cancel]:focus-visible {
 		outline: none;
 		box-shadow:
 			0 0 0 2px var(--background),
 			0 0 0 4px var(--foreground);
 	}
 
-	.monoxus-toast-viewport li[data-sonner-toast] [data-close-button] {
+	.monoxus-toast-viewport > [role="dialog"] [data-close-button],
+	.monoxus-toast-viewport > [role="alertdialog"] [data-close-button] {
 		position: absolute;
 		top: 8px;
 		right: 8px;
@@ -628,175 +723,138 @@
 			color 150ms ease;
 	}
 
-	.monoxus-toast-viewport li[data-sonner-toast] [data-close-button]:hover {
+	.monoxus-toast-viewport > [role="dialog"] [data-close-button]:hover,
+	.monoxus-toast-viewport > [role="alertdialog"] [data-close-button]:hover {
 		background-color: var(--dark-10);
 		color: var(--foreground);
 	}
 
-	.monoxus-toast-viewport li[data-sonner-toast] [data-close-button]:focus-visible {
+	.monoxus-toast-viewport > [role="dialog"] [data-close-button]:focus-visible,
+	.monoxus-toast-viewport > [role="alertdialog"] [data-close-button]:focus-visible {
 		outline: none;
 		box-shadow:
 			0 0 0 2px var(--background),
 			0 0 0 4px var(--foreground);
 	}
 
-	.monoxus-toast-viewport li[data-sonner-toast] [data-close-button]:empty::before {
+	.monoxus-toast-viewport > [role="dialog"] [data-close-button]:empty::before,
+	.monoxus-toast-viewport > [role="alertdialog"] [data-close-button]:empty::before {
 		content: "×";
 	}
 
-	/* Entry mount transition */
-	.monoxus-toast-viewport li[data-sonner-toast][data-mounted="false"][data-y-position="bottom"] {
-		opacity: 0;
-		transform: translateY(100%);
-	}
-
-	.monoxus-toast-viewport li[data-sonner-toast][data-mounted="false"][data-y-position="top"] {
-		opacity: 0;
-		transform: translateY(-100%);
-	}
-
-	/* Collapsed stack resting states */
-	.monoxus-toast-viewport li[data-sonner-toast][data-expanded="false"][data-front="true"] {
-		--y: translateY(0px) scale(1);
-		transform: var(--y);
-		height: auto;
-	}
-
-	.monoxus-toast-viewport li[data-sonner-toast][data-expanded="false"][data-front="false"] {
-		height: var(--front-toast-height, auto);
+	/* Content fade when stacked behind the frontmost toast */
+	.monoxus-toast-viewport > [role="dialog"] [data-behind],
+	.monoxus-toast-viewport > [role="alertdialog"] [data-behind] {
 		overflow: hidden;
+		transition: opacity 250ms cubic-bezier(0.22, 1, 0.36, 1);
 	}
 
-	.monoxus-toast-viewport
-		li[data-sonner-toast][data-expanded="false"][data-front="false"]
-		> *:not([data-close-button]) {
+	.monoxus-toast-viewport > [role="dialog"] [data-behind]:not([data-expanded]),
+	.monoxus-toast-viewport > [role="alertdialog"] [data-behind]:not([data-expanded]) {
 		opacity: 0;
 		pointer-events: none;
 	}
 
+	.monoxus-toast-viewport > [role="dialog"] [data-behind][data-expanded],
+	.monoxus-toast-viewport > [role="alertdialog"] [data-behind][data-expanded] {
+		opacity: 1;
+		pointer-events: auto;
+	}
+
 	/* Expanded stack with measured offsets */
-	.monoxus-toast-viewport li[data-sonner-toast][data-expanded="true"] {
-		--y: translateY(calc(var(--lift, -1) * var(--offset, 0px)));
-		transform: var(--y);
-		height: var(--height, auto);
+	.monoxus-toast-viewport > [role="dialog"][data-expanded],
+	.monoxus-toast-viewport > [role="alertdialog"][data-expanded] {
+		transform: translateX(var(--toast-swipe-movement-x, 0px)) translateY(var(--offset-y));
+		height: var(--toast-height, auto);
 	}
 
 	/* Hover gap bridge between expanded toasts */
-	.monoxus-toast-viewport li[data-sonner-toast][data-expanded="true"]::after {
+	.monoxus-toast-viewport > [role="dialog"][data-expanded]::after,
+	.monoxus-toast-viewport > [role="alertdialog"][data-expanded]::after {
 		content: "";
 		position: absolute;
 		left: 0;
-		height: calc(var(--gap, 14px) + 2px);
+		height: calc(var(--gap) + 2px);
 		width: 100%;
 		pointer-events: auto;
 	}
 
-	.monoxus-toast-viewport
-		li[data-sonner-toast][data-expanded="true"][data-y-position="bottom"]::after {
+	.monoxus-toast-viewport[data-y-position="bottom"] > [role="dialog"][data-expanded]::after,
+	.monoxus-toast-viewport[data-y-position="bottom"] > [role="alertdialog"][data-expanded]::after {
 		bottom: 100%;
 	}
 
-	.monoxus-toast-viewport
-		li[data-sonner-toast][data-expanded="true"][data-y-position="top"]::after {
+	.monoxus-toast-viewport[data-y-position="top"] > [role="dialog"][data-expanded]::after,
+	.monoxus-toast-viewport[data-y-position="top"] > [role="alertdialog"][data-expanded]::after {
 		top: 100%;
 	}
 
 	/* Active swipe gesture */
-	.monoxus-toast-viewport li[data-sonner-toast][data-swiping="true"],
-	.monoxus-toast-viewport li[data-sonner-toast][data-swiped="true"] {
-		transform: var(--y) translateY(var(--swipe-amount-y, 0px))
-			translateX(var(--swipe-amount-x, 0px)) !important;
-		transition: none !important;
-		-webkit-user-select: none !important;
-		user-select: none !important;
+	.monoxus-toast-viewport > [role="dialog"][data-swiping],
+	.monoxus-toast-viewport > [role="alertdialog"][data-swiping] {
+		transition: none;
 	}
 
-	/* Directional swipe-out exit animations */
-	.monoxus-toast-viewport li[data-sonner-toast][data-swipe-out="true"] {
-		animation-duration: 200ms;
-		animation-timing-function: ease-out;
-		animation-fill-mode: forwards;
-		pointer-events: none;
-	}
-
-	.monoxus-toast-viewport li[data-sonner-toast][data-swipe-out="true"][data-swipe-direction="left"] {
-		animation-name: swipe-out-left;
-	}
-
-	.monoxus-toast-viewport li[data-sonner-toast][data-swipe-out="true"][data-swipe-direction="right"] {
-		animation-name: swipe-out-right;
-	}
-
-	.monoxus-toast-viewport li[data-sonner-toast][data-swipe-out="true"][data-swipe-direction="up"] {
-		animation-name: swipe-out-up;
-	}
-
-	.monoxus-toast-viewport li[data-sonner-toast][data-swipe-out="true"][data-swipe-direction="down"] {
-		animation-name: swipe-out-down;
-	}
-
-	/* Dismissing without swipe */
-	.monoxus-toast-viewport
-		li[data-sonner-toast]:not([data-swipe-out="true"])[data-y-position="bottom"][data-state="closed"] {
+	/* Entry mount transition */
+	.monoxus-toast-viewport[data-y-position="bottom"] > [role="dialog"][data-starting-style],
+	.monoxus-toast-viewport[data-y-position="bottom"] > [role="alertdialog"][data-starting-style] {
 		opacity: 0;
-		transform: translateY(100%) scale(0.95);
+		transform: translateY(150%);
+	}
+
+	.monoxus-toast-viewport[data-y-position="top"] > [role="dialog"][data-starting-style],
+	.monoxus-toast-viewport[data-y-position="top"] > [role="alertdialog"][data-starting-style] {
+		opacity: 0;
+		transform: translateY(-150%);
+	}
+
+	/* Exit transitions */
+	.monoxus-toast-viewport > [role="dialog"][data-ending-style],
+	.monoxus-toast-viewport > [role="alertdialog"][data-ending-style] {
+		opacity: 0;
 		pointer-events: none;
 	}
 
-	.monoxus-toast-viewport
-		li[data-sonner-toast]:not([data-swipe-out="true"])[data-y-position="top"][data-state="closed"] {
-		opacity: 0;
-		transform: translateY(-100%) scale(0.95);
-		pointer-events: none;
+	.monoxus-toast-viewport[data-y-position="bottom"]
+		> [role="dialog"][data-ending-style]:not([data-limited]):not([data-swipe-direction]),
+	.monoxus-toast-viewport[data-y-position="bottom"]
+		> [role="alertdialog"][data-ending-style]:not([data-limited]):not([data-swipe-direction]) {
+		transform: translateY(150%);
+	}
+
+	.monoxus-toast-viewport[data-y-position="top"]
+		> [role="dialog"][data-ending-style]:not([data-limited]):not([data-swipe-direction]),
+	.monoxus-toast-viewport[data-y-position="top"]
+		> [role="alertdialog"][data-ending-style]:not([data-limited]):not([data-swipe-direction]) {
+		transform: translateY(-150%);
+	}
+
+	.monoxus-toast-viewport > [role="dialog"][data-ending-style][data-swipe-direction="left"],
+	.monoxus-toast-viewport > [role="alertdialog"][data-ending-style][data-swipe-direction="left"] {
+		transform: translateX(calc(var(--toast-swipe-movement-x, 0px) - 150%))
+			translateY(var(--offset-y));
+	}
+
+	.monoxus-toast-viewport > [role="dialog"][data-ending-style][data-swipe-direction="right"],
+	.monoxus-toast-viewport > [role="alertdialog"][data-ending-style][data-swipe-direction="right"] {
+		transform: translateX(calc(var(--toast-swipe-movement-x, 0px) + 150%))
+			translateY(var(--offset-y));
+	}
+
+	.monoxus-toast-viewport > [role="dialog"][data-ending-style][data-swipe-direction="up"],
+	.monoxus-toast-viewport > [role="alertdialog"][data-ending-style][data-swipe-direction="up"] {
+		transform: translateY(calc(var(--toast-swipe-movement-y, 0px) - 150%));
+	}
+
+	.monoxus-toast-viewport > [role="dialog"][data-ending-style][data-swipe-direction="down"],
+	.monoxus-toast-viewport > [role="alertdialog"][data-ending-style][data-swipe-direction="down"] {
+		transform: translateY(calc(var(--toast-swipe-movement-y, 0px) + 150%));
 	}
 
 	/* Hidden beyond visible limit */
-	.monoxus-toast-viewport li[data-sonner-toast][data-visible="false"] {
+	.monoxus-toast-viewport > [role="dialog"][data-limited],
+	.monoxus-toast-viewport > [role="alertdialog"][data-limited] {
 		opacity: 0;
 		pointer-events: none;
-	}
-}
-
-@keyframes swipe-out-left {
-	from {
-		transform: var(--y) translateX(var(--swipe-amount-x, 0px));
-		opacity: 1;
-	}
-	to {
-		transform: var(--y) translateX(calc(var(--swipe-amount-x, 0px) - 100%));
-		opacity: 0;
-	}
-}
-
-@keyframes swipe-out-right {
-	from {
-		transform: var(--y) translateX(var(--swipe-amount-x, 0px));
-		opacity: 1;
-	}
-	to {
-		transform: var(--y) translateX(calc(var(--swipe-amount-x, 0px) + 100%));
-		opacity: 0;
-	}
-}
-
-@keyframes swipe-out-up {
-	from {
-		transform: var(--y) translateY(var(--swipe-amount-y, 0px));
-		opacity: 1;
-	}
-	to {
-		transform: var(--y) translateY(calc(var(--swipe-amount-y, 0px) - 100%));
-		opacity: 0;
-	}
-}
-
-@keyframes swipe-out-down {
-	from {
-		transform: var(--y) translateY(var(--swipe-amount-y, 0px));
-		opacity: 1;
-	}
-	to {
-		transform: var(--y) translateY(calc(var(--swipe-amount-y, 0px) + 100%));
-		opacity: 0;
 	}
 }

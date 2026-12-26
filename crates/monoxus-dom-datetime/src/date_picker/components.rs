@@ -1,63 +1,60 @@
-use std::{borrow::Cow, cell::RefCell, rc::Rc};
+use std::{cell::RefCell, rc::Rc};
 
 use dioxus::prelude::keyboard_types::{Key, NamedKey};
 use dioxus::prelude::*;
-use monoxus_core::field::try_use_field_context;
 use ui_sdk::foundation::date_time::field_policy::{DateFieldPolicy, FieldRangeRole};
 use ui_sdk::kernel::ChangeEvent;
 
+use crate::{
+    calendar::{
+        CalendarMode, CalendarRootProps, CalendarSnapshot, components::render_calendar_root,
+    },
+    date_field::{
+        components::{
+            SegmentFieldRootSpec, render_segment_field_chrome, use_segment_field_runtime,
+        },
+        try_use_date_field_context,
+    },
+};
 use monoxus_dom_foundation::{
     agent::{
         ActionDescriptor, AgentHints, AgentSurface, ComponentSnapshot, DispatchExecResult,
         SnapshotValue, SurfaceMetaDefaults, use_agent_surface,
     },
     foundation::{
-        browser::{focus::use_composite_focus_out_tracked, local_today},
+        browser::focus::use_composite_focus_out_tracked,
         compose::{
             FloatingContentChildProps, collect_user_attrs, join_styles, merge_props, push_attr_opt,
             push_bool_data_attr, push_event_handler,
         },
-        config::use_locale_context,
         date_time::{
-            CalendarConfig, CalendarDate, CalendarLocale, DateValue, EditableSegmentKind,
-            FieldInvalidEvent, Granularity, HourCycle, MonthFormat, Weekday, WeekdayFormat,
+            CalendarDate, CalendarLocale, DateValue, EditableSegmentKind, FieldInvalidEvent,
+            Granularity, HourCycle, MonthFormat, OptionalDateValue, Weekday, WeekdayFormat,
             YearFormat,
         },
+        host::dom_host,
         keyboard::is_ime_composing_key,
         overlay::{
-            DismissBehavior, OverlayBranchContext, OverlayEscapeGuardContext, OverlayEscapeGuardFn,
-            PlacementAlign, PlacementSide, StickyStrategy, use_overlay_branch_provider,
-            use_register_parent_overlay_branches,
+            DismissBehavior, FloatingPositionMethod, OverlayBranchContext,
+            OverlayEscapeGuardContext, OverlayEscapeGuardFn, PlacementAlign, PlacementSide,
+            StickyStrategy, use_overlay_branch_provider, use_register_parent_overlay_branches,
         },
-        shared::{Direction, ScopeHandle, use_direction_context, use_stable_id},
-        state::{ControllableConfig, DataState, sync_signal, use_controllable_signal_config},
+        shared::Direction,
+        state::DataState,
     },
 };
 use monoxus_dom_overlays_core::popover::{
-        CloseAutoFocusEvent, EscapeKeyDownEvent, InteractOutsideEvent, OpenAutoFocusEvent,
-        PointerDownOutsideEvent, PopoverCloseFocusPolicy, PopoverContext, PopoverOpenFocusPolicy,
-        PopoverOutsideInteractionPolicy, PopoverRoot, PopoverScrollLockPolicy,
-    };
-use crate::{
-    calendar::{
-        CalendarMode, CalendarRootProps, CalendarSnapshot, components::render_calendar_root,
-        runtime::{initial_deterministic_today, use_today_context},
-    },
-    date_field::{
-        components::{
-            SegmentFieldRootSpec, render_segment_field_chrome, use_segment_field_runtime,
-        },
-        default_date_field_placeholder, try_use_date_field_context,
-    },
+    CloseAutoFocusEvent, EscapeKeyDownEvent, InteractOutsideEvent, OpenAutoFocusEvent,
+    PointerDownOutsideEvent, PopoverCloseFocusPolicy, PopoverContext, PopoverOpenFocusPolicy,
+    PopoverOutsideInteractionPolicy, PopoverRoot, PopoverScrollLockPolicy,
 };
 
 use super::{
-    relationships::{DATE_PICKER_OPEN_FOCUS_SELECTOR, DatePickerRelationships},
+    relationships::DATE_PICKER_OPEN_FOCUS_SELECTOR,
     runtime::{
-        DatePickerCalendarConfig, DatePickerContext, DatePickerRuntime, PickerRuntimeCore,
-        use_date_picker_context,
+        DatePickerCalendarConfig, DatePickerRuntime, DatePickerRuntimeInit, DatePickerRuntimeSetup,
+        use_date_picker_context, use_date_picker_runtime_with_host,
     },
-    state::{DatePickerDefinition, DatePickerState},
 };
 
 /// Shared plain-fn trigger surface composing `PopoverContext` with `data-segment="trigger"`,
@@ -239,6 +236,7 @@ pub(crate) struct PickerContentSurfaceSpec {
     pub sticky: Option<StickyStrategy>,
     pub hide_when_detached: Option<bool>,
     pub custom_anchor: Option<String>,
+    pub position_method: Option<FloatingPositionMethod>,
     pub open_focus: Option<PopoverOpenFocusPolicy>,
     pub close_focus: Option<PopoverCloseFocusPolicy>,
     pub scroll_lock: Option<PopoverScrollLockPolicy>,
@@ -273,6 +271,7 @@ pub(crate) fn render_picker_content_surface(
 
     runtime.set_keep_mounted(spec.keep_mounted);
     if spec.floating {
+        runtime.set_position_method_override(spec.position_method);
         runtime.set_content_placement_overrides(
             spec.side,
             spec.align,
@@ -362,6 +361,7 @@ pub(crate) fn render_picker_content_surface(
         runtime_for_drop.unregister_content_id(&current_cid);
         runtime_for_drop.clear_content_z_index();
         runtime_for_drop.set_keep_mounted(false);
+        runtime_for_drop.set_position_method_override(None);
         runtime_for_drop.set_content_placement_overrides(
             None, None, None, None, None, None, None, None, None, None, None,
         );
@@ -385,9 +385,11 @@ pub(crate) fn render_picker_content_surface(
 
     let rt_reg_branch = runtime.clone();
     let rt_unreg_branch = runtime.clone();
-    use_overlay_branch_provider(
+    let branch_ctx = use_overlay_branch_provider();
+    monoxus_dom_foundation::foundation::overlay::bind_overlay_branch_callbacks(
+        &branch_ctx,
         move |branch: String| rt_reg_branch.register_branch(branch),
-        move |branch: String| rt_unreg_branch.unregister_branch(&branch),
+        move |branch: &str| rt_unreg_branch.unregister_branch(branch),
     );
 
     let runtime_for_escape_guard = runtime.clone();
@@ -548,16 +550,16 @@ pub struct DatePickerRootProps {
     pub id: Option<String>,
     #[props(default)]
     pub value: Option<Option<DateValue>>,
-    #[props(default)]
-    pub default_value: Option<DateValue>,
+    #[props(default, into)]
+    pub default_value: OptionalDateValue,
     #[props(default)]
     pub on_value_change: Option<EventHandler<Option<DateValue>>>,
     #[props(default)]
     pub on_value_change_details: Option<EventHandler<ChangeEvent<Option<DateValue>>>>,
-    #[props(default)]
-    pub placeholder: Option<DateValue>,
-    #[props(default)]
-    pub default_placeholder: Option<DateValue>,
+    #[props(default, into)]
+    pub placeholder: OptionalDateValue,
+    #[props(default, into)]
+    pub default_placeholder: OptionalDateValue,
     #[props(default)]
     pub today: Option<CalendarDate>,
     #[props(default)]
@@ -586,10 +588,10 @@ pub struct DatePickerRootProps {
     pub locale: Option<CalendarLocale>,
     #[props(default = false)]
     pub hide_time_zone: bool,
-    #[props(default)]
-    pub min_value: Option<DateValue>,
-    #[props(default)]
-    pub max_value: Option<DateValue>,
+    #[props(default, into)]
+    pub min_value: OptionalDateValue,
+    #[props(default, into)]
+    pub max_value: OptionalDateValue,
     #[props(default = false)]
     pub disabled: bool,
     #[props(default = false)]
@@ -643,239 +645,64 @@ pub struct DatePickerRootProps {
 /// Root provider composing `DateFieldRoot`, `PopoverRoot`, and `CalendarRoot` state.
 #[component]
 pub fn DatePickerRoot(props: DatePickerRootProps) -> Element {
-    let field_ctx = try_use_field_context();
-    let effective_disabled = props.disabled || field_ctx.is_some_and(|f| f.is_disabled());
-    let effective_read_only = props.read_only || field_ctx.is_some_and(|f| f.is_read_only());
-    let effective_required = props.required || field_ctx.is_some_and(|f| f.is_required());
-    let effective_invalid_override = field_ctx.map(|f| f.is_invalid());
+    let default_value = props.default_value.into_option();
+    let placeholder = props.placeholder.into_option();
+    let default_placeholder = props.default_placeholder.into_option();
+    let min_value = props.min_value.into_option();
+    let max_value = props.max_value.into_option();
 
-    let resolved_dir = use_direction_context(props.dir);
-    let resolved_locale = use_locale_context(props.locale);
-    let stable_id = use_stable_id(props.id.clone().map(Cow::Owned)).into_owned();
-    let scope = use_hook(|| ScopeHandle::root("date-picker").child(stable_id.clone()));
-    let rels = use_hook(|| DatePickerRelationships::new(scope.clone()));
-    let pinned_today = use_today_context(props.today);
-    let seed_today = initial_deterministic_today(pinned_today);
-
-    let value_ctl = use_controllable_signal_config(
-        ControllableConfig::new(props.value, props.default_value)
-            .with_explicit_default(props.default_value.is_some())
-            .with_on_change(props.on_value_change)
-            .with_on_change_details(props.on_value_change_details)
-            .with_component("DatePickerRoot")
-            .with_prop("value"),
-    );
-    let initial_value = value_ctl.peek();
-    let has_explicit_default_placeholder = props.default_placeholder.is_some();
-    let placeholder_was_unpinned = use_hook(|| {
-        props.placeholder.is_none()
-            && props.default_placeholder.is_none()
-            && initial_value.is_none()
-    });
-    let initial_placeholder = props
-        .placeholder
-        .or(props.default_placeholder)
-        .unwrap_or_else(|| {
-            default_date_field_placeholder(
-                initial_value,
-                props.granularity,
-                props.min_value,
-                props.max_value,
-                seed_today,
-            )
-        });
-    let placeholder_ctl = use_controllable_signal_config(
-        ControllableConfig::new(props.placeholder, initial_placeholder)
-            .with_explicit_default(has_explicit_default_placeholder)
-            .with_on_change(props.on_placeholder_change)
-            .with_on_change_details(props.on_placeholder_change_details)
-            .with_component("DatePickerRoot")
-            .with_prop("placeholder"),
-    );
-    let open_ctl = use_controllable_signal_config(
-        ControllableConfig::new(props.open, props.default_open)
-            .with_explicit_default(props.default_open)
-            .with_on_change(props.on_open_change)
-            .with_on_change_details(props.on_open_change_details)
-            .with_component("DatePickerRoot")
-            .with_prop("open"),
-    );
-    let initial_open = open_ctl.peek();
-
-    let def = DatePickerDefinition::new()
-        .with_close_on_date_select(props.close_on_date_select)
-        .with_disabled(effective_disabled)
-        .with_read_only(effective_read_only)
-        .with_required(effective_required)
-        .with_dir(resolved_dir);
-
-    let state = use_signal(|| {
-        DatePickerState::new(
-            def.clone(),
-            initial_value,
-            initial_placeholder,
-            initial_open,
-        )
-    });
-    let value_sig = use_signal(|| initial_value);
-    let calendar_value_sig = use_signal(|| initial_value.map(|v| v.date()));
-    let placeholder_sig = use_signal(|| initial_placeholder);
-    let calendar_placeholder_sig = use_signal(|| initial_placeholder.date());
-    let open_sig = use_signal(|| {
-        if effective_disabled {
-            false
-        } else {
-            initial_open
-        }
-    });
-    let trigger_dom_id = use_signal(|| None::<String>);
-    let content_dom_id = use_signal(|| None::<String>);
-
-    let next_cal_cfg = DatePickerCalendarConfig {
-        config: CalendarConfig::new()
-            .with_min_value(props.min_value.map(|v| v.date()))
-            .with_max_value(props.max_value.map(|v| v.date()))
-            .with_disabled(effective_disabled)
-            .with_read_only(effective_read_only)
-            .with_prevent_deselect(props.prevent_deselect)
-            .with_paged_navigation(props.paged_navigation)
-            .with_fixed_weeks(props.fixed_weeks)
-            .with_number_of_months(props.number_of_months)
-            .with_week_starts_on(props.week_starts_on)
-            .with_weekday_format(props.weekday_format)
-            .with_month_format(props.month_format)
-            .with_year_format(props.year_format)
-            .with_locale(resolved_locale.clone())
-            .with_calendar_label(props.calendar_label.clone())
-            .with_direction(resolved_dir)
-            .with_disable_days_outside_month(props.disable_days_outside_month),
-        initial_focus: props.initial_focus,
-        today: pinned_today,
-    };
-    let calendar_config = use_signal(|| next_cal_cfg.clone());
-
-    let on_composite_focus_in = use_hook(|| CopyValue::new(None::<EventHandler<FocusEvent>>));
-    let on_composite_focus_out = use_hook(|| CopyValue::new(None::<EventHandler<FocusEvent>>));
-
-    let mut is_date_disabled = use_signal(|| props.is_date_disabled);
-    let mut is_date_unavailable = use_signal(|| props.is_date_unavailable);
-    let mut predicate_rev = use_signal(|| 0_u64);
-    let has_unavailable_pred =
-        props.is_date_disabled.is_some() || props.is_date_unavailable.is_some();
-    let mut pred_initialized = use_hook(|| CopyValue::new(false));
-    let mut prev_had_pred = use_hook(|| CopyValue::new(has_unavailable_pred));
-    if pred_initialized.try_read().is_ok_and(|init| *init) {
-        sync_signal(&mut is_date_disabled, props.is_date_disabled);
-        sync_signal(&mut is_date_unavailable, props.is_date_unavailable);
-        let had_pred = prev_had_pred.try_read().is_ok_and(|had| *had);
-        prev_had_pred.set(has_unavailable_pred);
-        if has_unavailable_pred || had_pred {
-            let next_rev = predicate_rev.try_peek().ok().map(|cur| cur.wrapping_add(1));
-            if let Some(next_rev) = next_rev {
-                sync_signal(&mut predicate_rev, next_rev);
-            }
-        }
-    } else {
-        pred_initialized.set(true);
-    }
-
-    let mut runtime = DatePickerRuntime {
-        core: PickerRuntimeCore {
-            state,
-            rels: rels.clone(),
-            value: value_sig,
-            calendar_value: calendar_value_sig,
-            placeholder: placeholder_sig,
-            calendar_placeholder: calendar_placeholder_sig,
-            open: open_sig,
-            trigger_dom_id,
-            content_dom_id,
-            value_ctl,
-            placeholder_ctl,
-            open_ctl,
-            on_composite_focus_in,
-            on_composite_focus_out,
-            is_date_disabled,
-            is_date_unavailable,
-            predicate_rev,
+    let DatePickerRuntimeSetup {
+        runtime,
+        effective_disabled,
+        effective_read_only,
+        effective_required,
+        effective_invalid_override,
+        resolved_dir,
+        resolved_locale,
+        initial_placeholder,
+        has_unavailable_pred,
+        pinned_today: _,
+    } = use_date_picker_runtime_with_host(
+        DatePickerRuntimeInit {
+            id: props.id,
+            value: props.value,
+            default_value,
+            on_value_change: props.on_value_change,
+            on_value_change_details: props.on_value_change_details,
+            placeholder,
+            default_placeholder,
+            on_placeholder_change: props.on_placeholder_change,
+            on_placeholder_change_details: props.on_placeholder_change_details,
+            open: props.open,
+            default_open: props.default_open,
+            on_open_change: props.on_open_change,
+            on_open_change_details: props.on_open_change_details,
+            close_on_date_select: props.close_on_date_select,
+            granularity: props.granularity,
+            min_value,
+            max_value,
+            disabled: props.disabled,
+            read_only: props.read_only,
+            required: props.required,
+            prevent_deselect: props.prevent_deselect,
+            paged_navigation: props.paged_navigation,
+            fixed_weeks: props.fixed_weeks,
+            number_of_months: props.number_of_months,
+            week_starts_on: props.week_starts_on,
+            weekday_format: props.weekday_format,
+            month_format: props.month_format,
+            year_format: props.year_format,
+            locale: props.locale,
+            calendar_label: props.calendar_label,
+            dir: props.dir,
+            disable_days_outside_month: props.disable_days_outside_month,
+            initial_focus: props.initial_focus,
+            today: props.today,
+            is_date_disabled: props.is_date_disabled,
+            is_date_unavailable: props.is_date_unavailable,
         },
-        calendar_config,
-    };
-
-    // Synchronous render-time reconciliation for external controlled props.
-    runtime.reconcile_external_state(props.value, props.placeholder, props.open);
-
-    let mut hydrated_unpinned_placeholder = use_hook(|| CopyValue::new(false));
-    {
-        let mut rt = runtime.clone();
-        let granularity = props.granularity;
-        let min_value = props.min_value;
-        let max_value = props.max_value;
-        use_effect(use_reactive((&pinned_today,), move |(pinned,)| {
-            if pinned.is_none()
-                && placeholder_was_unpinned
-                && !hydrated_unpinned_placeholder.try_read().is_ok_and(|d| *d)
-            {
-                hydrated_unpinned_placeholder.set(true);
-                if !rt.placeholder_ctl.is_controlled()
-                    && rt.state.peek().value().is_none()
-                    && rt.state.peek().placeholder() == initial_placeholder
-                {
-                    let next_ph = default_date_field_placeholder(
-                        None,
-                        granularity,
-                        min_value,
-                        max_value,
-                        local_today(),
-                    );
-                    let mut ph_sig = rt.placeholder_ctl.signal();
-                    sync_signal(&mut ph_sig, next_ph);
-                    sync_signal(&mut rt.placeholder, next_ph);
-                    sync_signal(&mut rt.calendar_placeholder, next_ph.date());
-                    rt.state.write().set_placeholder(next_ph);
-                }
-            }
-        }));
-    }
-
-    use_effect(use_reactive(
-        (
-            &def,
-            &next_cal_cfg,
-            &props.is_date_disabled,
-            &props.is_date_unavailable,
-        ),
-        {
-            let mut rt = runtime.clone();
-            move |(next_def, next_cfg, next_disabled, next_unavailable)| {
-                if *rt.calendar_config.peek() != next_cfg {
-                    rt.calendar_config.set(next_cfg);
-                }
-                if *rt.is_date_disabled.peek() != next_disabled {
-                    rt.is_date_disabled.set(next_disabled);
-                }
-                if *rt.is_date_unavailable.peek() != next_unavailable {
-                    rt.is_date_unavailable.set(next_unavailable);
-                }
-                if *rt.state.peek().def() != next_def {
-                    rt.state.write().sync_definition(next_def);
-                    rt.reconcile_external_state(None, None, None);
-                }
-            }
-        },
-    ));
-
-    use_effect(use_reactive(
-        (&props.value, &props.placeholder, &props.open),
-        {
-            let mut rt = runtime.clone();
-            move |(ext_val, ext_ph, ext_open)| {
-                rt.reconcile_external_state(ext_val, ext_ph, ext_open);
-            }
-        },
-    ));
-
-    use_context_provider(|| DatePickerContext(runtime.clone()));
+        dom_host(),
+    );
 
     {
         fn build_dp_snap(rt: &DatePickerRuntime) -> ComponentSnapshot {
@@ -1003,14 +830,14 @@ pub fn DatePickerRoot(props: DatePickerRootProps) -> Element {
     let combined_unavailable = has_unavailable_pred.then_some(stable_unavailable_cb);
 
     let field_spec = SegmentFieldRootSpec::<DateFieldPolicy> {
-        id: Some(rels.field_scope().token().to_string()),
+        id: Some(runtime.rels.field_scope().token().to_string()),
         value: props.value,
-        default_value: props.default_value,
+        default_value,
         on_value_change: Some(EventHandler::new(move |next| {
             rt_for_field_val.handle_field_value_change(next);
         })),
         on_value_change_details: None,
-        placeholder: props.placeholder,
+        placeholder,
         has_explicit_default_placeholder: false,
         on_placeholder_change: Some(EventHandler::new(move |next| {
             rt_for_field_ph.handle_field_placeholder_change(next);
@@ -1021,8 +848,8 @@ pub fn DatePickerRoot(props: DatePickerRootProps) -> Element {
         hour_cycle: props.hour_cycle,
         locale: resolved_locale,
         hide_time_zone: props.hide_time_zone,
-        min_value: props.min_value,
-        max_value: props.max_value,
+        min_value,
+        max_value,
         disabled: effective_disabled,
         read_only: effective_read_only,
         required: effective_required,
@@ -1040,9 +867,9 @@ pub fn DatePickerRoot(props: DatePickerRootProps) -> Element {
         agent: None,
         children: rsx! {
             PopoverRoot {
-                id: Some(rels.popover_scope().token().to_string()),
+                id: Some(runtime.rels.popover_scope().token().to_string()),
                 open: Some((runtime.open)()),
-                on_open_change: move |next| rt_for_popover_open.handle_popover_open_change(next),
+                on_open_change_details: move |evt| rt_for_popover_open.handle_popover_open_change_event(&evt),
                 on_open_change_complete: props.on_open_change_complete,
                 modal: props.modal,
                 {props.children}
@@ -1244,6 +1071,8 @@ pub struct DatePickerContentProps {
     #[props(default, into)]
     pub custom_anchor: Option<String>,
     #[props(default)]
+    pub position_method: Option<FloatingPositionMethod>,
+    #[props(default)]
     pub open_focus: Option<PopoverOpenFocusPolicy>,
     #[props(default)]
     pub close_focus: Option<PopoverCloseFocusPolicy>,
@@ -1355,6 +1184,7 @@ pub fn DatePickerContent(props: DatePickerContentProps) -> Element {
             sticky: props.sticky,
             hide_when_detached: props.hide_when_detached,
             custom_anchor: props.custom_anchor,
+            position_method: props.position_method,
             open_focus: props.open_focus,
             close_focus: props.close_focus,
             scroll_lock: props.scroll_lock,
@@ -1415,6 +1245,7 @@ pub fn DatePickerContentStatic(props: DatePickerContentStaticProps) -> Element {
             sticky: None,
             hide_when_detached: None,
             custom_anchor: None,
+            position_method: None,
             open_focus: props.open_focus,
             close_focus: props.close_focus,
             scroll_lock: props.scroll_lock,
@@ -1471,7 +1302,7 @@ pub struct DatePickerCalendarProps {
 
 /// Calendar view synchronized with its ancestor `DatePickerRoot`.
 ///
-/// Calls plain-fn [`render_calendar_root`] directly (zero nested `#[component]` taking
+/// Calls plain-fn `render_calendar_root` directly (zero nested `#[component]` taking
 /// `Option<Callback|EventHandler>` per `Dioxus #5894`).
 #[component]
 pub fn DatePickerCalendar(props: DatePickerCalendarProps) -> Element {

@@ -10,7 +10,7 @@ use monoxus_dom_foundation::agent::{
     DispatchExecResult, SurfaceMetaDefaults, cancel_current_agent_action, use_agent_surface,
 };
 use monoxus_dom_foundation::foundation::{
-    shared::{Direction, ScopeHandle, use_direction_context, use_stable_id},
+    shared::{Direction, Orientation, ScopeHandle, use_direction_context, use_stable_id},
     state::{ControllableConfig, sync_signal, use_controllable_signal_config},
 };
 use crate::menu::{
@@ -40,6 +40,14 @@ pub struct ContextMenuRootProps {
     pub loop_focus: bool,
     #[props(default)]
     pub submenu_open_delay_ms: Option<u64>,
+    #[props(default)]
+    pub disabled: bool,
+    #[props(default = true)]
+    pub highlight_item_on_hover: bool,
+    #[props(default)]
+    pub orientation: Option<Orientation>,
+    #[props(default)]
+    pub on_item_highlighted: Option<EventHandler<Option<String>>>,
     #[props(default)]
     pub agent: Option<AgentHints>,
     pub children: Element,
@@ -82,6 +90,22 @@ pub fn ContextMenuRoot(props: ContextMenuRootProps) -> Element {
         sync_signal(&mut d, effective_dir);
         let mut lf = root.loop_focus;
         sync_signal(&mut lf, props.loop_focus);
+        let mut dis = root.disabled;
+        sync_signal(&mut dis, props.disabled);
+        let mut orient = root.orientation;
+        sync_signal(&mut orient, props.orientation.unwrap_or(Orientation::Vertical));
+        let mut hioh = root.highlight_item_on_hover;
+        sync_signal(&mut hioh, props.highlight_item_on_hover);
+        let mut oih_root = root.on_item_highlighted;
+        oih_root.set(props.on_item_highlighted);
+        let mut oih_surf = root.root_surface.on_item_highlighted;
+        oih_surf.set(props.on_item_highlighted);
+        let mut surf_dis = root.root_surface.disabled;
+        sync_signal(&mut surf_dis, props.disabled);
+        let mut surf_hioh = root.root_surface.highlight_item_on_hover;
+        sync_signal(&mut surf_hioh, Some(props.highlight_item_on_hover));
+        let mut surf_orient = root.root_surface.orientation;
+        sync_signal(&mut surf_orient, props.orientation);
     }
 
     use_menu_surface_lifecycle(root.root_surface.clone(), root.clone());

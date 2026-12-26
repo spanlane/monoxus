@@ -2,45 +2,27 @@ use std::cell::Cell;
 
 use dioxus::prelude::keyboard_types::{Code, Key, Location, Modifiers, NamedKey};
 use dioxus::prelude::*;
-use oxidase::watcher::DismissOptions;
 
-pub use ui_sdk::foundation::overlay::dismiss::*;
-use ui_sdk::kernel::{ChangeContext, ChangeEvent, ChangeReason, ChangeSource};
+pub use monoxus_core::foundation::overlay::dismiss::{
+    DismissBehavior, DismissCallbacks, DismissEvent, DismissLayer, EscapeDispatchResult,
+    OverlayDismissConfig, OverlayDismissLayerHandle, change_context_for_dismiss_reason,
+    dismiss_event_from_reason, dispatch_dismiss_event, use_overlay_dismiss_layer_with_host,
+};
+use monoxus_core::host::OverlayDismissReason;
+use ui_sdk::kernel::ChangeEvent;
 
 use crate::foundation::{
-    browser::{
-        DocumentDismissEvent, is_body_pointer_events_locked,
-        start_document_dismiss_monitor_with_options,
+    browser::is_body_pointer_events_locked,
+    host::{
+        dom_dismiss_reset_interaction, dom_dismiss_stop_watcher, dom_host,
     },
     keyboard::{is_escape_key, is_ime_composing_key},
-    shared::{
-        EscapeKeyDownEvent, FocusOutsideEvent, InteractOutsideEvent, PointerDownOutsideEvent,
-        PreventableEvent,
-    },
 };
 
 use super::{
-    OverlayBranchContext, OverlayLayerSpec, ensure_active_overlay_layer,
-    has_overlay_escape_handler, is_overlay_escape_consumed, is_topmost_overlay_layer,
-    is_topmost_overlay_layer_for_outside_press, mark_outside_press_propagating,
-    mark_overlay_escape_consumed, overlay_layer_bubbles_escape,
-    register_overlay_escape_handler_with_result, replace_active_overlay_layer,
-    sync_overlay_layer_spec, unregister_active_overlay_layer, unregister_overlay_escape_handler,
-    watcher::{WatcherSlot, use_watcher_slot},
+    ensure_active_overlay_layer, is_overlay_escape_consumed, mark_overlay_escape_consumed,
+    overlay_layer_bubbles_escape, replace_active_overlay_layer, unregister_active_overlay_layer,
 };
-
-/// Result of dispatching an Escape keydown against an overlay dismiss layer.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
-pub struct EscapeDispatchResult {
-    /// `true` when the layer handled the Escape event.
-    pub consumed: bool,
-    /// `true` when `on_escape_key_down` prevented default or `on_dismiss_details` canceled the
-    /// transition.
-    pub canceled: bool,
-    /// `true` when `on_dismiss_details` explicitly allowed propagation to ancestor layers via
-    /// [`ChangeEvent::allow_propagation`].
-    pub propagation_allowed: bool,
-}
 
 thread_local! {
     /// Render-time modal pointer-events lock counter (`radix#4105`), ensuring modal content and
@@ -99,7 +81,10 @@ impl dioxus::events::HasKeyboardData for SyntheticEscapeKey {
     }
 }
 
-fn use_overlay_layer_registration_slot(layer_id: &str, active: bool) -> CopyValue<Option<String>> {
+/// Registers `layer_id` on the global LIFO `ACTIVE_OVERLAY_LAYERS` stack while `active` is `true`,
+/// preserving stack order as a no-op when re-rendered with the same `layer_id` (`bits#2143`),
+/// and cleaning up automatically on close or unmount (`use_drop`).
+pub fn use_overlay_layer_registration(layer_id: &str, active: bool) {
     let mut registered = use_hook(|| CopyValue::new(Option::<String>::None));
 
     if active && !layer_id.is_empty() {
@@ -130,45 +115,6 @@ fn use_overlay_layer_registration_slot(layer_id: &str, active: bool) -> CopyValu
             unregister_active_overlay_layer(&prev_id);
         }
     });
-
-    registered
-}
-
-/// Registers `layer_id` on the global LIFO `ACTIVE_OVERLAY_LAYERS` stack while `active` is `true`,
-/// preserving stack order as a no-op when re-rendered with the same `layer_id` (`bits#2143`),
-/// and cleaning up automatically on close or unmount (`use_drop`).
-pub fn use_overlay_layer_registration(layer_id: &str, active: bool) {
-    let _ = use_overlay_layer_registration_slot(layer_id, active);
-}
-
-/// Provides an [`OverlayBranchContext`] that records child overlay branches into the current
-/// layer and forwards registrations up to any enclosing [`OverlayBranchContext`].
-pub fn use_overlay_branch_provider(
-    register: impl FnMut(String) + 'static,
-    unregister: impl FnMut(String) + 'static,
-) -> OverlayBranchContext {
-    let parent_branch = use_hook(try_consume_context::<OverlayBranchContext>);
-    let parent_for_reg = parent_branch.clone();
-    let parent_for_unreg = parent_branch;
-    let mut reg_fn = register;
-    let mut unreg_fn = unregister;
-
-    use_context_provider(move || {
-        OverlayBranchContext::new(
-            move |branch: String| {
-                reg_fn(branch.clone());
-                if let Some(ref parent) = parent_for_reg {
-                    parent.register_branch(branch);
-                }
-            },
-            move |branch: String| {
-                unreg_fn(branch.clone());
-                if let Some(ref parent) = parent_for_unreg {
-                    parent.unregister_branch(branch);
-                }
-            },
-        )
-    })
 }
 
 /// Configuration for [`use_dismissable_layer`].
@@ -226,47 +172,57 @@ impl DismissConfig {
         self.listen_focus_outside = enabled;
         self
     }
+
+    fn to_overlay_dismiss_config(&self) -> OverlayDismissConfig {
+        OverlayDismissConfig::new(self.layer_id.clone())
+            .with_boundaries(self.boundaries.clone())
+            .with_modal(self.modal)
+            .with_disable_outside_pointer_events(self.disable_outside_pointer_events)
+            .with_escape_behavior(if self.listen_escape {
+                DismissBehavior::Close
+            } else {
+                DismissBehavior::Ignore
+            })
+            .with_pointer_down_outside_behavior(if self.listen_pointer_down_outside {
+                DismissBehavior::Close
+            } else {
+                DismissBehavior::Ignore
+            })
+            .with_focus_outside_behavior(if self.listen_focus_outside {
+                DismissBehavior::Close
+            } else {
+                DismissBehavior::Ignore
+            })
+            .with_escape_prevented_bubbles(false)
+    }
 }
 
-/// Optional callback set for [`use_dismissable_layer`], stored in a non-reactive [`CopyValue`].
-#[derive(Clone, Copy, Default, PartialEq)]
-pub struct DismissCallbacks {
-    pub on_escape_key_down: Option<EventHandler<EscapeKeyDownEvent>>,
-    pub on_pointer_down_outside: Option<EventHandler<PointerDownOutsideEvent>>,
-    pub on_focus_outside: Option<EventHandler<FocusOutsideEvent>>,
-    pub on_interact_outside: Option<EventHandler<InteractOutsideEvent>>,
-    pub on_dismiss: Option<EventHandler<DismissEvent>>,
-}
-
-/// Zero-overhead `Copy` handle returned by [`use_dismissable_layer`].
+/// Thin `Copy` DOM adapter over `monoxus-core`'s [`OverlayDismissLayerHandle`], maintaining
+/// separate `context_branches` and `manual_branches` slots, a reactive [`Self::branches_signal`],
+/// and DOM-specific `handle_keydown(&KeyboardEvent)`.
 #[derive(Clone, Copy, PartialEq)]
 pub struct DismissLayerHandle {
+    inner: OverlayDismissLayerHandle,
     layer_id: CopyValue<String>,
-    registered_layer: CopyValue<Option<String>>,
-    registered_escape_layer: CopyValue<Option<String>>,
+    listen_escape: CopyValue<bool>,
+    manual_branches: CopyValue<Vec<String>>,
+    context_branches: CopyValue<Vec<String>>,
     branches: Signal<Vec<String>>,
-    watcher: WatcherSlot,
-    alive: CopyValue<bool>,
-    interaction_settled: CopyValue<bool>,
-    pointer_lock_held: CopyValue<bool>,
-    config: CopyValue<DismissConfig>,
-    callbacks: CopyValue<DismissCallbacks>,
-    #[allow(clippy::type_complexity)]
-    on_dismiss_details: CopyValue<Option<EventHandler<(DismissEvent, ChangeEvent<bool>)>>>,
 }
 
 impl DismissLayerHandle {
+    #[inline]
     pub fn is_alive(&self) -> bool {
-        self.alive.try_read().map(|g| *g).unwrap_or(false)
+        self.inner.is_alive()
     }
 
     /// Updates the context-aware dismissal callback without breaking [`DismissCallbacks`] literals.
+    #[inline]
     pub fn set_on_dismiss_details(
         &self,
         handler: Option<EventHandler<(DismissEvent, ChangeEvent<bool>)>>,
     ) {
-        let mut slot = self.on_dismiss_details;
-        let _ = slot.try_write().map(|mut w| *w = handler);
+        self.inner.set_on_dismiss_details(handler);
     }
 
     /// Synchronously renames the active layer ID in place (preserving LIFO stack position) when
@@ -276,56 +232,61 @@ impl DismissLayerHandle {
             return;
         }
         let mut lid = self.layer_id;
-        let old_id = lid.try_read().ok().map(|g| g.clone());
-        if old_id.as_deref() != Some(new_id) {
+        if lid.try_read().is_ok_and(|cur| cur.as_str() != new_id) {
             let _ = lid.try_write().map(|mut w| *w = new_id.to_owned());
         }
-        let mut cfg_slot = self.config;
-        if let Ok(mut cfg) = cfg_slot.try_write() {
-            if cfg.layer_id != new_id {
-                cfg.layer_id = new_id.to_owned();
-            }
-            if !cfg.boundaries.iter().any(|b| b == new_id) {
-                cfg.boundaries.push(new_id.to_owned());
-            }
-        }
-        let mut reg_slot = self.registered_layer;
-        let prev_reg = reg_slot.try_read().ok().and_then(|g| g.clone());
-        if let Some(prev_id) = prev_reg
-            && prev_id != new_id
-        {
-            replace_active_overlay_layer(&prev_id, new_id);
-            let _ = reg_slot
-                .try_write()
-                .map(|mut w| *w = Some(new_id.to_owned()));
-        }
-        let mut esc_slot = self.registered_escape_layer;
-        let prev_esc = esc_slot.try_read().ok().and_then(|g| g.clone());
-        if let Some(prev_id) = prev_esc
-            && prev_id != new_id
-        {
-            let _ = esc_slot
-                .try_write()
-                .map(|mut w| *w = Some(new_id.to_owned()));
-        }
+        self.inner.rename(new_id);
     }
 
     /// Evaluates live LIFO topmost membership against `ACTIVE_OVERLAY_LAYERS` (`radix#4143/#4253`).
+    #[inline]
     pub fn is_topmost(&self) -> bool {
-        self.layer_id
-            .try_read()
-            .map(|id| is_topmost_overlay_layer(id.as_str()))
-            .unwrap_or(false)
+        self.inner.is_topmost()
     }
 
     /// Evaluates live LIFO topmost membership for outside-press dispatch, treating any
     /// descendant layers that called [`ChangeEvent::allow_propagation`] on the current
     /// outside-press tick as transparent.
+    #[inline]
     pub fn is_topmost_for_outside_press(&self) -> bool {
-        self.layer_id
+        self.inner.is_topmost_for_outside_press()
+    }
+
+    fn sync_merged_branches(&self) {
+        let manual = self
+            .manual_branches
             .try_read()
-            .map(|id| is_topmost_overlay_layer_for_outside_press(id.as_str()))
-            .unwrap_or(false)
+            .map(|g| g.clone())
+            .unwrap_or_default();
+        let ctx = self
+            .context_branches
+            .try_read()
+            .map(|g| g.clone())
+            .unwrap_or_default();
+        let mut merged = Vec::with_capacity(manual.len() + ctx.len());
+        for id in manual.into_iter().chain(ctx.into_iter()) {
+            if !id.is_empty() && !merged.contains(&id) {
+                merged.push(id);
+            }
+        }
+        let mut sig = self.branches;
+        if sig.try_peek().is_ok_and(|cur| *cur != merged)
+            && let Ok(mut w) = sig.try_write()
+        {
+            *w = merged.clone();
+        }
+        self.inner.update_boundaries(&merged);
+    }
+
+    /// Replaces the `OverlayBranchContext`-owned branch snapshot without clobbering manual
+    /// [`Self::register_branch`] registrations.
+    pub fn set_context_branches(&self, ids: &[String]) {
+        let mut slot = self.context_branches;
+        let changed = slot.try_read().is_ok_and(|cur| cur.as_slice() != ids);
+        if changed {
+            let _ = slot.try_write().map(|mut w| *w = ids.to_vec());
+            self.sync_merged_branches();
+        }
     }
 
     pub fn register_branch(&self, id: impl Into<String>) {
@@ -333,23 +294,35 @@ impl DismissLayerHandle {
         if id.is_empty() {
             return;
         }
-        let mut branches = self.branches;
-        if branches.try_peek().is_ok_and(|list| !list.contains(&id))
-            && let Ok(mut list) = branches.try_write()
-            && !list.contains(&id)
-        {
-            list.push(id);
+        let mut manual = self.manual_branches;
+        let added = manual
+            .try_write()
+            .map(|mut list| {
+                if !list.contains(&id) {
+                    list.push(id);
+                    true
+                } else {
+                    false
+                }
+            })
+            .unwrap_or(false);
+        if added {
+            self.sync_merged_branches();
         }
     }
 
     pub fn unregister_branch(&self, id: &str) {
-        let mut branches = self.branches;
-        if branches
-            .try_peek()
-            .is_ok_and(|list| list.iter().any(|entry| entry == id))
-            && let Ok(mut list) = branches.try_write()
-        {
-            list.retain(|entry| entry != id);
+        let mut manual = self.manual_branches;
+        let removed = manual
+            .try_write()
+            .map(|mut list| {
+                let before = list.len();
+                list.retain(|entry| entry != id);
+                list.len() != before
+            })
+            .unwrap_or(false);
+        if removed {
+            self.sync_merged_branches();
         }
     }
 
@@ -363,9 +336,8 @@ impl DismissLayerHandle {
 
     /// Synchronously resets outside pointer interaction settlement state (`bits#2111/#2229`).
     pub fn reset_interaction(&self) {
-        let mut settled = self.interaction_settled;
-        if let Ok(mut w) = settled.try_write() {
-            *w = false;
+        if let Ok(lid) = self.layer_id.try_read() {
+            dom_dismiss_reset_interaction(&lid);
         }
     }
 
@@ -376,24 +348,25 @@ impl DismissLayerHandle {
         if !self.is_alive() || is_ime_composing_key(evt) || !is_escape_key(&evt.key()) {
             return false;
         }
-        let (listen_escape, layer_id) = self
-            .config
+        let listen_escape = self.listen_escape.try_read().map(|g| *g).unwrap_or(true);
+        let layer_id = self
+            .layer_id
             .try_read()
-            .map(|c| (c.listen_escape, c.layer_id.clone()))
-            .unwrap_or((true, String::new()));
+            .map(|g| g.clone())
+            .unwrap_or_default();
         if !listen_escape || is_overlay_escape_consumed() || !self.is_topmost() {
             return false;
         }
 
         let bubbles_escape = overlay_layer_bubbles_escape(&layer_id);
-        let res = self.dispatch_escape();
-        if !res.consumed {
+        let decision = self.inner.dispatch_reason(OverlayDismissReason::Escape);
+        if !decision.consumed {
             return false;
         }
-        if !res.canceled {
+        if !decision.canceled {
             evt.prevent_default();
         }
-        if !bubbles_escape && !res.propagation_allowed {
+        if !bubbles_escape && !decision.allow_propagation {
             evt.stop_propagation();
             mark_overlay_escape_consumed();
         }
@@ -401,175 +374,21 @@ impl DismissLayerHandle {
     }
 
     pub fn stop(&self) {
-        self.watcher.clear();
-        self.reset_interaction();
-    }
-
-    fn is_inside_path(&self, path_ids: &[String]) -> bool {
-        let in_config = self.config.try_read().is_ok_and(|cfg| {
-            path_ids
-                .iter()
-                .any(|pid| pid == &cfg.layer_id || cfg.boundaries.iter().any(|b| b == pid))
-        });
-        if in_config {
-            return true;
-        }
-        self.branches
-            .try_peek()
-            .is_ok_and(|branches| path_ids.iter().any(|pid| branches.contains(pid)))
-    }
-
-    fn dispatch_escape(&self) -> EscapeDispatchResult {
-        if !self.is_alive() || is_overlay_escape_consumed() || !self.is_topmost() {
-            return EscapeDispatchResult::default();
-        }
-        self.dispatch_escape_from_coordinator()
-    }
-
-    fn dispatch_escape_from_coordinator(&self) -> EscapeDispatchResult {
-        if !self.is_alive() {
-            return EscapeDispatchResult::default();
-        }
-        let cbs = self.callbacks.try_read().map(|g| *g).unwrap_or_default();
-        let esc_evt: EscapeKeyDownEvent = PreventableEvent::empty();
-        if let Some(handler) = cbs.on_escape_key_down {
-            handler.call(esc_evt.clone());
-        }
-        if esc_evt.is_default_prevented() {
-            return EscapeDispatchResult {
-                consumed: true,
-                canceled: true,
-                propagation_allowed: false,
-            };
-        }
-        if !self.is_alive() {
-            return EscapeDispatchResult {
-                consumed: true,
-                canceled: false,
-                propagation_allowed: false,
-            };
-        }
-
-        let change_event = ChangeEvent::new(
-            false,
-            ChangeContext::new(ChangeReason::EscapeKey, ChangeSource::Keyboard),
-        );
-        let details_cb = self.on_dismiss_details.try_read().ok().and_then(|g| *g);
-        if let Some(on_dismiss_details) = details_cb {
-            on_dismiss_details.call((DismissEvent::Escape, change_event.clone()));
-        } else if let Some(on_dismiss) = cbs.on_dismiss {
-            on_dismiss.call(DismissEvent::Escape);
-        }
-
-        EscapeDispatchResult {
-            consumed: true,
-            canceled: change_event.is_canceled(),
-            propagation_allowed: change_event.is_propagation_allowed(),
-        }
-    }
-
-    fn dispatch_pointer_down_outside(&self, path_ids: &[String]) {
-        if !self.is_alive() || !self.is_topmost_for_outside_press() || self.is_inside_path(path_ids)
-        {
-            return;
-        }
-
-        // Capture-start flush (`bits#2111/#2229`): settle rapid sequential outside PointerDown
-        // events synchronously before dispatching callbacks so follow-up Click deduplicates cleanly.
-        let mut settled = self.interaction_settled;
-        if let Ok(mut w) = settled.try_write() {
-            *w = true;
-        }
-
-        let cbs = self.callbacks.try_read().map(|g| *g).unwrap_or_default();
-        let out_evt: PointerDownOutsideEvent = PreventableEvent::new(path_ids.first().cloned());
-        if let Some(handler) = cbs.on_pointer_down_outside {
-            handler.call(out_evt.clone());
-        }
-        if let Some(handler) = cbs.on_interact_outside {
-            handler.call(out_evt.clone());
-        }
-        if !out_evt.is_default_prevented() && self.is_alive() {
-            let change_event = ChangeEvent::new(
-                false,
-                ChangeContext::new(ChangeReason::OutsidePress, ChangeSource::Mouse),
-            );
-            let details_cb = self.on_dismiss_details.try_read().ok().and_then(|g| *g);
-            if let Some(on_dismiss_details) = details_cb {
-                on_dismiss_details.call((DismissEvent::PointerDownOutside, change_event.clone()));
-            } else if let Some(on_dismiss) = cbs.on_dismiss {
-                on_dismiss.call(DismissEvent::PointerDownOutside);
-            }
-            if change_event.is_propagation_allowed()
-                && let Ok(id) = self.layer_id.try_read().map(|g| g.clone())
-            {
-                mark_outside_press_propagating(&id);
-            }
-        }
-    }
-
-    fn dispatch_click_outside(&self, path_ids: &[String]) {
-        let mut settled = self.interaction_settled;
-        let was_settled = settled
-            .try_write()
-            .map(|mut w| {
-                let prev = *w;
-                *w = false;
-                prev
-            })
-            .unwrap_or(false);
-        if was_settled {
-            return;
-        }
-        self.dispatch_pointer_down_outside(path_ids);
-        self.reset_interaction();
-    }
-
-    fn dispatch_focus_outside(&self, path_ids: &[String]) {
-        if !self.is_alive() || !self.is_topmost_for_outside_press() || self.is_inside_path(path_ids)
-        {
-            return;
-        }
-        let cbs = self.callbacks.try_read().map(|g| *g).unwrap_or_default();
-        let out_evt: FocusOutsideEvent = PreventableEvent::new(path_ids.first().cloned());
-        if let Some(handler) = cbs.on_focus_outside {
-            handler.call(out_evt.clone());
-        }
-        if let Some(handler) = cbs.on_interact_outside {
-            handler.call(out_evt.clone());
-        }
-        if !out_evt.is_default_prevented() && self.is_alive() {
-            let change_event = ChangeEvent::new(
-                false,
-                ChangeContext::new(ChangeReason::FocusOut, ChangeSource::Programmatic),
-            );
-            let details_cb = self.on_dismiss_details.try_read().ok().and_then(|g| *g);
-            if let Some(on_dismiss_details) = details_cb {
-                on_dismiss_details.call((DismissEvent::FocusOutside, change_event.clone()));
-            } else if let Some(on_dismiss) = cbs.on_dismiss {
-                on_dismiss.call(DismissEvent::FocusOutside);
-            }
-            if change_event.is_propagation_allowed()
-                && let Ok(id) = self.layer_id.try_read().map(|g| g.clone())
-            {
-                mark_outside_press_propagating(&id);
-            }
+        if let Ok(lid) = self.layer_id.try_read() {
+            dom_dismiss_stop_watcher(&lid);
         }
     }
 
     #[cfg(test)]
     pub(crate) fn dispatch_pointer_down_outside_for_test(&self, path_ids: &[String]) {
-        self.dispatch_pointer_down_outside(path_ids);
+        if let Ok(lid) = self.layer_id.try_read() {
+            crate::foundation::host::dom_dismiss_dispatch_pointer_down_outside(&lid, path_ids);
+        }
     }
 }
 
-/// Shared zero-overhead dismissable layer hook implementing:
-/// - same-node LIFO registration no-op (`bits#2143`),
-/// - live event-time `ACTIVE_OVERLAY_LAYERS` check (`radix#4143/#4253`),
-/// - synchronous interaction reset & capture-start flush (`bits#2111/#2229`),
-/// - teardown guard during parent outro (`bits#2295`),
-/// - render-time `MODAL_POINTER_LOCK_COUNT` (`radix#4105`),
-/// - minimal `CaptureEventMask` subscription via `oxidase v0.4.7`.
+/// Shared zero-overhead DOM dismissable layer hook delegating to `monoxus-core`'s
+/// [`use_overlay_dismiss_layer_with_host`] with [`dom_host()`].
 pub fn use_dismissable_layer(
     active: bool,
     config: DismissConfig,
@@ -586,18 +405,11 @@ pub fn use_dismissable_layer_with_details(
     callbacks: DismissCallbacks,
     on_dismiss_details: Option<EventHandler<(DismissEvent, ChangeEvent<bool>)>>,
 ) -> DismissLayerHandle {
-    let registered_layer = use_overlay_layer_registration_slot(&config.layer_id, active);
-
     let mut layer_id = use_hook(|| CopyValue::new(config.layer_id.clone()));
-    let mut registered_escape_layer = use_hook(|| CopyValue::new(Option::<String>::None));
-    let branches = use_signal(Vec::new);
-    let watcher = use_watcher_slot();
-    let mut alive = use_hook(|| CopyValue::new(true));
-    let interaction_settled = use_hook(|| CopyValue::new(false));
-    let mut pointer_lock_held = use_hook(|| CopyValue::new(false));
-    let mut config_slot = use_hook(|| CopyValue::new(config.clone()));
-    let mut callbacks_slot = use_hook(|| CopyValue::new(callbacks));
-    let mut on_dismiss_details_slot = use_hook(|| CopyValue::new(on_dismiss_details));
+    let mut listen_escape = use_hook(|| CopyValue::new(config.listen_escape));
+    let manual_branches = use_hook(|| CopyValue::new(Vec::<String>::new()));
+    let context_branches = use_hook(|| CopyValue::new(Vec::<String>::new()));
+    let branches = use_signal(Vec::<String>::new);
 
     if layer_id
         .try_read()
@@ -605,176 +417,30 @@ pub fn use_dismissable_layer_with_details(
     {
         layer_id.set(config.layer_id.clone());
     }
-    config_slot.set(config.clone());
-    callbacks_slot.set(callbacks);
-    on_dismiss_details_slot.set(on_dismiss_details);
-
-    // Render-time modal pointer lock (`radix#4105`) so frame-0 renders emit `pointer-events: auto`.
-    let wants_pointer_lock = active && config.modal && config.disable_outside_pointer_events;
-    let currently_locked = pointer_lock_held.try_read().map(|g| *g).unwrap_or(false);
-    if wants_pointer_lock && !currently_locked {
-        acquire_modal_pointer_lock();
-        pointer_lock_held.set(true);
-    } else if !wants_pointer_lock && currently_locked {
-        release_modal_pointer_lock();
-        pointer_lock_held.set(false);
-    }
-
-    let handle = DismissLayerHandle {
-        layer_id,
-        registered_layer,
-        registered_escape_layer,
-        branches,
-        watcher,
-        alive,
-        interaction_settled,
-        pointer_lock_held,
-        config: config_slot,
-        callbacks: callbacks_slot,
-        on_dismiss_details: on_dismiss_details_slot,
-    };
-
-    // Synchronize layer spec and centralized Escape capture handler (`T2.3`).
-    let effective_layer_id = registered_layer
+    if listen_escape
         .try_read()
-        .ok()
-        .and_then(|g| g.clone())
-        .unwrap_or_else(|| config.layer_id.clone());
-    if active && !effective_layer_id.is_empty() {
-        let layer_spec = OverlayLayerSpec::new(effective_layer_id.clone())
-            .with_modal(config.modal)
-            .with_dismiss_on_escape(config.listen_escape)
-            .with_dismiss_on_outside_press(config.listen_pointer_down_outside);
-        if config.listen_escape {
-            let prev_esc = registered_escape_layer
-                .try_read()
-                .ok()
-                .and_then(|g| g.clone());
-            if prev_esc.as_deref() != Some(effective_layer_id.as_str())
-                || !has_overlay_escape_handler(&effective_layer_id)
-            {
-                if let Some(old_id) = prev_esc
-                    && old_id != effective_layer_id
-                {
-                    unregister_overlay_escape_handler(&old_id);
-                }
-                let esc_handle = handle;
-                register_overlay_escape_handler_with_result(
-                    &effective_layer_id,
-                    layer_spec,
-                    move || esc_handle.dispatch_escape_from_coordinator(),
-                );
-                if let Ok(mut w) = registered_escape_layer.try_write() {
-                    *w = Some(effective_layer_id);
-                }
-            } else {
-                sync_overlay_layer_spec(layer_spec);
-            }
-        } else {
-            let prev_esc = registered_escape_layer
-                .try_write()
-                .ok()
-                .and_then(|mut w| w.take());
-            if let Some(old_id) = prev_esc {
-                unregister_overlay_escape_handler(&old_id);
-            }
-            sync_overlay_layer_spec(layer_spec);
-        }
-    } else {
-        let prev_esc = registered_escape_layer
-            .try_write()
-            .ok()
-            .and_then(|mut w| w.take());
-        if let Some(old_id) = prev_esc {
-            unregister_overlay_escape_handler(&old_id);
-        }
+        .is_ok_and(|cur| *cur != config.listen_escape)
+    {
+        listen_escape.set(config.listen_escape);
     }
 
-    use_effect(use_reactive(
-        (&active, &config),
-        move |(is_active, cur_cfg)| {
-            let current_branches = handle.branches.read().clone();
-            if !is_active {
-                handle.stop();
-                return;
-            }
-            if !cur_cfg.listen_pointer_down_outside && !cur_cfg.listen_focus_outside {
-                handle.stop();
-                return;
-            }
+    let core_cfg = config.to_overlay_dismiss_config();
+    let inner = use_overlay_dismiss_layer_with_host(
+        dom_host(),
+        active,
+        core_cfg,
+        callbacks,
+        on_dismiss_details,
+    );
 
-            let mut all_boundaries =
-                Vec::with_capacity(1 + cur_cfg.boundaries.len() + current_branches.len());
-            if !cur_cfg.layer_id.is_empty() {
-                all_boundaries.push(cur_cfg.layer_id.clone());
-            }
-            for b in &cur_cfg.boundaries {
-                if !b.is_empty() && !all_boundaries.contains(b) {
-                    all_boundaries.push(b.clone());
-                }
-            }
-            for b in &current_branches {
-                if !b.is_empty() && !all_boundaries.contains(b) {
-                    all_boundaries.push(b.clone());
-                }
-            }
-
-            let options = DismissOptions {
-                boundary_ids: all_boundaries,
-                listen_escape: false,
-                listen_pointer: cur_cfg.listen_pointer_down_outside,
-                listen_focusin: cur_cfg.listen_focus_outside,
-            };
-
-            handle.reset_interaction();
-            handle.watcher.arm_with(move |expected_gen| {
-                start_document_dismiss_monitor_with_options(options, move |event| {
-                    if !handle.is_alive() || handle.watcher.generation() != expected_gen {
-                        return;
-                    }
-                    match event {
-                        DocumentDismissEvent::Escape => {}
-                        DocumentDismissEvent::PointerDown { path_ids } => {
-                            handle.dispatch_pointer_down_outside(&path_ids);
-                        }
-                        DocumentDismissEvent::Click { path_ids } => {
-                            handle.dispatch_click_outside(&path_ids);
-                        }
-                        DocumentDismissEvent::FocusIn { path_ids } => {
-                            handle.dispatch_focus_outside(&path_ids);
-                        }
-                    }
-                })
-            });
-        },
-    ));
-
-    use_drop(move || {
-        if let Ok(mut flag) = alive.try_write() {
-            *flag = false;
-        }
-        let prev_esc = registered_escape_layer
-            .try_write()
-            .ok()
-            .and_then(|mut w| w.take());
-        if let Some(old_id) = prev_esc {
-            unregister_overlay_escape_handler(&old_id);
-        }
-        let was_locked = pointer_lock_held
-            .try_write()
-            .map(|mut w| {
-                let prev = *w;
-                *w = false;
-                prev
-            })
-            .unwrap_or(false);
-        if was_locked {
-            release_modal_pointer_lock();
-        }
-        handle.watcher.clear();
-    });
-
-    handle
+    DismissLayerHandle {
+        inner,
+        layer_id,
+        listen_escape,
+        manual_branches,
+        context_branches,
+        branches,
+    }
 }
 
 #[cfg(test)]

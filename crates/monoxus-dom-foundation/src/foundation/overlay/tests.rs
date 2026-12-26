@@ -1126,3 +1126,911 @@ fn fm_p6_native_reshield_bracket_reparent_zero_refcount_leaks_and_dropped_ancest
         }
     });
 }
+
+#[cfg(feature = "native")]
+#[test]
+fn modal_layer_with_scroll_lock_holds_scroll_during_exit_and_clears_pointer_events_and_shield() {
+    use blitz_dom::{Attribute, BaseDocument, DocumentConfig, LocalName, QualName, ns};
+    use oxidase::dom::Document;
+
+    #[derive(Clone, Props)]
+    struct SplitScrollLockProps {
+        state_out: Rc<RefCell<Option<Signal<(bool, bool)>>>>,
+        lock_id: String,
+        keep_ids: Vec<String>,
+    }
+
+    impl PartialEq for SplitScrollLockProps {
+        fn eq(&self, other: &Self) -> bool {
+            Rc::ptr_eq(&self.state_out, &other.state_out)
+                && self.lock_id == other.lock_id
+                && self.keep_ids == other.keep_ids
+        }
+    }
+
+    #[component]
+    fn SplitScrollLockHost(props: SplitScrollLockProps) -> Element {
+        let state = use_signal(|| (true, true));
+        *props.state_out.borrow_mut() = Some(state);
+        let (active, scroll_lock_active) = *state.read();
+        let _handle = super::focus::use_modal_layer_with_scroll_lock(
+            active,
+            scroll_lock_active,
+            ModalLayerConfig {
+                lock_id: props.lock_id.clone(),
+                keep_ids: props.keep_ids.clone(),
+                shield_policy: ModalShieldPolicy::InertAndAriaHidden,
+                prevent_scroll: true,
+                prevent_body_pointer_events: true,
+                restore_delay: None,
+            },
+        );
+        rsx! { div {} }
+    }
+
+    let qname = |tag: &'static str| QualName::new(None, ns!(html), LocalName::from(tag));
+    let attr = |name: &'static str, val: &str| Attribute {
+        name: QualName::new(None, ns!(), LocalName::from(name)),
+        value: val.to_string(),
+    };
+
+    let base_doc = Rc::new(RefCell::new(BaseDocument::new(DocumentConfig::default())));
+    let (body_id, ext_id) = {
+        let mut base = base_doc.borrow_mut();
+        let root_id = base.root_node().id;
+        let mut mutator = base.mutate();
+        let html = mutator.create_element(qname("html"), vec![]);
+        let body = mutator.create_element(qname("body"), vec![]);
+        let external = mutator.create_element(qname("div"), vec![attr("id", "s2-ext-sibling")]);
+        let content = mutator.create_element(qname("div"), vec![attr("id", "s2-modal-content")]);
+        mutator.append_children(body, &[external, content]);
+        mutator.append_children(html, &[body]);
+        mutator.append_children(root_id, &[html]);
+        (body, external)
+    };
+
+    let doc = Document::from_base(base_doc.clone());
+    Document::with_current(doc, || {
+        let state_out = Rc::new(RefCell::new(None));
+        // Phase 1: Open -> shield + pointer lock + scroll lock all active.
+        let mut dom = VirtualDom::new_with_props(
+            SplitScrollLockHost,
+            SplitScrollLockProps {
+                state_out: Rc::clone(&state_out),
+                lock_id: "s2-unit-lock".to_string(),
+                keep_ids: vec!["s2-modal-content".to_string()],
+            },
+        );
+        dom.rebuild_in_place();
+        dom.render_immediate(&mut dioxus::core::NoOpMutations);
+        let mut state_sig = state_out.borrow().expect("state signal captured");
+
+        assert!(oxidase::dom::is_scroll_locked());
+        assert!(oxidase::dom::is_body_pointer_events_locked());
+        assert!(super::dismiss::is_modal_pointer_lock_active());
+        {
+            let base = base_doc.borrow();
+            let ext = base.get_node(ext_id).unwrap();
+            assert_eq!(ext.attr("aria-hidden".into()), Some("true"));
+            assert!(ext.attr("inert".into()).is_some());
+            let body_style = base
+                .get_node(body_id)
+                .unwrap()
+                .attr("style".into())
+                .unwrap_or_default();
+            assert!(body_style.contains("overflow: hidden"));
+            assert!(body_style.contains("pointer-events: none"));
+        }
+
+        let flush = |dom: &mut VirtualDom| {
+            dom.render_immediate(&mut dioxus::core::NoOpMutations);
+            dom.render_immediate(&mut dioxus::core::NoOpMutations);
+        };
+
+        // Phase 2: Exiting (`active: false`, `scroll_lock_active: true`) ->
+        // inert shield, render-time pointer lock, and body pointer-events clear immediately,
+        // while overflow: hidden scroll lock stays held.
+        dom.in_scope(ScopeId::ROOT, || state_sig.set((false, true)));
+        flush(&mut dom);
+
+        assert!(
+            oxidase::dom::is_scroll_locked(),
+            "scroll lock must remain held while scroll_lock_active is true"
+        );
+        assert!(
+            !oxidase::dom::is_body_pointer_events_locked(),
+            "body pointer-events lock must clear synchronously when active becomes false"
+        );
+        assert!(
+            !super::dismiss::is_modal_pointer_lock_active(),
+            "render-time modal pointer lock must clear synchronously when active becomes false"
+        );
+        {
+            let base = base_doc.borrow();
+            let ext = base.get_node(ext_id).unwrap();
+            assert_eq!(ext.attr("aria-hidden".into()), None);
+            assert_eq!(ext.attr("inert".into()), None);
+            let body_style = base
+                .get_node(body_id)
+                .unwrap()
+                .attr("style".into())
+                .unwrap_or_default();
+            assert!(
+                body_style.contains("overflow: hidden"),
+                "overflow: hidden must remain held during exit, got: {body_style}"
+            );
+            assert!(
+                !body_style.contains("pointer-events: none"),
+                "pointer-events: none must clear during exit, got: {body_style}"
+            );
+        }
+
+        // Phase 3: Unmounted (`active: false`, `scroll_lock_active: false`) ->
+        // scroll lock releases cleanly.
+        dom.in_scope(ScopeId::ROOT, || state_sig.set((false, false)));
+        flush(&mut dom);
+
+        assert!(
+            !oxidase::dom::is_scroll_locked(),
+            "scroll lock must release when scroll_lock_active becomes false"
+        );
+        {
+            let base = base_doc.borrow();
+            let body_style = base
+                .get_node(body_id)
+                .unwrap()
+                .attr("style".into())
+                .unwrap_or_default();
+            assert!(
+                !body_style.contains("overflow: hidden"),
+                "overflow: hidden must clear after scroll_lock_active becomes false, got: {body_style}"
+            );
+        }
+
+        // Phase 4: Mid-exit unmount (`use_drop`) releases scroll lock without leaking.
+        dom.in_scope(ScopeId::ROOT, || state_sig.set((true, true)));
+        flush(&mut dom);
+        dom.in_scope(ScopeId::ROOT, || state_sig.set((false, true)));
+        flush(&mut dom);
+        assert!(oxidase::dom::is_scroll_locked());
+
+        drop(dom);
+        assert!(
+            !oxidase::dom::is_scroll_locked(),
+            "dropping modal layer mid-exit must release scroll lock cleanly"
+        );
+        {
+            let base = base_doc.borrow();
+            let body_style = base
+                .get_node(body_id)
+                .unwrap()
+                .attr("style".into())
+                .unwrap_or_default();
+            assert!(
+                !body_style.contains("overflow: hidden"),
+                "dropping modal layer mid-exit must clear overflow: hidden, got: {body_style}"
+            );
+        }
+    });
+}
+
+#[test]
+fn presence_finish_enter_frame_syncs_controller_and_signal_to_idle() {
+    use super::{PresenceHandle, TransitionStatus, use_presence};
+
+    #[derive(Props, Clone)]
+    struct PresenceSyncProps {
+        open_out: Rc<RefCell<Option<Signal<bool>>>>,
+        handle_out: Rc<RefCell<Option<PresenceHandle>>>,
+    }
+
+    impl PartialEq for PresenceSyncProps {
+        fn eq(&self, other: &Self) -> bool {
+            Rc::ptr_eq(&self.open_out, &other.open_out)
+                && Rc::ptr_eq(&self.handle_out, &other.handle_out)
+        }
+    }
+
+    #[component]
+    fn PresenceSyncHost(props: PresenceSyncProps) -> Element {
+        let open = use_signal(|| false);
+        *props.open_out.borrow_mut() = Some(open);
+        let presence = use_presence(open(), "presence-sync-el", true, None);
+        *props.handle_out.borrow_mut() = Some(presence);
+        rsx! { div {} }
+    }
+
+    let open_out = Rc::new(RefCell::new(None));
+    let handle_out = Rc::new(RefCell::new(None));
+    let mut dom = VirtualDom::new_with_props(
+        PresenceSyncHost,
+        PresenceSyncProps {
+            open_out: Rc::clone(&open_out),
+            handle_out: Rc::clone(&handle_out),
+        },
+    );
+    dom.rebuild_in_place();
+    dom.render_immediate(&mut dioxus::core::NoOpMutations);
+
+    let mut open_sig = open_out.borrow().expect("open signal captured");
+    dom.in_scope(ScopeId::ROOT, || open_sig.set(true));
+    dom.render_immediate(&mut dioxus::core::NoOpMutations);
+    dom.render_immediate(&mut dioxus::core::NoOpMutations);
+
+    let handle = handle_out.borrow().expect("presence handle captured");
+    // Whether `schedule_starting_frame` fell back synchronously (`Err(_)`) or is awaiting rAF,
+    // calling `finish_enter_frame_for_test()` promotes both signal and controller to `Idle`.
+    if handle.transition_status() == TransitionStatus::Starting {
+        assert_eq!(
+            handle.controller_transition_status(),
+            TransitionStatus::Starting
+        );
+        dom.in_scope(ScopeId::ROOT, || handle.finish_enter_frame_for_test());
+    }
+    assert_eq!(handle.transition_status(), TransitionStatus::Idle);
+    assert_eq!(
+        handle.controller_transition_status(),
+        TransitionStatus::Idle,
+        "PresenceController transition_status must stay synchronized with DOM Idle status"
+    );
+}
+
+#[cfg(feature = "native")]
+#[test]
+fn focus_scope_mark_trigger_open_restores_trigger_and_handles_expiry_and_prevent_default() {
+    use blitz_dom::{Attribute, BaseDocument, DocumentConfig, LocalName, QualName, ns};
+    use oxidase::dom::Document;
+
+    use super::{FocusScopeConfig, FocusScopeHandle, use_focus_scope};
+    use crate::foundation::shared::CloseAutoFocusEvent;
+
+    #[derive(Props, Clone)]
+    struct FocusTriggerTestProps {
+        state_out: Rc<RefCell<Option<Signal<(bool, bool, Option<String>)>>>>,
+        handle_out: Rc<RefCell<Option<FocusScopeHandle>>>,
+    }
+
+    impl PartialEq for FocusTriggerTestProps {
+        fn eq(&self, other: &Self) -> bool {
+            Rc::ptr_eq(&self.state_out, &other.state_out)
+                && Rc::ptr_eq(&self.handle_out, &other.handle_out)
+        }
+    }
+
+    #[component]
+    fn FocusTriggerTestHost(props: FocusTriggerTestProps) -> Element {
+        // (active, prevent_close_auto_focus, restore_target_id)
+        let state = use_signal(|| (false, false, Some("fs-trigger".to_string())));
+        *props.state_out.borrow_mut() = Some(state);
+        let (active, prevent_close, restore_target_id) = state();
+        let mut cfg = FocusScopeConfig::new("fs-content");
+        cfg.restore_target_id = restore_target_id;
+        cfg.auto_focus_on_open = false;
+        cfg.restore_focus_on_close = true;
+
+        let on_close = if prevent_close {
+            Some(EventHandler::new(move |evt: CloseAutoFocusEvent| {
+                evt.prevent_default();
+            }))
+        } else {
+            None
+        };
+
+        let handle = use_focus_scope(active, cfg, None, on_close);
+        *props.handle_out.borrow_mut() = Some(handle);
+        rsx! { div {} }
+    }
+
+    let qname = |tag: &'static str| QualName::new(None, ns!(html), LocalName::from(tag));
+    let attr = |name: &'static str, val: &str| Attribute {
+        name: QualName::new(None, ns!(), LocalName::from(name)),
+        value: val.to_string(),
+    };
+
+    let base_doc = Rc::new(RefCell::new(BaseDocument::new(DocumentConfig::default())));
+    {
+        let mut base = base_doc.borrow_mut();
+        let root_id = base.root_node().id;
+        let mut mutator = base.mutate();
+        let html = mutator.create_element(qname("html"), vec![]);
+        let body = mutator.create_element(qname("body"), vec![]);
+        let other_btn = mutator.create_element(
+            qname("button"),
+            vec![
+                attr("id", "fs-other"),
+                attr("tabindex", "0"),
+                attr("style", "width: 80px; height: 32px; display: block;"),
+            ],
+        );
+        let trigger_btn = mutator.create_element(
+            qname("button"),
+            vec![
+                attr("id", "fs-trigger"),
+                attr("tabindex", "0"),
+                attr("style", "width: 80px; height: 32px; display: block;"),
+            ],
+        );
+        let content_box = mutator.create_element(
+            qname("div"),
+            vec![
+                attr("id", "fs-content"),
+                attr("tabindex", "-1"),
+                attr("style", "width: 120px; height: 60px; display: block;"),
+            ],
+        );
+        mutator.append_children(body, &[other_btn, trigger_btn, content_box]);
+        mutator.append_children(html, &[body]);
+        mutator.append_children(root_id, &[html]);
+    }
+
+    let doc = Document::from_base(base_doc);
+    doc.resolve(0.0);
+    Document::with_current(doc.clone(), || {
+        let state_out = Rc::new(RefCell::new(None));
+        let handle_out = Rc::new(RefCell::new(None));
+        let mut dom = VirtualDom::new_with_props(
+            FocusTriggerTestHost,
+            FocusTriggerTestProps {
+                state_out: Rc::clone(&state_out),
+                handle_out: Rc::clone(&handle_out),
+            },
+        );
+        dom.rebuild_in_place();
+        dom.render_immediate(&mut dioxus::core::NoOpMutations);
+        let mut state_sig = state_out.borrow().expect("state signal captured");
+        let handle = handle_out.borrow().expect("focus scope handle captured");
+
+        let flush = |dom: &mut VirtualDom| {
+            dom.render_immediate(&mut dioxus::core::NoOpMutations);
+            dom.render_immediate(&mut dioxus::core::NoOpMutations);
+        };
+        let poll_once = |dom: &mut VirtualDom| {
+            let waker = std::task::Waker::noop();
+            let mut cx = std::task::Context::from_waker(waker);
+            let mut fut = std::pin::pin!(dom.wait_for_work());
+            let _ = std::future::Future::poll(fut.as_mut(), &mut cx);
+        };
+        let pump_frame = |dom: &mut VirtualDom| {
+            poll_once(dom);
+            oxidase::frame::tick(std::time::Duration::from_millis(16));
+            poll_once(dom);
+            dom.render_immediate(&mut dioxus::core::NoOpMutations);
+        };
+        let focus_id = |id: &str| {
+            crate::foundation::browser::focus_element_sync_or_defer(
+                id,
+                crate::foundation::browser::FocusOptions::new(true),
+            );
+        };
+        let active_id = || {
+            doc.active_element()
+                .and_then(|el| el.id())
+                .unwrap_or_default()
+        };
+
+        // (a) `mark_trigger_open()` when another element (`fs-other`) held focus:
+        // sets `opened_without_trigger == false` and restores focus to `fs-trigger` on close.
+        focus_id("fs-other");
+        assert_eq!(active_id(), "fs-other");
+
+        dom.in_scope(ScopeId::ROOT, || {
+            handle.mark_trigger_open();
+            assert!(handle.pending_trigger_open_for_test());
+            state_sig.set((true, false, Some("fs-trigger".to_string())));
+        });
+        flush(&mut dom);
+
+        assert!(!handle.pending_trigger_open_for_test());
+        assert!(
+            !handle.opened_without_trigger_for_test(),
+            "mark_trigger_open() must set opened_without_trigger = false"
+        );
+
+        focus_id("fs-content");
+        assert_eq!(active_id(), "fs-content");
+        dom.in_scope(ScopeId::ROOT, || {
+            handle.apply_close_focus(true);
+            state_sig.set((false, false, Some("fs-trigger".to_string())));
+        });
+        flush(&mut dom);
+        pump_frame(&mut dom);
+        assert_eq!(
+            active_id(),
+            "fs-trigger",
+            "close after mark_trigger_open() must restore focus to trigger"
+        );
+
+        // (b) Rejected/unconsumed `mark_trigger_open()` expires cleanly after 1 frame
+        // (even without a re-render) so a subsequent programmatic open restores `fs-other` (`before`).
+        focus_id("fs-other");
+        assert_eq!(active_id(), "fs-other");
+
+        dom.in_scope(ScopeId::ROOT, || {
+            handle.mark_trigger_open();
+            assert!(handle.pending_trigger_open_for_test());
+        });
+        pump_frame(&mut dom);
+        assert!(
+            !handle.pending_trigger_open_for_test(),
+            "unconsumed mark_trigger_open() must expire cleanly after one animation frame"
+        );
+
+        // Also verify `set_restore_target(None)` clears a pending mark immediately.
+        dom.in_scope(ScopeId::ROOT, || {
+            handle.mark_trigger_open();
+            assert!(handle.pending_trigger_open_for_test());
+            handle.set_restore_target(None);
+            assert!(!handle.pending_trigger_open_for_test());
+        });
+
+        // Now perform a true programmatic open (without `mark_trigger_open()`).
+        dom.in_scope(ScopeId::ROOT, || {
+            state_sig.set((true, false, Some("fs-trigger".to_string())));
+        });
+        flush(&mut dom);
+        assert!(
+            handle.opened_without_trigger_for_test(),
+            "programmatic open while another element holds focus must set opened_without_trigger = true"
+        );
+
+        focus_id("fs-content");
+        dom.in_scope(ScopeId::ROOT, || {
+            handle.apply_close_focus(false);
+            state_sig.set((false, false, Some("fs-trigger".to_string())));
+        });
+        flush(&mut dom);
+        pump_frame(&mut dom);
+        assert_eq!(
+            active_id(),
+            "fs-other",
+            "programmatic open must restore focus to `before` (fs-other)"
+        );
+
+        // (c) `on_close_auto_focus` `prevent_default()` still suppresses auto-focus restoration.
+        focus_id("fs-other");
+        dom.in_scope(ScopeId::ROOT, || {
+            handle.mark_trigger_open();
+            state_sig.set((true, true, Some("fs-trigger".to_string())));
+        });
+        flush(&mut dom);
+        assert!(!handle.opened_without_trigger_for_test());
+
+        focus_id("fs-content");
+        dom.in_scope(ScopeId::ROOT, || {
+            handle.apply_close_focus(false);
+            state_sig.set((false, true, Some("fs-trigger".to_string())));
+        });
+        flush(&mut dom);
+        pump_frame(&mut dom);
+        assert_eq!(
+            active_id(),
+            "fs-content",
+            "on_close_auto_focus prevent_default() must suppress trigger restoration"
+        );
+
+        // (d) Unmounted trigger falls back to `before` even when `mark_trigger_open()` was called.
+        focus_id("fs-other");
+        dom.in_scope(ScopeId::ROOT, || {
+            handle.mark_trigger_open();
+            state_sig.set((true, false, Some("fs-missing-trigger".to_string())));
+        });
+        flush(&mut dom);
+        focus_id("fs-content");
+        dom.in_scope(ScopeId::ROOT, || {
+            handle.apply_close_focus(false);
+            state_sig.set((false, false, Some("fs-missing-trigger".to_string())));
+        });
+        flush(&mut dom);
+        pump_frame(&mut dom);
+        assert_eq!(
+            active_id(),
+            "fs-other",
+            "unmounted trigger must fall back to `before` (fs-other)"
+        );
+    });
+}
+
+#[cfg(feature = "native")]
+#[test]
+fn focus_scope_close_gen_and_later_mode_behavior() {
+    use super::focus::{FocusReturnMode, FocusScopeConfig, FocusScopeHandle, use_focus_scope};
+    use blitz_dom::{Attribute, BaseDocument, DocumentConfig, LocalName, QualName, ns};
+    use oxidase::dom::Document;
+    use std::cell::RefCell;
+    use std::rc::Rc;
+
+    #[derive(Props, Clone)]
+    struct LaterModeTestProps {
+        state_out: Rc<RefCell<Option<Signal<bool>>>>,
+        handle_out: Rc<RefCell<Option<FocusScopeHandle>>>,
+    }
+    impl PartialEq for LaterModeTestProps {
+        fn eq(&self, _: &Self) -> bool {
+            true
+        }
+    }
+
+    #[component]
+    fn LaterModeTestHost(props: LaterModeTestProps) -> Element {
+        let active = use_signal(|| false);
+        *props.state_out.borrow_mut() = Some(active);
+
+        let mut cfg = FocusScopeConfig::new("fs-later-content");
+        cfg.restore_target_id = Some("fs-later-trigger".to_string());
+        let handle = use_focus_scope(active(), cfg, None, None);
+        *props.handle_out.borrow_mut() = Some(handle);
+        rsx! { div {} }
+    }
+
+    let qname = |tag: &'static str| QualName::new(None, ns!(html), LocalName::from(tag));
+    let attr = |name: &'static str, val: &str| Attribute {
+        name: QualName::new(None, ns!(), LocalName::from(name)),
+        value: val.to_string(),
+    };
+
+    let base_doc = Rc::new(RefCell::new(BaseDocument::new(DocumentConfig::default())));
+    {
+        let mut base = base_doc.borrow_mut();
+        let root_id = base.root_node().id;
+        let mut mutator = base.mutate();
+        let html = mutator.create_element(qname("html"), vec![]);
+        let body = mutator.create_element(qname("body"), vec![]);
+        let outside_btn = mutator.create_element(
+            qname("button"),
+            vec![
+                attr("id", "fs-later-outside"),
+                attr("tabindex", "0"),
+                attr("style", "width: 80px; height: 32px; display: block;"),
+            ],
+        );
+        let trigger_btn = mutator.create_element(
+            qname("button"),
+            vec![
+                attr("id", "fs-later-trigger"),
+                attr("tabindex", "0"),
+                attr("style", "width: 80px; height: 32px; display: block;"),
+            ],
+        );
+        let content_box = mutator.create_element(
+            qname("div"),
+            vec![
+                attr("id", "fs-later-content"),
+                attr("tabindex", "-1"),
+                attr("style", "width: 120px; height: 60px; display: block;"),
+            ],
+        );
+        mutator.append_children(body, &[outside_btn, trigger_btn, content_box]);
+        mutator.append_children(html, &[body]);
+        mutator.append_children(root_id, &[html]);
+    }
+
+    let doc = Document::from_base(base_doc);
+    doc.resolve(0.0);
+    Document::with_current(doc.clone(), || {
+        let state_out = Rc::new(RefCell::new(None));
+        let handle_out = Rc::new(RefCell::new(None));
+        let mut dom = VirtualDom::new_with_props(
+            LaterModeTestHost,
+            LaterModeTestProps {
+                state_out: Rc::clone(&state_out),
+                handle_out: Rc::clone(&handle_out),
+            },
+        );
+        dom.rebuild_in_place();
+        dom.render_immediate(&mut dioxus::core::NoOpMutations);
+        let mut active_sig = state_out.borrow().expect("state signal captured");
+        let handle = handle_out.borrow().expect("focus scope handle captured");
+
+        let flush = |dom: &mut VirtualDom| {
+            dom.render_immediate(&mut dioxus::core::NoOpMutations);
+            dom.render_immediate(&mut dioxus::core::NoOpMutations);
+        };
+        let poll_once = |dom: &mut VirtualDom| {
+            let waker = std::task::Waker::noop();
+            let mut cx = std::task::Context::from_waker(waker);
+            let mut fut = std::pin::pin!(dom.wait_for_work());
+            let _ = std::future::Future::poll(fut.as_mut(), &mut cx);
+        };
+        let pump_frame = |dom: &mut VirtualDom| {
+            poll_once(dom);
+            oxidase::frame::tick(std::time::Duration::from_millis(16));
+            poll_once(dom);
+            dom.render_immediate(&mut dioxus::core::NoOpMutations);
+        };
+        let focus_id = |id: &str| {
+            crate::foundation::browser::focus_element_sync_or_defer(
+                id,
+                crate::foundation::browser::FocusOptions::new(true),
+            );
+        };
+        let active_id = || {
+            doc.active_element()
+                .and_then(|el| el.id())
+                .unwrap_or_default()
+        };
+
+        // (a) Pre-flush `FocusReturnMode::Later` close (Select-style) does NOT self-invalidate
+        // when the `!is_active && prev_active` effect runs during flush.
+        focus_id("fs-later-trigger");
+        dom.in_scope(ScopeId::ROOT, || {
+            handle.mark_trigger_open();
+            active_sig.set(true);
+        });
+        flush(&mut dom);
+        focus_id("fs-later-content");
+        assert_eq!(active_id(), "fs-later-content");
+
+        let gen_after_close = dom.in_scope(ScopeId::ROOT, || {
+            handle.apply_close_focus_with_mode(true, FocusReturnMode::Later);
+            let g = handle.close_gen_for_test();
+            active_sig.set(false);
+            g
+        });
+        flush(&mut dom);
+        assert_eq!(
+            handle.close_gen_for_test(),
+            gen_after_close,
+            "!is_active && prev_active transition must NOT bump close_gen"
+        );
+        // Before next frame, deferred restoration has not run yet.
+        assert_eq!(active_id(), "fs-later-content");
+        pump_frame(&mut dom);
+        assert_eq!(
+            active_id(),
+            "fs-later-trigger",
+            "FocusReturnMode::Later must restore trigger focus after next_frame() even after !is_active flush"
+        );
+
+        // (b) Re-opening before next_frame() bumps close_gen and cancels deferred close-focus.
+        dom.in_scope(ScopeId::ROOT, || {
+            handle.mark_trigger_open();
+            active_sig.set(true);
+        });
+        flush(&mut dom);
+        focus_id("fs-later-content");
+
+        let gen_before_reopen = dom.in_scope(ScopeId::ROOT, || {
+            handle.apply_close_focus_with_mode(true, FocusReturnMode::Later);
+            let g = handle.close_gen_for_test();
+            active_sig.set(false);
+            g
+        });
+        flush(&mut dom);
+        dom.in_scope(ScopeId::ROOT, || {
+            active_sig.set(true);
+        });
+        flush(&mut dom);
+        assert_ne!(
+            handle.close_gen_for_test(),
+            gen_before_reopen,
+            "re-open transition (is_active && !prev_active) must bump close_gen"
+        );
+        focus_id("fs-later-content");
+        pump_frame(&mut dom);
+        assert_eq!(
+            active_id(),
+            "fs-later-content",
+            "deferred close-focus must abort when overlay re-opened before next_frame()"
+        );
+
+        // (c) Under FocusReturnMode::Later, if focus moves to a focusable outside control
+        // before next_frame() (e.g. browser mousedown), outside focus is preserved.
+        dom.in_scope(ScopeId::ROOT, || {
+            handle.apply_close_focus_with_mode(true, FocusReturnMode::Later);
+            active_sig.set(false);
+        });
+        flush(&mut dom);
+        focus_id("fs-later-outside");
+        assert_eq!(active_id(), "fs-later-outside");
+        pump_frame(&mut dom);
+        assert_eq!(
+            active_id(),
+            "fs-later-outside",
+            "FocusReturnMode::Later must preserve focusable outside target on settled activeElement"
+        );
+    });
+}
+
+#[cfg(feature = "native")]
+#[test]
+fn focus_scope_active_trigger_switch_syncs_restore_target_and_preserves_programmatic_open() {
+    use super::focus::{FocusScopeConfig, FocusScopeHandle, use_focus_scope};
+    use blitz_dom::{Attribute, BaseDocument, DocumentConfig, LocalName, QualName, ns};
+    use oxidase::dom::Document;
+    use std::cell::RefCell;
+    use std::rc::Rc;
+
+    #[derive(Props, Clone)]
+    struct SwitchTestProps {
+        active_out: Rc<RefCell<Option<Signal<bool>>>>,
+        target_out: Rc<RefCell<Option<Signal<Option<String>>>>>,
+        handle_out: Rc<RefCell<Option<FocusScopeHandle>>>,
+    }
+    impl PartialEq for SwitchTestProps {
+        fn eq(&self, _: &Self) -> bool {
+            true
+        }
+    }
+
+    #[component]
+    fn SwitchTestHost(props: SwitchTestProps) -> Element {
+        let active = use_signal(|| false);
+        let target = use_signal(|| Some("fs-sw-t1".to_string()));
+        *props.active_out.borrow_mut() = Some(active);
+        *props.target_out.borrow_mut() = Some(target);
+
+        let mut cfg = FocusScopeConfig::new("fs-sw-content");
+        cfg.restore_target_id = target();
+        let handle = use_focus_scope(active(), cfg, None, None);
+        *props.handle_out.borrow_mut() = Some(handle);
+        rsx! { div {} }
+    }
+
+    let qname = |tag: &'static str| QualName::new(None, ns!(html), LocalName::from(tag));
+    let attr = |name: &'static str, val: &str| Attribute {
+        name: QualName::new(None, ns!(), LocalName::from(name)),
+        value: val.to_string(),
+    };
+
+    let base_doc = Rc::new(RefCell::new(BaseDocument::new(DocumentConfig::default())));
+    {
+        let mut base = base_doc.borrow_mut();
+        let root_id = base.root_node().id;
+        let mut mutator = base.mutate();
+        let html = mutator.create_element(qname("html"), vec![]);
+        let body = mutator.create_element(qname("body"), vec![]);
+        let ext_btn = mutator.create_element(
+            qname("button"),
+            vec![
+                attr("id", "fs-sw-ext"),
+                attr("tabindex", "0"),
+                attr("style", "width: 80px; height: 32px; display: block;"),
+            ],
+        );
+        let t1_btn = mutator.create_element(
+            qname("button"),
+            vec![
+                attr("id", "fs-sw-t1"),
+                attr("tabindex", "0"),
+                attr("style", "width: 80px; height: 32px; display: block;"),
+            ],
+        );
+        let t2_btn = mutator.create_element(
+            qname("button"),
+            vec![
+                attr("id", "fs-sw-t2"),
+                attr("tabindex", "0"),
+                attr("style", "width: 80px; height: 32px; display: block;"),
+            ],
+        );
+        let content_box = mutator.create_element(
+            qname("div"),
+            vec![
+                attr("id", "fs-sw-content"),
+                attr("tabindex", "-1"),
+                attr("style", "width: 120px; height: 60px; display: block;"),
+            ],
+        );
+        mutator.append_children(body, &[ext_btn, t1_btn, t2_btn, content_box]);
+        mutator.append_children(html, &[body]);
+        mutator.append_children(root_id, &[html]);
+    }
+
+    let doc = Document::from_base(base_doc);
+    doc.resolve(0.0);
+    Document::with_current(doc.clone(), || {
+        let active_out = Rc::new(RefCell::new(None));
+        let target_out = Rc::new(RefCell::new(None));
+        let handle_out = Rc::new(RefCell::new(None));
+        let mut dom = VirtualDom::new_with_props(
+            SwitchTestHost,
+            SwitchTestProps {
+                active_out: Rc::clone(&active_out),
+                target_out: Rc::clone(&target_out),
+                handle_out: Rc::clone(&handle_out),
+            },
+        );
+        dom.rebuild_in_place();
+        dom.render_immediate(&mut dioxus::core::NoOpMutations);
+        let mut active_sig = active_out.borrow().expect("active signal captured");
+        let mut target_sig = target_out.borrow().expect("target signal captured");
+        let handle = handle_out.borrow().expect("focus scope handle captured");
+
+        let flush = |dom: &mut VirtualDom| {
+            dom.render_immediate(&mut dioxus::core::NoOpMutations);
+            dom.render_immediate(&mut dioxus::core::NoOpMutations);
+        };
+        let focus_id = |id: &str| {
+            crate::foundation::browser::focus_element_sync_or_defer(
+                id,
+                crate::foundation::browser::FocusOptions::new(true),
+            );
+        };
+        let active_id = || {
+            doc.active_element()
+                .and_then(|el| el.id())
+                .unwrap_or_default()
+        };
+
+        // (a) Active T1 -> T2 restore_target_id transition updates close-focus target to T2.
+        focus_id("fs-sw-t1");
+        dom.in_scope(ScopeId::ROOT, || {
+            target_sig.set(Some("fs-sw-t1".to_string()));
+            handle.mark_trigger_open();
+            active_sig.set(true);
+        });
+        flush(&mut dom);
+        focus_id("fs-sw-content");
+        assert_eq!(active_id(), "fs-sw-content");
+
+        dom.in_scope(ScopeId::ROOT, || {
+            target_sig.set(Some("fs-sw-t2".to_string()));
+        });
+        flush(&mut dom);
+
+        dom.in_scope(ScopeId::ROOT, || {
+            handle.apply_close_focus(false);
+            active_sig.set(false);
+        });
+        flush(&mut dom);
+        assert_eq!(
+            active_id(),
+            "fs-sw-t2",
+            "active T1 -> T2 restore_target_id switch must restore focus to T2 on close"
+        );
+
+        // (b) Programmatic open from external button preserves opened_without_trigger even if
+        // restore_target_id changes while active without mark_trigger_open().
+        focus_id("fs-sw-ext");
+        dom.in_scope(ScopeId::ROOT, || {
+            target_sig.set(Some("fs-sw-t1".to_string()));
+            active_sig.set(true);
+        });
+        flush(&mut dom);
+        focus_id("fs-sw-content");
+        assert_eq!(active_id(), "fs-sw-content");
+
+        dom.in_scope(ScopeId::ROOT, || {
+            target_sig.set(Some("fs-sw-t2".to_string()));
+        });
+        flush(&mut dom);
+
+        dom.in_scope(ScopeId::ROOT, || {
+            handle.apply_close_focus(false);
+            active_sig.set(false);
+        });
+        flush(&mut dom);
+        assert_eq!(
+            active_id(),
+            "fs-sw-ext",
+            "programmatic open must still restore external invoking button when not switched via trigger"
+        );
+
+        // (c) Programmatic open followed by interactive trigger switch (mark_trigger_open)
+        // clears opened_without_trigger and restores focus to T2 on close.
+        focus_id("fs-sw-ext");
+        dom.in_scope(ScopeId::ROOT, || {
+            target_sig.set(Some("fs-sw-t1".to_string()));
+            active_sig.set(true);
+        });
+        flush(&mut dom);
+        focus_id("fs-sw-content");
+
+        dom.in_scope(ScopeId::ROOT, || {
+            handle.mark_trigger_open();
+            target_sig.set(Some("fs-sw-t2".to_string()));
+        });
+        flush(&mut dom);
+
+        dom.in_scope(ScopeId::ROOT, || {
+            handle.apply_close_focus(false);
+            active_sig.set(false);
+        });
+        flush(&mut dom);
+        assert_eq!(
+            active_id(),
+            "fs-sw-t2",
+            "interactive trigger switch while open must clear opened_without_trigger and restore T2"
+        );
+    });
+}

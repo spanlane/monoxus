@@ -1,11 +1,14 @@
-use dioxus::prelude::*;
-use dioxus_icons::lucide::Info;
-use monoxus::Popover;
-use monoxus::foundation::overlay::PlacementSide;
+use std::collections::HashSet;
 
+use dioxus::prelude::*;
+use iconoxus::lucide::ChevronDown;
+use monoxus::Collapsible;
+
+pub use crate::api_schema::{format_collapsed_type, format_expanded_type};
 use crate::api_schema::{
     CssVarDoc, DataAttrDoc, KeyboardDoc, PropDoc, is_fragment_part, lookup_type_definition,
 };
+use crate::highlight::highlight_rust;
 
 #[derive(Props, Clone, PartialEq)]
 pub struct PropsTableProps {
@@ -13,96 +16,291 @@ pub struct PropsTableProps {
     pub props: &'static [PropDoc],
 }
 
-fn render_props_table(part_name: &'static str, rows: &'static [PropDoc]) -> Element {
-    rsx! {
-        table {
-            class: "w-full border-collapse text-left text-sm",
-            thead {
-                class: "border-b border-border-card bg-muted/50",
-                tr {
-                    th { class: "w-[22%] px-4 py-2.5 text-xs font-semibold tracking-wide text-foreground uppercase", "Prop" }
-                    th { class: "w-[28%] px-4 py-2.5 text-xs font-semibold tracking-wide text-foreground uppercase", "Type" }
-                    th { class: "px-4 py-2.5 text-xs font-semibold tracking-wide text-foreground uppercase", "Description" }
+#[cfg(target_arch = "wasm32")]
+fn has_non_collapsed_selection() -> bool {
+    web_sys::window()
+        .and_then(|w| w.get_selection().ok().flatten())
+        .is_some_and(|sel| !sel.is_collapsed())
+}
+
+fn format_prop_aria_label(prop: &PropDoc, collapsed_type: &str) -> String {
+    let mut label = format!("Prop: {}", prop.name);
+    if prop.required {
+        label.push_str(", required");
+    }
+    label.push_str(&format!(", type: {collapsed_type}"));
+    if !prop.required
+        && let Some(default_val) = prop.default
+    {
+        label.push_str(&format!(" (default: {default_val})"));
+    }
+    label
+}
+
+/// Scannable 3-column collapsible Props reference (`Prop` | `Type` | `Default`)
+/// dogfooding lazy-mounted `monoxus::Collapsible` rows with `#Part-prop` hash
+/// auto-open and an expanded `<dl>` detail panel.
+#[component]
+pub fn PropsTable(props: PropsTableProps) -> Element {
+    let part_name = props.part_name;
+    let all_props = props.props;
+    let is_fragment = is_fragment_part(part_name);
+
+    let mut last_part_name = use_signal(|| part_name);
+    let mut open_rows = use_signal(HashSet::<&'static str>::new);
+    if *last_part_name.peek() != part_name {
+        last_part_name.set(part_name);
+        open_rows.write().clear();
+    }
+
+    #[cfg(target_arch = "wasm32")]
+    {
+        use wasm_bindgen::JsCast;
+        use wasm_bindgen::closure::Closure;
+
+        let mut hash_listener: Signal<Option<Closure<dyn FnMut(web_sys::Event)>>> =
+            use_signal(|| None);
+
+        use_effect(move || {
+            let Some(window) = web_sys::window() else {
+                return;
+            };
+            let current_part = *last_part_name.read();
+            let mut sync_from_hash = move || {
+                let Some(win) = web_sys::window() else {
+                    return;
+                };
+                let Ok(raw_hash) = win.location().hash() else {
+                    return;
+                };
+                let target = raw_hash.trim_start_matches('#');
+                if target.is_empty() {
+                    return;
+                }
+                let prefix = format!("{current_part}-");
+                if let Some(prop_name) = target.strip_prefix(&prefix) {
+                    if let Some(found) = all_props.iter().find(|p| p.name == prop_name) {
+                        open_rows.write().insert(found.name);
+                    }
+                }
+            };
+            sync_from_hash();
+
+            let closure = Closure::<dyn FnMut(web_sys::Event)>::new(move |_evt: web_sys::Event| {
+                sync_from_hash();
+            });
+            let _ = window.add_event_listener_with_callback(
+                "hashchange",
+                closure.as_ref().unchecked_ref(),
+            );
+            if let Some(prev) = hash_listener.write().replace(closure) {
+                let _ = window.remove_event_listener_with_callback(
+                    "hashchange",
+                    prev.as_ref().unchecked_ref(),
+                );
+            }
+        });
+
+        use_drop(move || {
+            if let Some(prev) = hash_listener.write().take() {
+                if let Some(window) = web_sys::window() {
+                    let _ = window.remove_event_listener_with_callback(
+                        "hashchange",
+                        prev.as_ref().unchecked_ref(),
+                    );
                 }
             }
-            tbody {
-                for prop in rows.iter() {
+        });
+    }
+
+    rsx! {
+        if !all_props.is_empty() {
+            section {
+                aria_label: "{part_name} props",
+                class: "my-4 overflow-hidden rounded-card-sm border border-border-card text-left text-sm",
+                // Header row (visual grid alignment; triggers carry accessible labels)
+                div {
+                    "aria-hidden": "true",
+                    class: "grid grid-cols-[minmax(0,1fr)_2.5rem] border-b border-border-card bg-muted/50 sm:grid-cols-[14rem_minmax(0,1fr)_2.5rem] md:grid-cols-[5fr_7fr_4.5fr_2.5rem]",
+                    div {
+                        class: "px-4 py-2.5 text-xs font-semibold tracking-wide text-foreground uppercase",
+                        "Prop"
+                    }
+                    div {
+                        class: "hidden px-4 py-2.5 text-xs font-semibold tracking-wide text-foreground uppercase sm:block",
+                        "Type"
+                    }
+                    div {
+                        class: "hidden px-4 py-2.5 text-xs font-semibold tracking-wide text-foreground uppercase md:block",
+                        "Default"
+                    }
+                    div { class: "px-2 py-2.5" }
+                }
+
+                // Collapsible prop rows
+                for prop in all_props.iter() {
                     {
-                        let row_id = format!("{}-{}", part_name, prop.name);
-                        let type_def = lookup_type_definition(prop.type_simple, prop.type_full);
-                        let show_type_popover =
-                            prop.type_full != prop.type_simple || type_def.is_some();
+                        let prop_name = prop.name;
+                        let row_id = format!("{part_name}-{prop_name}");
+                        let root_id = format!("{row_id}-root");
+                        let panel_id = format!("{row_id}-panel");
+                        let is_open = open_rows.read().contains(prop_name);
+                        let collapsed_type = format_collapsed_type(prop.type_simple);
+                        let trigger_aria_label = format_prop_aria_label(prop, &collapsed_type);
+
+                        let highlighted_type_full =
+                            is_open.then(|| highlight_rust(&format_expanded_type(prop.type_full)));
+                        let highlighted_type_def = is_open
+                            .then(|| lookup_type_definition(prop.type_simple, prop.type_full))
+                            .flatten()
+                            .map(highlight_rust);
+                        let highlighted_default = is_open
+                            .then_some(prop.default)
+                            .flatten()
+                            .map(highlight_rust);
+
                         rsx! {
-                            tr {
-                                key: "{prop.name}",
-                                id: "{row_id}",
-                                class: "scroll-mt-24 border-t border-border-card transition-colors hover:bg-muted/25",
-                                td {
-                                    class: "whitespace-nowrap px-4 py-3 align-top",
-                                    code {
-                                        class: "rounded bg-muted px-1.5 py-0.5 font-mono text-xs font-semibold text-foreground",
-                                        "{prop.name}"
-                                        if prop.required {
-                                            span { class: "ml-0.5 text-destructive", "*" }
+                            Collapsible {
+                                key: "{prop_name}",
+                                id: root_id,
+                                open: is_open,
+                                on_open_change: move |next: bool| {
+                                    #[cfg(target_arch = "wasm32")]
+                                    if has_non_collapsed_selection() {
+                                        return;
+                                    }
+                                    let mut set = open_rows.write();
+                                    if next {
+                                        set.insert(prop_name);
+                                    } else {
+                                        set.remove(prop_name);
+                                    }
+                                },
+                                class: "border-t border-border-card first:border-t-0",
+                                Collapsible::Trigger {
+                                    id: row_id.clone(),
+                                    "aria-label": "{trigger_aria_label}",
+                                    "data-monoxus-collapsible-trigger": "",
+                                    class: "group grid w-full scroll-mt-24 cursor-pointer grid-cols-[minmax(0,1fr)_2.5rem] items-start text-left transition-colors hover:bg-muted/25 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-foreground sm:grid-cols-[14rem_minmax(0,1fr)_2.5rem] md:grid-cols-[5fr_7fr_4.5fr_2.5rem]",
+                                    span {
+                                        class: "min-w-0 overflow-x-auto px-4 py-3 whitespace-nowrap no-scrollbar",
+                                        code {
+                                            class: "rounded bg-muted px-1.5 py-0.5 font-mono text-xs font-semibold text-foreground",
+                                            "{prop.name}"
+                                            if prop.required {
+                                                sup { class: "ml-0.5 text-destructive", "*" }
+                                            }
+                                        }
+                                    }
+                                    span {
+                                        class: "hidden min-w-0 px-4 py-3 sm:block",
+                                        code {
+                                            class: "inline-block max-w-full whitespace-normal break-words rounded border border-border-card bg-background-alt px-1.5 py-0.5 font-mono text-xs leading-relaxed text-foreground-alt",
+                                            "{collapsed_type}"
+                                        }
+                                    }
+                                    span {
+                                        class: "hidden min-w-0 px-4 py-3 md:block",
+                                        if prop.required || prop.default.is_none() {
+                                            span {
+                                                class: "font-mono text-xs text-muted-foreground",
+                                                "—"
+                                            }
+                                        } else if let Some(default_val) = prop.default {
+                                            code {
+                                                class: "inline-block max-w-full whitespace-normal break-words rounded bg-muted/60 px-1.5 py-0.5 font-mono text-xs leading-relaxed text-foreground-alt",
+                                                "{default_val}"
+                                            }
+                                        }
+                                    }
+                                    span {
+                                        class: "flex items-center justify-center px-2 py-3.5 text-muted-foreground",
+                                        "aria-hidden": "true",
+                                        ChevronDown {
+                                            class: "h-3.5 w-3.5 transition-transform duration-150 group-data-[panel-open]:rotate-180",
+                                            "aria-hidden": "true",
                                         }
                                     }
                                 }
-                                td {
-                                    class: "px-4 py-3 align-top",
-                                    div {
-                                        class: "inline-flex items-center gap-1.5",
-                                        code {
-                                            class: "rounded border border-border-card bg-background-alt px-1.5 py-0.5 font-mono text-xs text-foreground-alt",
-                                            "{prop.type_simple}"
+                                Collapsible::Panel {
+                                    id: panel_id,
+                                    class: "border-t border-border-card/60 bg-muted/20",
+                                    dl {
+                                        class: "grid grid-cols-1 gap-y-2 px-4 py-3.5 text-xs md:grid-cols-[5fr_11.5fr_2.5rem] md:gap-y-3 md:px-0",
+                                        // Name
+                                        dt {
+                                            class: "font-medium text-muted-foreground md:px-4 md:py-0.5",
+                                            "Name"
                                         }
-                                        if show_type_popover {
-                                            Popover::Root {
-                                                Popover::Trigger {
-                                                    class: "inline-flex h-5 w-5 shrink-0 items-center justify-center rounded-full text-muted-foreground transition-colors hover:bg-muted hover:text-foreground",
-                                                    span { class: "sr-only", "Type definition for {prop.name}" }
-                                                    Info { class: "h-3.5 w-3.5", "aria-hidden": "true" }
+                                        dd {
+                                            class: "flex min-w-0 flex-wrap items-center gap-2 md:px-4 md:py-0.5",
+                                            a {
+                                                href: "#{row_id}",
+                                                class: "rounded font-mono text-xs font-semibold text-foreground underline decoration-dark-40 underline-offset-4 hover:decoration-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-foreground",
+                                                code { "{prop.name}" }
+                                            }
+                                            if prop.required {
+                                                span {
+                                                    class: "inline-flex items-center rounded bg-destructive/10 px-1.5 py-0.5 font-mono text-[11px] font-medium text-destructive",
+                                                    "Required"
                                                 }
-                                                Popover::Portal {
-                                                    Popover::Content {
-                                                        side: PlacementSide::Top,
-                                                        side_offset: 6.0,
-                                                        class: "z-50 max-w-sm rounded-card-sm border border-border-card bg-background p-3.5 text-xs leading-relaxed text-foreground shadow-popover outline-hidden",
-                                                        div {
-                                                            class: "font-mono text-[11px] font-semibold text-foreground break-all",
-                                                            "{prop.type_full}"
-                                                        }
-                                                        if let Some(def) = type_def {
-                                                            pre {
-                                                                class: "mt-2 overflow-x-auto overscroll-x-contain rounded border border-border-card bg-muted/60 p-2.5 font-mono text-[11px] leading-relaxed text-foreground-alt",
-                                                                code { "{def}" }
-                                                            }
-                                                        }
+                                            }
+                                        }
+                                        div { class: "hidden md:block", "aria-hidden": "true" }
+
+                                        // Description
+                                        dt {
+                                            class: "font-medium text-muted-foreground md:px-4 md:py-0.5",
+                                            "Description"
+                                        }
+                                        dd {
+                                            class: "min-w-0 leading-relaxed text-foreground-alt md:px-4 md:py-0.5",
+                                            "{prop.description}"
+                                        }
+                                        div { class: "hidden md:block", "aria-hidden": "true" }
+
+                                        // Type
+                                        dt {
+                                            class: "font-medium text-muted-foreground md:px-4 md:py-0.5",
+                                            "Type"
+                                        }
+                                        dd {
+                                            class: "min-w-0 space-y-2 md:px-4 md:py-0.5",
+                                            if let Some(ref hl_full) = highlighted_type_full {
+                                                pre {
+                                                    class: "whitespace-pre-wrap break-words rounded border border-border-card bg-background-alt px-2.5 py-1.5 font-mono text-[11px] leading-relaxed text-foreground",
+                                                    code {
+                                                        dangerous_inner_html: "{hl_full}",
+                                                    }
+                                                }
+                                            }
+                                            if let Some(ref hl_def) = highlighted_type_def {
+                                                pre {
+                                                    class: "code-block-scroll overflow-x-auto overscroll-x-contain rounded border border-border-card bg-muted/60 px-2.5 py-2 font-mono text-[11px] leading-relaxed text-foreground-alt",
+                                                    code {
+                                                        dangerous_inner_html: "{hl_def}",
                                                     }
                                                 }
                                             }
                                         }
-                                        {()}
-                                    }
-                                }
-                                td {
-                                    class: "px-4 py-3 align-top text-xs leading-relaxed text-foreground-alt",
-                                    p { "{prop.description}" }
-                                    if prop.required {
-                                        div {
-                                            class: "mt-1.5",
-                                            span {
-                                                class: "inline-flex items-center rounded bg-destructive/10 px-1.5 py-0.5 font-mono text-[11px] font-medium text-destructive",
-                                                "Required"
+                                        div { class: "hidden md:block", "aria-hidden": "true" }
+
+                                        // Default (when present)
+                                        if let Some(ref hl_default) = highlighted_default {
+                                            dt {
+                                                class: "font-medium text-muted-foreground md:px-4 md:py-0.5",
+                                                "Default"
                                             }
-                                        }
-                                    } else if let Some(default_val) = prop.default {
-                                        div {
-                                            class: "mt-1.5 flex items-center gap-1.5 text-[11px] text-muted-foreground",
-                                            span { "Default:" }
-                                            code {
-                                                class: "rounded bg-muted/60 px-1.5 py-0.5 font-mono text-[11px] text-foreground-alt",
-                                                "{default_val}"
+                                            dd {
+                                                class: "min-w-0 md:px-4 md:py-0.5",
+                                                pre {
+                                                    class: "whitespace-pre-wrap break-words rounded border border-border-card bg-background-alt px-2.5 py-1.5 font-mono text-[11px] leading-relaxed text-foreground",
+                                                    code {
+                                                        dangerous_inner_html: "{hl_default}",
+                                                    }
+                                                }
                                             }
+                                            div { class: "hidden md:block", "aria-hidden": "true" }
                                         }
                                     }
                                 }
@@ -110,24 +308,6 @@ fn render_props_table(part_name: &'static str, rows: &'static [PropDoc]) -> Elem
                         }
                     }
                 }
-            }
-        }
-    }
-}
-
-/// Scannable 3-column Props reference table (`Prop` | `Type` | `Description`) with
-/// expandable type-definition popovers and a concise Common Props note.
-#[component]
-pub fn PropsTable(props: PropsTableProps) -> Element {
-    let part_name = props.part_name;
-    let all_props = props.props;
-    let is_fragment = is_fragment_part(part_name);
-
-    rsx! {
-        if !all_props.is_empty() {
-            div {
-                class: "my-4 overflow-x-auto overscroll-x-contain rounded-card-sm border border-border-card",
-                {render_props_table(part_name, all_props)}
             }
         }
         if is_fragment {
@@ -185,7 +365,7 @@ pub fn DataAttributesTable(attrs: &'static [DataAttrDoc]) -> Element {
                 thead {
                     class: "border-b border-border-card bg-muted/50",
                     tr {
-                        th { class: "w-[34%] px-4 py-2.5 text-xs font-semibold tracking-wide text-foreground uppercase", "Data attribute" }
+                        th { class: "w-[34%] px-4 py-2.5 text-xs font-semibold tracking-wide text-foreground uppercase md:w-[30.3%]", "Data attribute" }
                         th { class: "w-[26%] px-4 py-2.5 text-xs font-semibold tracking-wide text-foreground uppercase", "Values" }
                         th { class: "px-4 py-2.5 text-xs font-semibold tracking-wide text-foreground uppercase", "Description" }
                     }
@@ -233,7 +413,7 @@ pub fn CssVariablesTable(vars: &'static [CssVarDoc]) -> Element {
                 thead {
                     class: "border-b border-border-card bg-muted/50",
                     tr {
-                        th { class: "w-[42%] px-4 py-2.5 text-xs font-semibold tracking-wide text-foreground uppercase", "CSS Variable" }
+                        th { class: "w-[42%] px-4 py-2.5 text-xs font-semibold tracking-wide text-foreground uppercase md:w-[30.3%]", "CSS Variable" }
                         th { class: "px-4 py-2.5 text-xs font-semibold tracking-wide text-foreground uppercase", "Description" }
                     }
                 }
@@ -273,7 +453,7 @@ pub fn KeyboardTable(keys: &'static [KeyboardDoc]) -> Element {
                 thead {
                     class: "border-b border-border-card bg-muted/50",
                     tr {
-                        th { class: "w-[32%] px-4 py-2.5 text-xs font-semibold tracking-wide text-foreground uppercase", "Key" }
+                        th { class: "w-[32%] px-4 py-2.5 text-xs font-semibold tracking-wide text-foreground uppercase md:w-[30.3%]", "Key" }
                         th { class: "px-4 py-2.5 text-xs font-semibold tracking-wide text-foreground uppercase", "Description" }
                     }
                 }
@@ -298,5 +478,156 @@ pub fn KeyboardTable(keys: &'static [KeyboardDoc]) -> Element {
                 }
             }
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{format_collapsed_type, format_expanded_type};
+
+    #[test]
+    fn format_collapsed_type_leaves_non_closure_values_unchanged() {
+        assert_eq!(format_collapsed_type("f64"), "f64");
+        assert_eq!(format_collapsed_type("Option<String>"), "Option<String>");
+        assert_eq!(format_collapsed_type("Popover::Side"), "Popover::Side");
+        assert_eq!(format_collapsed_type("OtpField::Pattern"), "OtpField::Pattern");
+    }
+
+    #[test]
+    fn format_collapsed_and_expanded_event_handlers() {
+        assert_eq!(format_collapsed_type("EventHandler<bool>"), "FnMut(bool)");
+        assert_eq!(
+            format_expanded_type("Option<EventHandler<bool>>"),
+            "FnMut(bool)"
+        );
+
+        assert_eq!(format_collapsed_type("EventHandler<()>"), "FnMut(())");
+        assert_eq!(
+            format_expanded_type("Option<EventHandler<()>>"),
+            "FnMut(())"
+        );
+
+        assert_eq!(
+            format_collapsed_type("EventHandler<(Option<String>, Combobox::HighlightDetails)>"),
+            "FnMut((Option<String>, Combobox::HighlightDetails))"
+        );
+        assert_eq!(
+            format_expanded_type(
+                "Option<EventHandler<(Option<String>, Combobox::HighlightDetails)>>"
+            ),
+            "FnMut((Option<String>, Combobox::HighlightDetails))"
+        );
+
+        assert_eq!(
+            format_collapsed_type("EventHandler<Carousel::Api>"),
+            "FnMut(Carousel::Api)"
+        );
+        assert_eq!(
+            format_expanded_type("Option<EventHandler<monoxus::Carousel::Api>>"),
+            "FnMut(monoxus::Carousel::Api)"
+        );
+    }
+
+    #[test]
+    fn format_collapsed_and_expanded_callbacks() {
+        // Unit return and single-arg Callback
+        assert_eq!(format_collapsed_type("Callback<String, ()>"), "FnMut(String)");
+        assert_eq!(
+            format_expanded_type("Option<Callback<String, ()>>"),
+            "FnMut(String)"
+        );
+        assert_eq!(format_collapsed_type("Callback<String>"), "FnMut(String)");
+        assert_eq!(
+            format_expanded_type("Option<Callback<String>>"),
+            "FnMut(String)"
+        );
+
+        // Non-unit return and tuple args
+        assert_eq!(
+            format_collapsed_type("Callback<(f64, f64), String>"),
+            "FnMut((f64, f64)) -> String"
+        );
+        assert_eq!(
+            format_expanded_type("Option<Callback<(f64, f64), String>>"),
+            "FnMut((f64, f64)) -> String"
+        );
+
+        // Nested generics inside tuple args
+        assert_eq!(
+            format_collapsed_type("Callback<(Option<String>, Option<f64>), Element>"),
+            "FnMut((Option<String>, Option<f64>)) -> Element"
+        );
+        assert_eq!(
+            format_expanded_type("Option<Callback<(Option<String>, Option<f64>), Element>>"),
+            "FnMut((Option<String>, Option<f64>)) -> Element"
+        );
+
+        // Required non-Option Callback (FieldValidity.render)
+        assert_eq!(
+            format_collapsed_type("Callback<Field::ValidityData, Element>"),
+            "FnMut(Field::ValidityData) -> Element"
+        );
+        assert_eq!(
+            format_expanded_type("Callback<monoxus::Field::ValidityData, Element>"),
+            "FnMut(monoxus::Field::ValidityData) -> Element"
+        );
+    }
+
+    #[test]
+    fn format_collapsed_and_expanded_special_closure_aliases() {
+        assert_eq!(
+            format_collapsed_type("Button::AsyncAction"),
+            "FnMut(MouseEvent) -> Future | FnMut() -> Future"
+        );
+        assert_eq!(
+            format_expanded_type("Option<monoxus::Button::AsyncAction>"),
+            "FnMut(MouseEvent) -> impl Future<Output = ()> | FnMut() -> impl Future<Output = ()>"
+        );
+
+        assert_eq!(
+            format_collapsed_type("Command::FilterCallback"),
+            "FnMut((String, String, Vec<String>)) -> f64"
+        );
+        assert_eq!(
+            format_expanded_type("Option<Callback<(String, String, Vec<String>), f64>>"),
+            "FnMut((String, String, Vec<String>)) -> f64"
+        );
+    }
+
+    #[test]
+    fn format_expanded_type_leaves_plain_and_non_option_wrapper_unchanged() {
+        assert_eq!(format_expanded_type("f64"), "f64");
+        assert_eq!(
+            format_expanded_type("monoxus::Popover::ModalProp (bool | Popover::ModalMode)"),
+            "monoxus::Popover::ModalProp (bool | Popover::ModalMode)"
+        );
+    }
+
+    #[test]
+    fn format_expanded_type_expands_simple_option() {
+        assert_eq!(format_expanded_type("Option<f64>"), "f64 | Option<f64>");
+    }
+
+    #[test]
+    fn format_expanded_type_preserves_trailing_variant_list_once() {
+        assert_eq!(
+            format_expanded_type(
+                "Option<monoxus::Slider::ThumbCollisionBehavior> (Push | Swap | None)"
+            ),
+            "monoxus::Slider::ThumbCollisionBehavior | Option<monoxus::Slider::ThumbCollisionBehavior> (Push | Swap | None)"
+        );
+    }
+
+    #[test]
+    fn format_expanded_type_handles_nested_option() {
+        assert_eq!(
+            format_expanded_type("Option<Option<String>>"),
+            "Option<String> | Option<Option<String>>"
+        );
+    }
+
+    #[test]
+    fn format_expanded_type_falls_back_on_unbalanced_angle_brackets() {
+        assert_eq!(format_expanded_type("Option<Broken"), "Option<Broken");
     }
 }

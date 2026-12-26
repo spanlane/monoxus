@@ -1,8 +1,5 @@
 use dioxus::prelude::*;
-use monoxus::foundation::shared::Orientation;
-use monoxus::scroll_area::{
-    ScrollAreaRoot, ScrollAreaScrollbar, ScrollAreaThumb, ScrollAreaType, ScrollAreaViewport,
-};
+use monoxus::ScrollArea;
 
 use crate::docs_data::sidebar_groups;
 use crate::routes::Route;
@@ -14,17 +11,19 @@ pub fn SidebarNav() -> Element {
         aside {
             aria_label: "Documentation navigation",
             class: "sticky top-[71px] hidden h-[calc(100vh-71px)] w-[240px] shrink-0 self-start lg:block",
-            ScrollAreaRoot {
-                r#type: ScrollAreaType::Hover,
+            ScrollArea {
+                r#type: ScrollArea::Type::Hover,
                 class: "h-full w-full overflow-hidden border-r border-border-card pr-3",
-                ScrollAreaViewport {
+                ScrollArea::Viewport {
                     class: "h-full w-full overscroll-contain px-1 py-6 focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-foreground",
-                    SidebarNavList {}
+                    ScrollArea::Content {
+                        SidebarNavList {}
+                    }
                 }
-                ScrollAreaScrollbar {
-                    orientation: Orientation::Vertical,
+                ScrollArea::Scrollbar {
+                    orientation: ScrollArea::Orientation::Vertical,
                     class: "flex w-2 touch-none select-none p-0.5 opacity-0 transition-opacity duration-150 data-[state=visible]:opacity-100",
-                    ScrollAreaThumb {
+                    ScrollArea::Thumb {
                         class: "relative flex-1 rounded-full bg-dark-10 hover:bg-dark-40",
                     }
                 }

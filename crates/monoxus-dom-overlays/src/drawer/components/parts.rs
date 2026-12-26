@@ -239,11 +239,21 @@ pub fn DrawerTrigger(props: DrawerTriggerProps) -> Element {
                     if h.is_opened_by_trigger(&trig_id_for_click) {
                         h.close();
                     } else {
+                        if let Some(ref rt) = runtime_for_click
+                            && !rt.is_open()
+                        {
+                            rt.mark_trigger_open();
+                        }
                         h.activate_trigger(&trig_id_for_click, true);
                     }
                 } else if let (Some(open_ctl), Some(open_sig)) = (open_ctl_opt, open_sig_opt) {
                     let currently_open = open_sig.try_peek().map(|v| *v).unwrap_or(false);
                     let next_open = !currently_open;
+                    if next_open
+                        && let Some(ref rt) = runtime_for_click
+                    {
+                        rt.mark_trigger_open();
+                    }
                     let reason = if next_open {
                         ChangeReason::Open
                     } else {
@@ -562,45 +572,6 @@ pub fn DrawerBackdrop(props: DrawerBackdropProps) -> Element {
         props.attributes,
         props.children,
         false,
-    )
-}
-
-#[derive(Clone, PartialEq, Props)]
-pub struct DrawerOverlayProps {
-    #[props(default, into)]
-    pub id: Option<String>,
-    #[props(default, into)]
-    pub class: Option<String>,
-    #[props(default, into)]
-    pub style: Option<String>,
-    #[props(default = false)]
-    pub force_mount: bool,
-    #[props(default = false)]
-    pub keep_mounted: bool,
-    #[props(default = false)]
-    pub force_render: bool,
-    #[props(default)]
-    pub child: Option<Callback<Vec<Attribute>, Element>>,
-    #[props(extends = GlobalAttributes)]
-    pub attributes: Vec<Attribute>,
-    #[props(default)]
-    pub children: Option<Element>,
-}
-
-/// Compat alias wrapping [`DrawerBackdrop`] while preserving `data-overlay="true"`.
-#[component]
-pub fn DrawerOverlay(props: DrawerOverlayProps) -> Element {
-    render_backdrop_surface(
-        props.id,
-        props.class,
-        props.style,
-        props.force_mount,
-        props.keep_mounted,
-        props.force_render,
-        props.child,
-        props.attributes,
-        props.children,
-        true,
     )
 }
 

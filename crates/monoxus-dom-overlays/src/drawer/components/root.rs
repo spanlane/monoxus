@@ -16,14 +16,12 @@ use ui_sdk::{
     kernel::{ChangeContext, ChangeEvent, ChangeReason, ChangeSource},
 };
 
-use crate::compat::drawer::push_drawer_progress_var;
 use monoxus_dom_foundation::{
     agent::{
         ActionDispatcher, DispatchExecResult, SnapshotReader, SurfaceMetaDefaults,
         current_change_context, use_agent_surface,
     },
     foundation::{
-        compose::{collect_user_attrs, merge_props, push_attr_opt},
         overlay::{AnyDrawerHandle, DrawerHandleProp, use_overlay_handle_version},
         shared::{Direction, ScopeHandle, use_direction_context, use_stable_id},
         state::{
@@ -71,18 +69,28 @@ fn use_drawer_handle_attachment(
         }
         if let Some(ref next_h) = handle {
             let open_sig_cb = open_signal;
+            let open_sig_for_setter = open_signal;
             let open_ctl_cb = open_ctl;
             let runtime_sig_cb = runtime_sig;
+            let handle_for_setter = next_h.clone();
             next_h.attach_root(
                 root_id.clone(),
                 Rc::new(move || open_sig_cb.try_peek().map(|v| *v).unwrap_or(false)),
                 Rc::new(move |next: bool| {
+                    let already_open = open_sig_for_setter.try_peek().map(|v| *v).unwrap_or(false);
                     if let Ok(rt) = runtime_sig_cb.try_peek() {
                         rt.clear_pointer_dismiss();
+                        if next && handle_for_setter.take_pending_trigger_open() {
+                            rt.mark_trigger_open();
+                        }
                     }
                     let ctx =
                         ChangeContext::new(ChangeReason::Programmatic, ChangeSource::Programmatic);
-                    open_ctl_cb.set_with_context(next, ctx);
+                    if next && already_open {
+                        open_ctl_cb.set_by_with_context(next, ctx, |_, _| false);
+                    } else {
+                        open_ctl_cb.set_with_context(next, ctx);
+                    }
                 }),
             );
             next_h.set_root_popup_id(&root_id, runtime.registered_popup_id_peek());
@@ -122,6 +130,9 @@ fn use_drawer_handle_attachment(
     }
 
     if let Some(ref h) = handle {
+        if h.take_pending_trigger_open() {
+            runtime.mark_trigger_open();
+        }
         h.sync_open_state_for_root(&root_id, is_open);
         if let Some(active_tid) = h.active_trigger_id() {
             runtime.register_trigger_id(&active_tid);
@@ -633,179 +644,5 @@ pub fn DrawerRoot(props: DrawerRootProps) -> Element {
 
     rsx! {
         {children}
-    }
-}
-
-#[derive(Clone, PartialEq, Props)]
-pub struct DrawerNestedRootProps {
-    #[props(default, into)]
-    pub id: Option<String>,
-    #[props(default)]
-    pub open: Option<bool>,
-    #[props(default = false)]
-    pub default_open: bool,
-    #[props(default)]
-    pub on_open_change: Option<EventHandler<bool>>,
-    #[props(default)]
-    pub on_open_change_details: Option<EventHandler<ChangeEvent<bool>>>,
-    #[props(default)]
-    pub on_open_change_complete: Option<EventHandler<bool>>,
-    #[props(default)]
-    pub on_dismiss_attempt: Option<EventHandler<()>>,
-    #[props(default)]
-    pub swipe_direction: Option<DrawerSwipeDirection>,
-    #[props(default)]
-    pub direction: Option<DrawerDirection>,
-    #[props(default)]
-    pub dir: Option<Direction>,
-    #[props(default)]
-    pub snap_points: Vec<DrawerSnapPoint>,
-    #[props(default)]
-    pub snap_point: Option<DrawerSnapPoint>,
-    #[props(default)]
-    pub active_snap_point: Option<DrawerSnapPoint>,
-    #[props(default)]
-    pub default_snap_point: Option<DrawerSnapPoint>,
-    #[props(default = false)]
-    pub snap_to_sequential_points: bool,
-    #[props(default)]
-    pub on_snap_point_change: Option<EventHandler<Option<DrawerSnapPoint>>>,
-    #[props(default)]
-    pub on_snap_point_change_details: Option<EventHandler<ChangeEvent<Option<DrawerSnapPoint>>>>,
-    #[props(default)]
-    pub modal_above: Option<DrawerSnapPoint>,
-    #[props(default = true)]
-    pub dismissible: bool,
-    #[props(default = false)]
-    pub disable_pointer_dismissal: bool,
-    #[props(default, into)]
-    pub modal: DrawerMode,
-    #[props(default)]
-    pub initial_focus: Option<DrawerOpenFocusPolicy>,
-    #[props(default)]
-    pub final_focus: Option<DrawerCloseFocusPolicy>,
-    #[props(default = false)]
-    pub should_scale_background: bool,
-    #[props(default)]
-    pub physics: Option<DrawerDragPhysics>,
-    #[props(default, into)]
-    pub handle: DrawerHandleProp,
-    #[props(default, into)]
-    pub trigger_id: Option<String>,
-    #[props(default, into)]
-    pub default_trigger_id: Option<String>,
-    #[props(default)]
-    pub agent: Option<AgentHints>,
-    pub children: Element,
-}
-
-#[component]
-pub fn DrawerNestedRoot(props: DrawerNestedRootProps) -> Element {
-    rsx! {
-        DrawerRoot {
-            id: props.id,
-            open: props.open,
-            default_open: props.default_open,
-            on_open_change: props.on_open_change,
-            on_open_change_details: props.on_open_change_details,
-            on_open_change_complete: props.on_open_change_complete,
-            on_dismiss_attempt: props.on_dismiss_attempt,
-            swipe_direction: props.swipe_direction,
-            direction: props.direction,
-            dir: props.dir,
-            snap_points: props.snap_points,
-            snap_point: props.snap_point,
-            active_snap_point: props.active_snap_point,
-            default_snap_point: props.default_snap_point,
-            snap_to_sequential_points: props.snap_to_sequential_points,
-            on_snap_point_change: props.on_snap_point_change,
-            on_snap_point_change_details: props.on_snap_point_change_details,
-            modal_above: props.modal_above,
-            dismissible: props.dismissible,
-            disable_pointer_dismissal: props.disable_pointer_dismissal,
-            modal: props.modal,
-            initial_focus: props.initial_focus,
-            final_focus: props.final_focus,
-            should_scale_background: props.should_scale_background,
-            nested: true,
-            physics: props.physics,
-            handle: props.handle,
-            trigger_id: props.trigger_id,
-            default_trigger_id: props.default_trigger_id,
-            agent: props.agent,
-            {props.children}
-        }
-    }
-}
-
-#[derive(Clone, PartialEq, Props)]
-pub struct DrawerOutletProps {
-    #[props(default, into)]
-    pub id: Option<String>,
-    #[props(default, into)]
-    pub class: Option<String>,
-    #[props(default, into)]
-    pub style: Option<String>,
-    #[props(default)]
-    pub child: Option<Callback<Vec<Attribute>, Element>>,
-    #[props(extends = GlobalAttributes)]
-    pub attributes: Vec<Attribute>,
-    #[props(default)]
-    pub children: Element,
-}
-
-/// Compat background content wrapper that projects `--drawer-progress`, `--drawer-expand`,
-/// and a background scale transform when `should_scale_background = true` and the drawer is open.
-#[component]
-pub fn DrawerOutlet(props: DrawerOutletProps) -> Element {
-    let DrawerOutletProps {
-        id,
-        class,
-        style,
-        child,
-        attributes,
-        children,
-    } = props;
-
-    let ctx = use_context::<DrawerContext>();
-    let runtime = ctx.runtime.read().clone();
-    let outlet = runtime.outlet_attrs();
-    let outlet_id = id.unwrap_or_else(|| outlet.id().to_string());
-
-    let mut style_parts = Vec::with_capacity(4);
-    push_drawer_progress_var(&mut style_parts, outlet.progress());
-    style_parts.push(format!("--drawer-expand: {:.4};", outlet.expand()));
-    if outlet.should_scale_background() && runtime.is_open() {
-        let scale = (1.0 - 0.04 * outlet.progress()).clamp(0.92, 1.0);
-        style_parts.push(format!(
-            "transform: scale({scale:.4}); transform-origin: top center;"
-        ));
-    }
-    let base_style = style_parts.join(" ");
-
-    let mut base = Vec::with_capacity(8);
-    base.push(Attribute::new("id", outlet_id, None, false));
-    base.push(Attribute::new("style", base_style, None, false));
-    base.push(Attribute::new(
-        "data-state",
-        outlet.data_state().as_str(),
-        None,
-        false,
-    ));
-    push_attr_opt(&mut base, "data-open", outlet.data_open());
-    push_attr_opt(&mut base, "data-nested-open", outlet.data_nested_open());
-
-    let user = collect_user_attrs(class, style, attributes);
-    let merged = merge_props(base, user);
-
-    if let Some(child) = child {
-        return child.call(merged);
-    }
-
-    rsx! {
-        div {
-            ..merged,
-            {children}
-        }
     }
 }

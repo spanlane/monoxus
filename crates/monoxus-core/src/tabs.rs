@@ -2,8 +2,10 @@ use std::rc::Rc;
 
 use dioxus::prelude::*;
 use ui_sdk::kernel::{ChangeContext, ChangeReason, ChangeSource};
-use ui_sdk::tabs::{
-    Tabs, TabsContentAttributes, TabsListAttributes, TabsRootAttributes, TabsTriggerAttributes,
+pub use ui_sdk::tabs::{
+    Tabs, TabsActivationDirection, TabsActivationMode, TabsContentAttributes,
+    TabsIndicatorAttributes, TabsIndicatorMetrics, TabsListAttributes, TabsRootAttributes,
+    TabsTriggerAttributes, compute_tabs_activation_direction, resolve_tabs_activation_mode,
 };
 
 use crate::foundation::{
@@ -20,6 +22,12 @@ pub struct TabsRuntimeState {
     pub roving: RovingFocusRuntime,
     pub content_ids: Signal<Vec<(String, String)>>,
     pub mounted_content_ids: Signal<Vec<String>>,
+    pub activation_direction: Signal<TabsActivationDirection>,
+    pub list_dom_id: Signal<String>,
+    pub panel_order: Signal<Vec<String>>,
+    pub activate_on_focus: Signal<Option<bool>>,
+    pub root_activation_mode: Signal<Option<TabsActivationMode>>,
+    pub indicator_revision: Signal<u64>,
 }
 
 #[derive(Clone, PartialEq)]
@@ -27,6 +35,7 @@ pub struct TabsRuntime {
     tabs: Signal<Tabs>,
     value_ctl: Option<ControllableSignal<String>>,
     on_value_change: CopyValue<Option<TabsValueChangeHandler>>,
+    last_direction_transition: CopyValue<Option<(String, String)>>,
     state: TabsRuntimeState,
     host: HostHandle,
 }
@@ -63,36 +72,54 @@ where
     roving.set_config(synced_cfg);
     roving.set_root_dom_id(tabs.relationships().root_id());
 
+    let initial_list_id = tabs.relationships().list_id().to_owned();
+    let initial_mode = Some(tabs.activation_mode());
     let state = TabsRuntimeState {
         active_value: use_signal(|| incoming_active.clone()),
         roving,
         content_ids: use_signal(Vec::new),
         mounted_content_ids: use_signal(Vec::new),
+        activation_direction: use_signal(|| TabsActivationDirection::None),
+        list_dom_id: use_signal(|| initial_list_id),
+        panel_order: use_signal(Vec::new),
+        activate_on_focus: use_signal(|| None),
+        root_activation_mode: use_signal(|| initial_mode),
+        indicator_revision: use_signal(|| 0_u64),
     };
+    let last_direction_transition = use_hook(|| CopyValue::new(Option::<(String, String)>::None));
 
     let mut tabs_sig = use_signal(|| tabs.clone());
     sync_signal(&mut tabs_sig, tabs);
 
-    let mut prev_incoming_active = use_hook(|| CopyValue::new(incoming_active.clone()));
-    if prev_incoming_active
-        .try_read()
-        .is_ok_and(|prev| *prev != incoming_active)
-    {
-        prev_incoming_active.set(incoming_active.clone());
-        let mut active = state.active_value;
-        sync_signal(&mut active, incoming_active);
-        if incoming_tab_stop.is_some() {
-            state.roving.set_current_tab_stop(incoming_tab_stop);
-        }
-    }
-
-    TabsRuntime {
+    let rt = TabsRuntime {
         tabs: tabs_sig,
         value_ctl: None,
         on_value_change: on_value_change_slot,
+        last_direction_transition,
         state,
         host,
+    };
+
+    let mut prev_incoming_active = use_hook(|| CopyValue::new(incoming_active.clone()));
+    if let Ok(prev) = prev_incoming_active.try_read().map(|p| p.clone())
+        && prev != incoming_active
+    {
+        prev_incoming_active.set(incoming_active.clone());
+        let already_computed = rt
+            .last_direction_transition
+            .try_read()
+            .is_ok_and(|g| g.as_ref().is_some_and(|(a, b)| a == &prev && b == &incoming_active));
+        if !already_computed {
+            rt.update_activation_direction(&prev, &incoming_active);
+        }
+        let mut active = rt.state.active_value;
+        sync_signal(&mut active, incoming_active);
+        if incoming_tab_stop.is_some() {
+            rt.state.roving.set_current_tab_stop(incoming_tab_stop);
+        }
     }
+
+    rt
 }
 
 pub fn use_tabs_runtime<F>(tabs: Tabs, on_value_change: Option<F>) -> TabsRuntime
@@ -130,34 +157,52 @@ pub fn use_tabs_runtime_controllable_with_host(
     roving.set_config(synced_cfg);
     roving.set_root_dom_id(root_dom_id);
 
-    let mut prev_incoming_active = use_hook(|| CopyValue::new(incoming_active.clone()));
-    if prev_incoming_active
-        .try_read()
-        .is_ok_and(|prev| *prev != incoming_active)
-    {
-        prev_incoming_active.set(incoming_active);
-        if incoming_tab_stop.is_some() {
-            roving.set_current_tab_stop(incoming_tab_stop);
-        }
-    }
-
+    let initial_list_id = tabs.relationships().list_id().to_owned();
+    let initial_mode = Some(tabs.activation_mode());
     let state = TabsRuntimeState {
         active_value: value_ctl.signal(),
         roving,
         content_ids: use_signal(Vec::new),
         mounted_content_ids: use_signal(Vec::new),
+        activation_direction: use_signal(|| TabsActivationDirection::None),
+        list_dom_id: use_signal(|| initial_list_id),
+        panel_order: use_signal(Vec::new),
+        activate_on_focus: use_signal(|| None),
+        root_activation_mode: use_signal(|| initial_mode),
+        indicator_revision: use_signal(|| 0_u64),
     };
+    let last_direction_transition = use_hook(|| CopyValue::new(Option::<(String, String)>::None));
 
     let mut tabs_sig = use_signal(|| tabs.clone());
     sync_signal(&mut tabs_sig, tabs);
 
-    TabsRuntime {
+    let rt = TabsRuntime {
         tabs: tabs_sig,
         value_ctl: Some(value_ctl),
         on_value_change: on_value_change_slot,
+        last_direction_transition,
         state,
         host,
+    };
+
+    let mut prev_incoming_active = use_hook(|| CopyValue::new(incoming_active.clone()));
+    if let Ok(prev) = prev_incoming_active.try_read().map(|p| p.clone())
+        && prev != incoming_active
+    {
+        prev_incoming_active.set(incoming_active.clone());
+        let already_computed = rt
+            .last_direction_transition
+            .try_read()
+            .is_ok_and(|g| g.as_ref().is_some_and(|(a, b)| a == &prev && b == &incoming_active));
+        if !already_computed {
+            rt.update_activation_direction(&prev, &incoming_active);
+        }
+        if incoming_tab_stop.is_some() {
+            rt.state.roving.set_current_tab_stop(incoming_tab_stop);
+        }
     }
+
+    rt
 }
 
 impl TabsRuntime {
@@ -170,11 +215,200 @@ impl TabsRuntime {
         updated.select_tab(self.state.active_value.read().clone());
         updated.set_tab_stop(self.current_tab_stop());
         let loop_focus = self.state.roving.config.read().loop_focus;
-        updated.with_loop_focus(loop_focus)
+        updated
+            .with_loop_focus(loop_focus)
+            .with_activation_mode(self.effective_activation_mode())
+            .with_activation_direction(self.activation_direction())
     }
 
     pub fn set_loop_focus(&self, loop_focus: bool) {
-        self.state.roving.set_loop_focus(loop_focus);
+        if self.state.roving.config.peek().loop_focus != loop_focus {
+            self.state.roving.set_loop_focus(loop_focus);
+        }
+    }
+
+    pub fn set_root_activation_mode(&self, mode: Option<TabsActivationMode>) {
+        if self
+            .state
+            .root_activation_mode
+            .try_peek()
+            .is_ok_and(|cur| *cur != mode)
+        {
+            let mut sig = self.state.root_activation_mode;
+            let _ = sig.try_write().map(|mut w| *w = mode);
+        }
+    }
+
+    pub fn set_activate_on_focus(&self, activate_on_focus: Option<bool>) {
+        if self
+            .state
+            .activate_on_focus
+            .try_peek()
+            .is_ok_and(|cur| *cur != activate_on_focus)
+        {
+            let mut sig = self.state.activate_on_focus;
+            let _ = sig.try_write().map(|mut w| *w = activate_on_focus);
+        }
+    }
+
+    pub fn effective_activation_mode(&self) -> TabsActivationMode {
+        resolve_tabs_activation_mode(
+            *self.state.activate_on_focus.read(),
+            *self.state.root_activation_mode.read(),
+        )
+    }
+
+    pub fn effective_activation_mode_peek(&self) -> TabsActivationMode {
+        resolve_tabs_activation_mode(
+            self.state
+                .activate_on_focus
+                .try_peek()
+                .map(|v| *v)
+                .unwrap_or(None),
+            self.state
+                .root_activation_mode
+                .try_peek()
+                .map(|v| *v)
+                .unwrap_or(None),
+        )
+    }
+
+    pub fn activation_direction(&self) -> TabsActivationDirection {
+        *self.state.activation_direction.read()
+    }
+
+    pub fn set_list_dom_id(&self, id: &str) {
+        if self
+            .state
+            .list_dom_id
+            .try_peek()
+            .is_ok_and(|cur| cur.as_str() != id)
+        {
+            let mut sig = self.state.list_dom_id;
+            let _ = sig.try_write().map(|mut w| *w = id.to_string());
+        }
+    }
+
+    pub fn list_dom_id(&self) -> String {
+        self.state.list_dom_id.read().clone()
+    }
+
+    pub fn list_dom_id_peek(&self) -> String {
+        self.state
+            .list_dom_id
+            .try_peek()
+            .map(|v| v.clone())
+            .unwrap_or_default()
+    }
+
+    pub fn indicator_revision(&self) -> u64 {
+        *self.state.indicator_revision.read()
+    }
+
+    pub fn bump_indicator_revision(&self) {
+        let mut sig = self.state.indicator_revision;
+        let _ = sig.try_write().map(|mut w| *w = w.wrapping_add(1));
+    }
+
+    pub fn register_panel_order(&self, value: &str) -> usize {
+        if let Ok(list) = self.state.panel_order.try_peek()
+            && let Some(pos) = list.iter().position(|v| v == value)
+        {
+            return pos;
+        }
+        let mut sig = self.state.panel_order;
+        if let Ok(mut list) = sig.try_write() {
+            if let Some(pos) = list.iter().position(|v| v == value) {
+                return pos;
+            }
+            list.push(value.to_string());
+            return list.len() - 1;
+        }
+        0
+    }
+
+    pub fn unregister_panel_order(&self, value: &str) {
+        if !self
+            .state
+            .panel_order
+            .try_peek()
+            .is_ok_and(|list| list.iter().any(|v| v == value))
+        {
+            return;
+        }
+        let mut sig = self.state.panel_order;
+        if let Ok(mut list) = sig.try_write() {
+            list.retain(|v| v != value);
+        }
+    }
+
+    pub fn panel_index(&self, value: &str) -> Option<usize> {
+        self.state
+            .panel_order
+            .read()
+            .iter()
+            .position(|v| v == value)
+    }
+
+    pub fn update_activation_direction(&self, prev: &str, next: &str) {
+        self.update_activation_direction_with_edges(prev, next, None, None);
+    }
+
+    pub fn update_activation_direction_with_edges(
+        &self,
+        prev: &str,
+        next: &str,
+        prev_edge: Option<f64>,
+        next_edge: Option<f64>,
+    ) {
+        let dir_val = if prev.is_empty() || next.is_empty() || prev == next {
+            TabsActivationDirection::None
+        } else {
+            let tabs = self.tabs.peek();
+            let orientation = tabs.orientation();
+            let dir = tabs.dir();
+            drop(tabs);
+            let (prev_idx, next_idx) = self
+                .state
+                .roving
+                .registry
+                .try_peek()
+                .map(|reg| {
+                    let mut p = None;
+                    let mut n = None;
+                    for (idx, entry) in reg.iter().enumerate() {
+                        if entry.key() == prev {
+                            p = Some(idx);
+                        }
+                        if entry.key() == next {
+                            n = Some(idx);
+                        }
+                    }
+                    (p, n)
+                })
+                .unwrap_or((None, None));
+            compute_tabs_activation_direction(
+                orientation,
+                dir,
+                prev_edge,
+                next_edge,
+                prev_idx,
+                next_idx,
+            )
+        };
+        let mut trans_slot = self.last_direction_transition;
+        let _ = trans_slot
+            .try_write()
+            .map(|mut w| *w = Some((prev.to_string(), next.to_string())));
+        if self
+            .state
+            .activation_direction
+            .try_peek()
+            .is_ok_and(|cur| *cur != dir_val)
+        {
+            let mut sig = self.state.activation_direction;
+            let _ = sig.try_write().map(|mut w| *w = dir_val);
+        }
     }
 
     pub fn set_tab_stop(&self, value: &str) {
@@ -245,7 +479,18 @@ impl TabsRuntime {
     }
 
     pub fn trigger(&self, value: &str, disabled: bool) -> TabsTriggerAttributes {
-        let mut attrs = self.tabs().trigger(value, disabled);
+        self.trigger_with_native_button(value, disabled, true)
+    }
+
+    pub fn trigger_with_native_button(
+        &self,
+        value: &str,
+        disabled: bool,
+        native_button: bool,
+    ) -> TabsTriggerAttributes {
+        let mut attrs = self
+            .tabs()
+            .trigger_with_native_button(value, disabled, native_button);
         attrs.id = self.trigger_element_id(value);
         if !self.state.roving.registry.read().is_empty() {
             let active = self.state.active_value.read().clone();
@@ -267,6 +512,10 @@ impl TabsRuntime {
             attrs.aria_controls = None;
         }
         attrs
+    }
+
+    pub fn indicator(&self, metrics: Option<TabsIndicatorMetrics>) -> TabsIndicatorAttributes {
+        self.tabs().indicator(metrics)
     }
 
     pub fn register_content_mounted(&self, value: &str) {
@@ -320,6 +569,7 @@ impl TabsRuntime {
         let mut attrs = self.tabs().content(value);
         attrs.id = self.content_element_id(value);
         attrs.aria_labelledby = self.trigger_element_id(value);
+        attrs.data_index = self.panel_index(value);
         attrs
     }
 
@@ -331,6 +581,16 @@ impl TabsRuntime {
     }
 
     pub fn select_tab_with_context(&self, value: &str, ctx: ChangeContext) -> ChangeOutcome {
+        self.select_tab_with_context_and_edges(value, ctx, None, None)
+    }
+
+    pub fn select_tab_with_context_and_edges(
+        &self,
+        value: &str,
+        ctx: ChangeContext,
+        prev_edge: Option<f64>,
+        next_edge: Option<f64>,
+    ) -> ChangeOutcome {
         if self.tabs.peek().is_disabled() {
             return ChangeOutcome::Unchanged;
         }
@@ -344,7 +604,11 @@ impl TabsRuntime {
         {
             return ChangeOutcome::Unchanged;
         }
+        let previous = self.active_value_peek();
         if let Some(ctl) = self.value_ctl {
+            if previous != value {
+                self.update_activation_direction_with_edges(&previous, value, prev_edge, next_edge);
+            }
             let outcome = ctl.set_with_context(value.to_string(), ctx);
             if outcome.is_accepted() {
                 self.state
@@ -353,8 +617,9 @@ impl TabsRuntime {
             }
             return outcome;
         }
-        let changed = *self.state.active_value.peek() != value;
+        let changed = previous != value;
         if changed {
+            self.update_activation_direction_with_edges(&previous, value, prev_edge, next_edge);
             let mut active = self.state.active_value;
             active.set(value.to_string());
             let callback = self
@@ -438,7 +703,7 @@ impl TabsRuntime {
                 .focus_by_id(&target_id, FocusRequest::keyboard());
         }
 
-        if self.tabs.peek().activation_mode().is_automatic() {
+        if self.effective_activation_mode_peek().is_automatic() {
             self.select_tab(value);
         }
     }

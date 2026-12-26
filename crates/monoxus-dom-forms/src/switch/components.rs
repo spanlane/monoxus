@@ -2,7 +2,9 @@ use std::borrow::Cow;
 use std::rc::Rc;
 
 use dioxus::prelude::*;
-use monoxus_core::field::{try_use_field_context, try_use_field_control_context};
+use monoxus_core::field::{
+    try_use_field_context, try_use_field_control_context, try_use_field_item_context,
+};
 use ui_sdk::button::ButtonType;
 use ui_sdk::kernel::{ChangeContext, ChangeEvent, ChangeReason, ChangeSource};
 
@@ -16,6 +18,7 @@ use monoxus_dom_foundation::foundation::{
         push_event_handler, resolve_invalid_and_describedby,
     },
     form::{HiddenFormInput, HiddenInputKind, use_form_control_sync_with_epoch},
+    keyboard::is_activation_key,
     shared::{ScopeHandle, use_stable_id},
     state::{ControllableConfig, sync_signal, use_controllable_signal_config},
 };
@@ -60,6 +63,10 @@ pub struct SwitchRootProps {
     #[props(default = String::from("on"), into)]
     pub value: String,
     #[props(default, into)]
+    pub unchecked_value: Option<String>,
+    #[props(default = true)]
+    pub native_button: bool,
+    #[props(default, into)]
     pub form: Option<String>,
     #[props(default)]
     pub r#type: ButtonType,
@@ -84,12 +91,15 @@ pub struct SwitchRootProps {
 pub fn SwitchRoot(props: SwitchRootProps) -> Element {
     let field_ctx = try_use_field_context();
     let control_ctx = try_use_field_control_context();
+    let field_item_ctx = try_use_field_item_context();
 
     let effective_name = props
         .name
         .clone()
         .or_else(|| field_ctx.and_then(|f| f.name()));
-    let effective_disabled = props.disabled || field_ctx.is_some_and(|f| f.is_disabled());
+    let effective_disabled = props.disabled
+        || field_ctx.is_some_and(|f| f.is_disabled())
+        || field_item_ctx.is_some_and(|fi| fi.is_disabled());
     let effective_required = props.required || field_ctx.is_some_and(|f| f.is_required());
     let effective_read_only = props.read_only || field_ctx.is_some_and(|f| f.is_read_only());
 
@@ -257,6 +267,10 @@ pub fn SwitchRoot(props: SwitchRootProps) -> Element {
     };
     use_context_provider(|| context);
 
+    let aria_labelledby = control_ctx.and_then(|c| c.mounted_label_id()).or_else(|| {
+        field_ctx.and_then(|f| (!f.is_fieldset()).then(|| f.aria_labelledby()).flatten())
+    });
+
     let attrs = SwitchRootAttributes::new(
         Some(root_id.clone()),
         props.r#type.as_str(),
@@ -266,12 +280,18 @@ pub fn SwitchRoot(props: SwitchRootProps) -> Element {
         effective_read_only,
     )
     .with_invalid(effective_invalid)
-    .with_aria_describedby(effective_describedby);
+    .with_aria_describedby(effective_describedby)
+    .with_aria_labelledby(aria_labelledby)
+    .with_native_button(props.native_button);
 
     let data_state = attrs.data_state_str();
-    let mut base = Vec::with_capacity(18);
+    let button_type = attrs.button_type();
+    let aria_disabled = attrs.aria_disabled();
+    let tabindex = attrs.tabindex();
+    let native_disabled = attrs.native_disabled();
+    let mut base = Vec::with_capacity(22);
     push_attr_opt(&mut base, "id", attrs.id);
-    base.push(Attribute::new("type", attrs.r#type, None, false));
+    push_attr_opt(&mut base, "type", button_type);
     base.push(Attribute::new("role", attrs.role, None, false));
     base.push(Attribute::new(
         "aria-checked",
@@ -283,7 +303,14 @@ pub fn SwitchRoot(props: SwitchRootProps) -> Element {
     push_attr_opt(&mut base, "aria-readonly", attrs.aria_readonly);
     push_attr_opt(&mut base, "aria-invalid", attrs.aria_invalid);
     push_attr_opt(&mut base, "aria-describedby", attrs.aria_describedby);
+    push_attr_opt(&mut base, "aria-labelledby", attrs.aria_labelledby);
+    push_attr_opt(&mut base, "aria-disabled", aria_disabled);
+    if let Some(tabindex) = tabindex {
+        base.push(Attribute::new("tabindex", tabindex, None, false));
+    }
     base.push(Attribute::new("data-state", data_state, None, false));
+    push_attr_opt(&mut base, "data-checked", attrs.data_checked);
+    push_attr_opt(&mut base, "data-unchecked", attrs.data_unchecked);
     push_attr_opt(&mut base, "data-disabled", attrs.data_disabled);
     push_attr_opt(&mut base, "data-required", attrs.data_required);
     push_attr_opt(&mut base, "data-readonly", attrs.data_readonly);
@@ -294,10 +321,12 @@ pub fn SwitchRoot(props: SwitchRootProps) -> Element {
         None,
         false,
     ));
-    if attrs.disabled {
+    if native_disabled {
         base.push(Attribute::new("disabled", true, None, false));
     }
-    base.push(Attribute::new("value", props.value.clone(), None, false));
+    if props.native_button {
+        base.push(Attribute::new("value", props.value.clone(), None, false));
+    }
     push_event_handler(
         &mut base,
         "onclick",
@@ -311,14 +340,32 @@ pub fn SwitchRoot(props: SwitchRootProps) -> Element {
             }
         })),
     );
+    if !props.native_button {
+        push_event_handler(
+            &mut base,
+            "onkeydown",
+            Some(EventHandler::new(move |evt: KeyboardEvent| {
+                if is_activation_key(&evt.key()) {
+                    evt.prevent_default();
+                    if !effective_disabled && !effective_read_only {
+                        let current = checked_ctl.peek();
+                        checked_ctl.set_with_context(
+                            !current,
+                            ChangeContext::new(ChangeReason::Toggle, ChangeSource::Keyboard),
+                        );
+                    }
+                }
+            })),
+        );
+    }
 
     let mut user = collect_user_attrs(props.class, props.style, extracted.rest);
     if !effective_disabled {
         push_event_handler(&mut user, "onclick", props.on_click);
     }
     // Per WAI-ARIA 1.2 Switch Pattern, BOTH Enter AND Space toggle the switch.
-    // We do NOT call evt.prevent_default() on Enter or Space so the native <button>
-    // synthesizes Click on Enter (KeyDown) and Space (KeyUp) across Web and Blitz Native.
+    // On native <button>, we do NOT call evt.prevent_default() on Enter or Space so the native
+    // <button> synthesizes Click on Enter (KeyDown) and Space (KeyUp) across Web and Blitz Native.
     push_event_handler(&mut user, "onkeydown", props.on_key_down);
     push_event_handler(&mut user, "onblur", props.on_blur);
     push_event_handler(&mut user, "onmounted", props.on_mounted);
@@ -327,21 +374,31 @@ pub fn SwitchRoot(props: SwitchRootProps) -> Element {
 
     let root_el = if let Some(child) = props.child {
         child.call(merged)
-    } else {
+    } else if props.native_button {
         rsx! {
             button {
                 ..merged,
                 {props.children}
             }
         }
+    } else {
+        rsx! {
+            span {
+                ..merged,
+                {props.children}
+            }
+        }
     };
+
+    let render_unchecked_hidden =
+        !is_checked && effective_name.is_some() && props.unchecked_value.is_some();
 
     rsx! {
         {root_el}
         if should_render_input {
             HiddenFormInput {
                 kind: HiddenInputKind::Checkbox,
-                name: effective_name,
+                name: effective_name.clone(),
                 value: props.value.clone(),
                 checked: is_checked,
                 disabled: effective_disabled,
@@ -350,6 +407,15 @@ pub fn SwitchRoot(props: SwitchRootProps) -> Element {
                 form: props.form.clone(),
                 focus_target_id: root_id.clone(),
                 reset_epoch: reset_epoch,
+            }
+        }
+        if render_unchecked_hidden {
+            input {
+                r#type: "hidden",
+                name: effective_name.as_deref(),
+                value: props.unchecked_value.as_deref().unwrap_or_default(),
+                form: props.form.as_deref(),
+                disabled: effective_disabled,
             }
         }
     }
@@ -395,9 +461,11 @@ pub fn SwitchThumb(props: SwitchThumbProps) -> Element {
     .with_invalid(ctx.is_invalid());
 
     let data_state = attrs.data_state_str();
-    let mut base = Vec::with_capacity(8);
+    let mut base = Vec::with_capacity(10);
     push_attr_opt(&mut base, "id", attrs.id);
     base.push(Attribute::new("data-state", data_state, None, false));
+    push_attr_opt(&mut base, "data-checked", attrs.data_checked);
+    push_attr_opt(&mut base, "data-unchecked", attrs.data_unchecked);
     push_attr_opt(&mut base, "data-disabled", attrs.data_disabled);
     push_attr_opt(&mut base, "data-required", attrs.data_required);
     push_attr_opt(&mut base, "data-readonly", attrs.data_readonly);

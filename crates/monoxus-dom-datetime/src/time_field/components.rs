@@ -7,8 +7,8 @@ use monoxus_dom_foundation::{
     foundation::{
         config::use_locale_context,
         date_time::{
-            CalendarLocale, EditableSegmentKind, FieldInvalidEvent, HourCycle, SegmentKind,
-            TimeGranularity, TimeValue,
+            CalendarLocale, EditableSegmentKind, FieldInvalidEvent, HourCycle, OptionalTimeValue,
+            SegmentKind, TimeGranularity, TimeValue,
         },
         shared::Direction,
     },
@@ -28,16 +28,16 @@ pub struct TimeFieldRootProps {
     pub id: Option<String>,
     #[props(default)]
     pub value: Option<Option<TimeValue>>,
-    #[props(default)]
-    pub default_value: Option<TimeValue>,
+    #[props(default, into)]
+    pub default_value: OptionalTimeValue,
     #[props(default)]
     pub on_value_change: Option<EventHandler<Option<TimeValue>>>,
     #[props(default)]
     pub on_value_change_details: Option<EventHandler<ChangeEvent<Option<TimeValue>>>>,
-    #[props(default)]
-    pub placeholder: Option<TimeValue>,
-    #[props(default)]
-    pub default_placeholder: Option<TimeValue>,
+    #[props(default, into)]
+    pub placeholder: OptionalTimeValue,
+    #[props(default, into)]
+    pub default_placeholder: OptionalTimeValue,
     #[props(default)]
     pub on_placeholder_change: Option<EventHandler<TimeValue>>,
     #[props(default)]
@@ -50,10 +50,10 @@ pub struct TimeFieldRootProps {
     pub hour_cycle: Option<HourCycle>,
     #[props(default)]
     pub locale: Option<CalendarLocale>,
-    #[props(default)]
-    pub min_value: Option<TimeValue>,
-    #[props(default)]
-    pub max_value: Option<TimeValue>,
+    #[props(default, into)]
+    pub min_value: OptionalTimeValue,
+    #[props(default, into)]
+    pub max_value: OptionalTimeValue,
     #[props(default = false)]
     pub disabled: bool,
     #[props(default = false)]
@@ -79,24 +79,27 @@ pub struct TimeFieldRootProps {
 /// Root provider for segmented wall-clock time spinbutton fields.
 #[component]
 pub fn TimeFieldRoot(props: TimeFieldRootProps) -> Element {
+    let default_value = props.default_value.into_option();
+    let placeholder = props.placeholder.into_option();
+    let default_placeholder = props.default_placeholder.into_option();
+    let min_value = props.min_value.into_option();
+    let max_value = props.max_value.into_option();
+
     let resolved_locale = use_locale_context(props.locale);
-    let initial_value = props.value.unwrap_or(props.default_value);
-    let has_explicit_default_placeholder = props.default_placeholder.is_some();
-    let initial_placeholder = props
-        .placeholder
-        .or(props.default_placeholder)
-        .unwrap_or_else(|| {
-            default_time_field_placeholder(initial_value, props.min_value, props.max_value)
-        });
+    let initial_value = props.value.unwrap_or(default_value);
+    let has_explicit_default_placeholder = default_placeholder.is_some();
+    let initial_placeholder = placeholder.or(default_placeholder).unwrap_or_else(|| {
+        default_time_field_placeholder(initial_value, min_value, max_value)
+    });
 
     render_segment_field_root::<TimeFieldPolicy>(
         SegmentFieldRootSpec {
             id: props.id,
             value: props.value,
-            default_value: props.default_value,
+            default_value,
             on_value_change: props.on_value_change,
             on_value_change_details: props.on_value_change_details,
-            placeholder: props.placeholder,
+            placeholder,
             has_explicit_default_placeholder,
             on_placeholder_change: props.on_placeholder_change,
             on_placeholder_change_details: props.on_placeholder_change_details,
@@ -105,8 +108,8 @@ pub fn TimeFieldRoot(props: TimeFieldRootProps) -> Element {
             hour_cycle: props.hour_cycle,
             locale: resolved_locale,
             hide_time_zone: false,
-            min_value: props.min_value,
-            max_value: props.max_value,
+            min_value,
+            max_value,
             disabled: props.disabled,
             read_only: props.read_only,
             required: props.required,

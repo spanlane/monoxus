@@ -31,7 +31,7 @@ pub struct FloatingArrowSpec {
 }
 
 /// Plain Rust render helper for floating overlay arrows (`PopoverArrow`, `TooltipArrow`,
-/// `HoverCardArrow`, `MenuArrow`, `SelectArrow`, `ComboboxArrow`) using Radix Popper's
+/// `PreviewCardArrow`, `MenuArrow`, `SelectArrow`, `ComboboxArrow`) using Radix Popper's
 /// two-element structure:
 /// - outer `<span>` carries `id`, `data-state`, `data-side`, `data-align`, `aria-hidden="true"`,
 ///   and 4-side edge-anchor positioning/rotation via [`compute_arrow_wrapper_style`];

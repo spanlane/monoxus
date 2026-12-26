@@ -3,12 +3,10 @@ use super::{ComponentDoc, CssVarDoc, DataAttrDoc, KeyboardDoc, PartDoc, PropDoc}
 pub(super) const NAVIGATION_MENU_DOC: ComponentDoc = ComponentDoc {
     slug: "navigation-menu",
     title: "Navigation Menu",
-    description: "Accessible site navigation landmark aligned with Base UI featuring Floating UI Portal/Positioner/Popup/Arrow/Backdrop/Icon parts, safe-polygon hover corridors, patient-click guards, animated viewport sizing, nested roots, and roving keyboard navigation.",
+    description: "Accessible site navigation landmark with floating Portal, Positioner, Popup, Arrow, Backdrop, and Icon parts, safe-polygon hover corridors, patient-click guards, animated viewport sizing, nested roots, and roving keyboard navigation.",
     keywords: "navigation menu navbar mega menu dropdown portal positioner popup viewport arrow backdrop icon indicator roving focus",
-    anatomy: "use monoxus::NavigationMenu;\n\nrsx! {\n    NavigationMenu::Root {\n        NavigationMenu::List {\n            NavigationMenu::Item { value: \"guides\",\n                NavigationMenu::Trigger {\n                    \"Guides\"\n                    NavigationMenu::Icon {}\n                }\n                NavigationMenu::Content {\n                    NavigationMenu::Link { href: \"/docs/overview/getting-started\", \"Getting Started\" }\n                }\n            }\n        }\n        NavigationMenu::Portal {\n            NavigationMenu::Backdrop {}\n            NavigationMenu::Positioner { side_offset: 8.0,\n                NavigationMenu::Popup {\n                    NavigationMenu::Arrow {}\n                    NavigationMenu::Viewport {}\n                }\n            }\n        }\n    }\n}",
+    anatomy: "use monoxus::NavigationMenu;\n\nrsx! {\n    NavigationMenu {\n        NavigationMenu::List {\n            NavigationMenu::Item {\n                NavigationMenu::Trigger {\n                    NavigationMenu::Icon {}\n                }\n                NavigationMenu::Content {\n                    NavigationMenu::Link {}\n                }\n            }\n        }\n        NavigationMenu::Portal {\n            NavigationMenu::Backdrop {}\n            NavigationMenu::Positioner {\n                NavigationMenu::Popup {\n                    NavigationMenu::Arrow {}\n                    NavigationMenu::Viewport {}\n                }\n            }\n        }\n    }\n}",
     source_path: "crates/monoxus-dom-navigation/src/navigation_menu/mod.rs",
-    aria_url: "https://www.w3.org/WAI/ARIA/apg/patterns/disclosure/examples/disclosure-navigation/",
-    aria_label: "WAI-ARIA Disclosure Navigation Pattern",
     parts: &[
         PartDoc {
             name: "NavigationMenuRoot",
@@ -18,33 +16,34 @@ pub(super) const NAVIGATION_MENU_DOC: ComponentDoc = ComponentDoc {
                 PropDoc { name: "default_value", type_simple: "String", type_full: "Option<String>", default: None, required: false, description: "Initial active item value when uncontrolled." },
                 PropDoc { name: "on_value_change", type_simple: "EventHandler<String>", type_full: "Option<EventHandler<String>>", default: None, required: false, description: "Called when the active menu item value changes." },
                 PropDoc { name: "on_value_change_details", type_simple: "EventHandler<ChangeEvent<String>>", type_full: "Option<EventHandler<ChangeEvent<String>>>", default: None, required: false, description: "Called when the active menu item value changes, providing a ChangeEvent with value and change provenance." },
-                PropDoc { name: "on_value_change_event", type_simple: "EventHandler<NavigationMenuChangeEventDetails>", type_full: "Option<EventHandler<NavigationMenuChangeEventDetails>>", default: None, required: false, description: "Base UI-aligned change callback exposing NavigationMenuOpenChangeReason, cancel(), and prevent_unmount_on_close()." },
+                PropDoc { name: "on_value_change_event", type_simple: "EventHandler<NavigationMenu::ChangeEventDetails>", type_full: "Option<EventHandler<NavigationMenu::ChangeEventDetails>>", default: None, required: false, description: "Change callback exposing NavigationMenu::OpenChangeReason, cancel(), and prevent_unmount_on_close()." },
                 PropDoc { name: "on_open_change_complete", type_simple: "EventHandler<bool>", type_full: "Option<EventHandler<bool>>", default: None, required: false, description: "Called after open or close animations finish." },
-                PropDoc { name: "delay", type_simple: "u64", type_full: "Option<u64>", default: None, required: false, description: "Optional Base UI alias overriding delay_duration (milliseconds before hover-opening)." },
+                PropDoc { name: "delay", type_simple: "u64", type_full: "Option<u64>", default: None, required: false, description: "Optional alias overriding delay_duration (milliseconds before hover-opening)." },
                 PropDoc { name: "delay_duration", type_simple: "u64", type_full: "u64", default: Some("50"), required: false, description: "Hover delay in milliseconds before opening a menu panel." },
                 PropDoc { name: "close_delay", type_simple: "u64", type_full: "u64", default: Some("50"), required: false, description: "Hover delay in milliseconds before closing an open menu panel." },
                 PropDoc { name: "skip_delay_duration", type_simple: "u64", type_full: "u64", default: Some("300"), required: false, description: "Window in milliseconds after closing during which hovering another trigger opens immediately." },
                 PropDoc { name: "dir", type_simple: "Direction", type_full: "Option<monoxus::foundation::shared::Direction>", default: None, required: false, description: "Reading direction override (Ltr or Rtl)." },
-                PropDoc { name: "orientation", type_simple: "Orientation", type_full: "monoxus::foundation::shared::Orientation", default: Some("Orientation::Horizontal"), required: false, description: "Layout and keyboard navigation axis (Horizontal or Vertical)." },
-                PropDoc { name: "activation_mode", type_simple: "NavigationMenuActivationMode", type_full: "monoxus::navigation_menu::NavigationMenuActivationMode (Automatic | Manual)", default: Some("NavigationMenuActivationMode::Automatic"), required: false, description: "Whether hovering triggers opens panels automatically or requires explicit activation." },
+                PropDoc { name: "orientation", type_simple: "NavigationMenu::Orientation", type_full: "monoxus::NavigationMenu::Orientation", default: Some("NavigationMenu::Orientation::Horizontal"), required: false, description: "Layout and keyboard navigation axis (Horizontal or Vertical)." },
+                PropDoc { name: "activation_mode", type_simple: "NavigationMenu::ActivationMode", type_full: "monoxus::NavigationMenu::ActivationMode (Automatic | Manual)", default: Some("NavigationMenu::ActivationMode::Automatic"), required: false, description: "Whether hovering triggers opens panels automatically or requires explicit activation." },
             ],
             data_attrs: &[
+                DataAttrDoc { name: "data-open", values: "\"\"", description: "Present when any navigation menu item is open." },
                 DataAttrDoc { name: "data-orientation", values: "\"horizontal\" | \"vertical\"", description: "Menu orientation." },
-                DataAttrDoc { name: "data-nested", values: "\"\"", description: "Present when rendered inside a parent NavigationMenuRoot." },
+                DataAttrDoc { name: "data-nested", values: "\"\"", description: "Present when rendered inside a parent NavigationMenu." },
                 DataAttrDoc { name: "data-monoxus-navigation-menu-root", values: "\"\"", description: "Identifies the navigation menu root element." },
             ],
             css_vars: &[],
         },
         PartDoc {
             name: "NavigationMenuSub",
-            description: "Nested sub-menu scope rendered inside a NavigationMenuContent panel with independent active value and orientation.",
+            description: "Nested sub-menu scope rendered inside a NavigationMenu::Content panel with independent active value and orientation.",
             props: &[
                 PropDoc { name: "value", type_simple: "String", type_full: "Option<String>", default: None, required: false, description: "Controlled active sub-menu item value." },
                 PropDoc { name: "default_value", type_simple: "String", type_full: "Option<String>", default: None, required: false, description: "Initial active sub-menu item value when uncontrolled." },
                 PropDoc { name: "on_value_change", type_simple: "EventHandler<String>", type_full: "Option<EventHandler<String>>", default: None, required: false, description: "Called when the active sub-menu item changes." },
                 PropDoc { name: "on_value_change_details", type_simple: "EventHandler<ChangeEvent<String>>", type_full: "Option<EventHandler<ChangeEvent<String>>>", default: None, required: false, description: "Called when the active sub-menu item changes, providing a ChangeEvent with value and change provenance." },
-                PropDoc { name: "orientation", type_simple: "Orientation", type_full: "monoxus::foundation::shared::Orientation", default: Some("Orientation::Horizontal"), required: false, description: "Sub-menu orientation." },
-                PropDoc { name: "activation_mode", type_simple: "NavigationMenuActivationMode", type_full: "Option<monoxus::navigation_menu::NavigationMenuActivationMode>", default: None, required: false, description: "Overrides parent activation_mode when set." },
+                PropDoc { name: "orientation", type_simple: "NavigationMenu::Orientation", type_full: "monoxus::NavigationMenu::Orientation", default: Some("NavigationMenu::Orientation::Horizontal"), required: false, description: "Sub-menu orientation." },
+                PropDoc { name: "activation_mode", type_simple: "NavigationMenu::ActivationMode", type_full: "Option<monoxus::NavigationMenu::ActivationMode>", default: None, required: false, description: "Overrides parent activation_mode when set." },
                 PropDoc { name: "disable_toggle", type_simple: "bool", type_full: "bool", default: Some("true"), required: false, description: "Prevents clicking the currently active sub-menu trigger from closing it." },
             ],
             data_attrs: &[
@@ -55,7 +54,7 @@ pub(super) const NAVIGATION_MENU_DOC: ComponentDoc = ComponentDoc {
         },
         PartDoc {
             name: "NavigationMenuList",
-            description: "Roving-focus <ul> container wrapped in a relative positioning track that hosts NavigationMenuItem children and the NavigationMenuIndicator slot.",
+            description: "Roving-focus <ul> container wrapped in a relative positioning track that hosts NavigationMenu::Item children and the NavigationMenu::Indicator slot.",
             props: &[],
             data_attrs: &[
                 DataAttrDoc { name: "data-open", values: "\"\"", description: "Present when any navigation menu item is open." },
@@ -67,9 +66,9 @@ pub(super) const NAVIGATION_MENU_DOC: ComponentDoc = ComponentDoc {
         },
         PartDoc {
             name: "NavigationMenuItem",
-            description: "List item (<li>) scoping a NavigationMenuTrigger/NavigationMenuContent pair or a top-level NavigationMenuLink.",
+            description: "List item (<li>) scoping a NavigationMenu::Trigger/NavigationMenu::Content pair or a top-level NavigationMenu::Link.",
             props: &[
-                PropDoc { name: "value", type_simple: "String", type_full: "Option<String>", default: None, required: false, description: "Unique item identifier matching NavigationMenuRoot value (auto-generated when omitted)." },
+                PropDoc { name: "value", type_simple: "String", type_full: "Option<String>", default: None, required: false, description: "Unique item identifier matching NavigationMenu value (auto-generated when omitted)." },
                 PropDoc { name: "open_on_hover", type_simple: "bool", type_full: "Option<bool>", default: None, required: false, description: "Per-item override for hover-to-open behavior." },
             ],
             data_attrs: &[
@@ -79,7 +78,7 @@ pub(super) const NAVIGATION_MENU_DOC: ComponentDoc = ComponentDoc {
         },
         PartDoc {
             name: "NavigationMenuTrigger",
-            description: "Disclosure button that opens its sibling NavigationMenuContent on hover or click with diagonal safe-polygon corridors, 500ms patient-click guard, dual FocusGuards, and two-frame popup sizing.",
+            description: "Disclosure button that opens its sibling NavigationMenu::Content on hover or click with diagonal safe-polygon corridors, 500ms patient-click guard, dual FocusGuards, and two-frame popup sizing.",
             props: &[
                 PropDoc { name: "disabled", type_simple: "bool", type_full: "bool", default: Some("false"), required: false, description: "Disables this trigger and excludes it from roving focus." },
             ],
@@ -96,7 +95,7 @@ pub(super) const NAVIGATION_MENU_DOC: ComponentDoc = ComponentDoc {
         },
         PartDoc {
             name: "NavigationMenuIcon",
-            description: "Decorative <span> indicator (default '▼') reflecting whether its parent NavigationMenuItem popup is open.",
+            description: "Decorative <span> indicator (default '▼') reflecting whether its parent NavigationMenu::Item popup is open.",
             props: &[],
             data_attrs: &[
                 DataAttrDoc { name: "data-popup-open", values: "\"\"", description: "Present when the parent item's popup is open." },
@@ -105,7 +104,7 @@ pub(super) const NAVIGATION_MENU_DOC: ComponentDoc = ComponentDoc {
         },
         PartDoc {
             name: "NavigationMenuContent",
-            description: "Menu panel rendered inside NavigationMenuViewport or inline, exposing physical activation-direction, exit inertness, and composite arrow navigation.",
+            description: "Menu panel rendered inside NavigationMenu::Viewport or inline, exposing physical activation-direction, exit inertness, and composite arrow navigation.",
             props: &[
                 PropDoc { name: "keep_mounted", type_simple: "bool", type_full: "bool", default: Some("false"), required: false, description: "Keeps the content panel mounted in the DOM while closed." },
                 PropDoc { name: "force_mount", type_simple: "bool", type_full: "bool", default: Some("false"), required: false, description: "Compat alias keeping the content panel mounted when closed." },
@@ -113,8 +112,8 @@ pub(super) const NAVIGATION_MENU_DOC: ComponentDoc = ComponentDoc {
                 PropDoc { name: "on_pointer_down_outside", type_simple: "EventHandler<PointerDownOutsideEvent>", type_full: "Option<EventHandler<PointerDownOutsideEvent>>", default: None, required: false, description: "Preventable callback fired on pointer down outside the menu." },
                 PropDoc { name: "on_focus_outside", type_simple: "EventHandler<FocusOutsideEvent>", type_full: "Option<EventHandler<FocusOutsideEvent>>", default: None, required: false, description: "Preventable callback fired when focus moves outside the menu." },
                 PropDoc { name: "on_interact_outside", type_simple: "EventHandler<InteractOutsideEvent>", type_full: "Option<EventHandler<InteractOutsideEvent>>", default: None, required: false, description: "Preventable callback fired on outside pointer or focus interaction." },
-                PropDoc { name: "escape_keydown_behavior", type_simple: "NavigationMenuOutsideBehavior", type_full: "monoxus::navigation_menu::NavigationMenuOutsideBehavior (Close | Ignore)", default: Some("NavigationMenuOutsideBehavior::Close"), required: false, description: "Policy controlling whether Escape closes the menu." },
-                PropDoc { name: "interact_outside_behavior", type_simple: "NavigationMenuOutsideBehavior", type_full: "monoxus::navigation_menu::NavigationMenuOutsideBehavior (Close | Ignore)", default: Some("NavigationMenuOutsideBehavior::Close"), required: false, description: "Policy controlling whether outside interaction closes the menu." },
+                PropDoc { name: "escape_keydown_behavior", type_simple: "NavigationMenu::OutsideBehavior", type_full: "monoxus::NavigationMenu::OutsideBehavior (Close | Ignore)", default: Some("NavigationMenu::OutsideBehavior::Close"), required: false, description: "Policy controlling whether Escape closes the menu." },
+                PropDoc { name: "interact_outside_behavior", type_simple: "NavigationMenu::OutsideBehavior", type_full: "monoxus::NavigationMenu::OutsideBehavior (Close | Ignore)", default: Some("NavigationMenu::OutsideBehavior::Close"), required: false, description: "Policy controlling whether outside interaction closes the menu." },
             ],
             data_attrs: &[
                 DataAttrDoc { name: "data-open", values: "\"\"", description: "Present when the content panel is open." },
@@ -131,11 +130,11 @@ pub(super) const NAVIGATION_MENU_DOC: ComponentDoc = ComponentDoc {
         },
         PartDoc {
             name: "NavigationMenuLink",
-            description: "Navigational <a> link participating in roving focus at the top level or arrow/tab navigation inside NavigationMenuContent, with opt-in close_on_click dismissal.",
+            description: "Navigational <a> link participating in roving focus at the top level or arrow/tab navigation inside NavigationMenu::Content, with opt-in close_on_click dismissal.",
             props: &[
                 PropDoc { name: "active", type_simple: "bool", type_full: "bool", default: Some("false"), required: false, description: "Marks this link as the current page (`aria-current=\"page\"` and `data-active`)." },
                 PropDoc { name: "close_on_click", type_simple: "bool", type_full: "bool", default: Some("false"), required: false, description: "Whether clicking this link closes the navigation menu (and cascades to parent root when nested)." },
-                PropDoc { name: "on_select", type_simple: "EventHandler<NavigationMenuLinkSelectEvent>", type_full: "Option<EventHandler<NavigationMenuLinkSelectEvent>>", default: None, required: false, description: "Preventable selection callback; call `prevent_default()` to keep the menu open." },
+                PropDoc { name: "on_select", type_simple: "EventHandler<NavigationMenu::LinkSelectEvent>", type_full: "Option<EventHandler<NavigationMenu::LinkSelectEvent>>", default: None, required: false, description: "Preventable selection callback; call `prevent_default()` to keep the menu open." },
             ],
             data_attrs: &[
                 DataAttrDoc { name: "data-active", values: "\"\"", description: "Present when `active` is true; omitted otherwise." },
@@ -146,7 +145,7 @@ pub(super) const NAVIGATION_MENU_DOC: ComponentDoc = ComponentDoc {
         },
         PartDoc {
             name: "NavigationMenuIndicator",
-            description: "Optional visual pointer rendered in the NavigationMenuList track that measures and tracks the currently active trigger.",
+            description: "Optional visual pointer rendered in the NavigationMenu::List track that measures and tracks the currently active trigger.",
             props: &[
                 PropDoc { name: "force_mount", type_simple: "bool", type_full: "bool", default: Some("false"), required: false, description: "Keeps the indicator mounted when no item is open." },
             ],
@@ -160,18 +159,18 @@ pub(super) const NAVIGATION_MENU_DOC: ComponentDoc = ComponentDoc {
             css_vars: &[
                 CssVarDoc { name: "--monoxus-navigation-menu-indicator-translate-x", description: "Active trigger horizontal offset in pixels (horizontal orientation)." },
                 CssVarDoc { name: "--monoxus-navigation-menu-indicator-translate-y", description: "Active trigger vertical offset in pixels (vertical orientation)." },
-                CssVarDoc { name: "--radix-navigation-menu-indicator-translate-x", description: "Radix-compatible active trigger horizontal offset in pixels." },
-                CssVarDoc { name: "--radix-navigation-menu-indicator-translate-y", description: "Radix-compatible active trigger vertical offset in pixels." },
+                CssVarDoc { name: "--radix-navigation-menu-indicator-translate-x", description: "Compatibility active trigger horizontal offset in pixels." },
+                CssVarDoc { name: "--radix-navigation-menu-indicator-translate-y", description: "Compatibility active trigger vertical offset in pixels." },
             ],
         },
         PartDoc {
             name: "NavigationMenuPortal",
-            description: "Portal container moving the floating navigation menu positioner and popup to a target host (default <body>), providing NavigationMenuPortalContext.",
+            description: "Portal container moving the floating navigation menu positioner and popup to a target host (default <body>).",
             props: &[
                 PropDoc { name: "keep_mounted", type_simple: "bool", type_full: "bool", default: Some("false"), required: false, description: "Keeps the portal mounted in the DOM while the popup is closed." },
                 PropDoc { name: "force_mount", type_simple: "bool", type_full: "bool", default: Some("false"), required: false, description: "Compat alias keeping the portal mounted while closed." },
                 PropDoc { name: "host", type_simple: "PortalHost", type_full: "Option<monoxus::foundation::overlay::PortalHost>", default: None, required: false, description: "Target portal mount host (defaults to document body)." },
-                PropDoc { name: "container", type_simple: "String", type_full: "Option<String>", default: None, required: false, description: "Base UI alias specifying the target container element ID when host is omitted." },
+                PropDoc { name: "container", type_simple: "String", type_full: "Option<String>", default: None, required: false, description: "Optional alias specifying the target container element ID when host is omitted." },
                 PropDoc { name: "disabled", type_simple: "bool", type_full: "bool", default: Some("false"), required: false, description: "Disables teleportation and renders portal children inline." },
             ],
             data_attrs: &[],
@@ -179,19 +178,19 @@ pub(super) const NAVIGATION_MENU_DOC: ComponentDoc = ComponentDoc {
         },
         PartDoc {
             name: "NavigationMenuPositioner",
-            description: "Floating UI positioner anchoring the navigation menu popup to the active trigger using InsetAdaptiveOrigin coordinates, collision avoidance, and unprefixed CSS sizing variables.",
+            description: "Floating positioner anchoring the navigation menu popup to the active trigger with adaptive inset coordinates, collision avoidance, and unprefixed CSS sizing variables.",
             props: &[
                 PropDoc { name: "anchor", type_simple: "String", type_full: "Option<String>", default: None, required: false, description: "Optional element ID overriding the active trigger as the positioning anchor." },
                 PropDoc { name: "position_method", type_simple: "FloatingPositionMethod", type_full: "monoxus::foundation::overlay::FloatingPositionMethod (Absolute | Fixed)", default: Some("FloatingPositionMethod::Absolute"), required: false, description: "CSS positioning strategy for the positioner." },
-                PropDoc { name: "side", type_simple: "PlacementSide", type_full: "monoxus::foundation::overlay::PlacementSide", default: Some("PlacementSide::Bottom"), required: false, description: "Preferred side relative to the anchor." },
-                PropDoc { name: "align", type_simple: "PlacementAlign", type_full: "monoxus::foundation::overlay::PlacementAlign", default: Some("PlacementAlign::Center"), required: false, description: "Preferred alignment along the anchor edge." },
+                PropDoc { name: "side", type_simple: "NavigationMenu::Side", type_full: "monoxus::NavigationMenu::Side", default: Some("NavigationMenu::Side::Bottom"), required: false, description: "Preferred side relative to the anchor." },
+                PropDoc { name: "align", type_simple: "NavigationMenu::Align", type_full: "monoxus::NavigationMenu::Align", default: Some("NavigationMenu::Align::Center"), required: false, description: "Preferred alignment along the anchor edge." },
                 PropDoc { name: "side_offset", type_simple: "f32", type_full: "f32", default: Some("0.0"), required: false, description: "Distance in pixels between the anchor and positioner." },
                 PropDoc { name: "align_offset", type_simple: "f32", type_full: "f32", default: Some("0.0"), required: false, description: "Additional offset in pixels along the alignment axis." },
                 PropDoc { name: "avoid_collisions", type_simple: "bool", type_full: "bool", default: Some("true"), required: false, description: "Enables automatic flip and shift collision avoidance." },
                 PropDoc { name: "collision_boundary", type_simple: "String", type_full: "Option<String>", default: None, required: false, description: "Optional element ID acting as the clipping boundary." },
                 PropDoc { name: "collision_padding", type_simple: "f32", type_full: "f32", default: Some("5.0"), required: false, description: "Minimum viewport clearance padding in pixels." },
                 PropDoc { name: "collision_avoidance", type_simple: "FloatingCollisionAvoidance", type_full: "Option<monoxus::foundation::overlay::FloatingCollisionAvoidance>", default: None, required: false, description: "Custom flip/shift collision strategy (defaults to dropdown top-level, popup nested)." },
-                PropDoc { name: "arrow_padding", type_simple: "f32", type_full: "f32", default: Some("5.0"), required: false, description: "Minimum edge clearance for NavigationMenuArrow in pixels." },
+                PropDoc { name: "arrow_padding", type_simple: "f32", type_full: "f32", default: Some("5.0"), required: false, description: "Minimum edge clearance for NavigationMenu::Arrow in pixels." },
                 PropDoc { name: "sticky", type_simple: "bool", type_full: "bool", default: Some("false"), required: false, description: "Keeps the positioner visible even when the anchor scrolls away." },
                 PropDoc { name: "disable_anchor_tracking", type_simple: "bool", type_full: "bool", default: Some("false"), required: false, description: "Disables continuous anchor repositioning after initial placement." },
             ],
@@ -215,7 +214,7 @@ pub(super) const NAVIGATION_MENU_DOC: ComponentDoc = ComponentDoc {
         },
         PartDoc {
             name: "NavigationMenuPopup",
-            description: "Popup <nav tabindex=\"-1\"> container inside NavigationMenuPositioner with origin-side corner anchoring, mid-exit re-entry protection, and --popup-width/--popup-height sizing.",
+            description: "Popup <nav tabindex=\"-1\"> container inside NavigationMenu::Positioner with origin-side corner anchoring, mid-exit re-entry protection, and --popup-width/--popup-height sizing.",
             props: &[],
             data_attrs: &[
                 DataAttrDoc { name: "data-open", values: "\"\"", description: "Present when the popup is open." },
@@ -233,7 +232,7 @@ pub(super) const NAVIGATION_MENU_DOC: ComponentDoc = ComponentDoc {
         },
         PartDoc {
             name: "NavigationMenuViewport",
-            description: "Dual-mode clipping container hosting active NavigationMenuContent panels: wraps children in a FocusGuard pair inside NavigationMenuPositioner, or runs standalone inline sizing when used without Positioner.",
+            description: "Dual-mode clipping container hosting active NavigationMenu::Content panels: wraps children in a FocusGuard pair inside NavigationMenu::Positioner, or runs standalone inline sizing when used without Positioner.",
             props: &[
                 PropDoc { name: "force_mount", type_simple: "bool", type_full: "bool", default: Some("false"), required: false, description: "Keeps the standalone viewport mounted when closed." },
             ],
@@ -247,13 +246,13 @@ pub(super) const NAVIGATION_MENU_DOC: ComponentDoc = ComponentDoc {
             css_vars: &[
                 CssVarDoc { name: "--monoxus-navigation-menu-viewport-width", description: "Measured active panel width in pixels (standalone mode)." },
                 CssVarDoc { name: "--monoxus-navigation-menu-viewport-height", description: "Measured active panel height in pixels (standalone mode)." },
-                CssVarDoc { name: "--radix-navigation-menu-viewport-width", description: "Radix-compatible measured active panel width in pixels (standalone mode)." },
-                CssVarDoc { name: "--radix-navigation-menu-viewport-height", description: "Radix-compatible measured active panel height in pixels (standalone mode)." },
+                CssVarDoc { name: "--radix-navigation-menu-viewport-width", description: "Compatibility measured active panel width in pixels (standalone mode)." },
+                CssVarDoc { name: "--radix-navigation-menu-viewport-height", description: "Compatibility measured active panel height in pixels (standalone mode)." },
             ],
         },
         PartDoc {
             name: "NavigationMenuArrow",
-            description: "Decorative <div aria-hidden=\"true\"> arrow positioned toward the active trigger inside NavigationMenuPositioner.",
+            description: "Decorative <div aria-hidden=\"true\"> arrow positioned toward the active trigger inside NavigationMenu::Positioner.",
             props: &[],
             data_attrs: &[
                 DataAttrDoc { name: "data-open", values: "\"\"", description: "Present when the popup is open." },
@@ -278,10 +277,10 @@ pub(super) const NAVIGATION_MENU_DOC: ComponentDoc = ComponentDoc {
         },
     ],
     keyboard: &[
-        KeyboardDoc { key: "ArrowLeft / ArrowRight", description: "Moves roving focus between top-level triggers and links in horizontal mode (stopping boundary propagation), opens vertical RTL/LTR menus, or navigates items inside NavigationMenuContent." },
-        KeyboardDoc { key: "ArrowDown / ArrowUp", description: "Opens or enters NavigationMenuContent from a horizontal trigger (ArrowDown), moves roving focus in vertical mode, or moves between items inside content." },
-        KeyboardDoc { key: "Home / End", description: "Moves roving focus to the first or last enabled trigger/link in NavigationMenuList." },
-        KeyboardDoc { key: "Tab / Shift + Tab", description: "Moves focus from an open trigger into its NavigationMenuContent via dual FocusGuards and out to the next/previous trigger." },
-        KeyboardDoc { key: "Escape", description: "Closes the open NavigationMenuContent panel and restores focus to its NavigationMenuTrigger." },
+        KeyboardDoc { key: "ArrowLeft / ArrowRight", description: "Moves roving focus between top-level triggers and links in horizontal mode (stopping boundary propagation), opens vertical RTL/LTR menus, or navigates items inside NavigationMenu::Content." },
+        KeyboardDoc { key: "ArrowDown / ArrowUp", description: "Opens or enters NavigationMenu::Content from a horizontal trigger (ArrowDown), moves roving focus in vertical mode, or moves between items inside content." },
+        KeyboardDoc { key: "Home / End", description: "Moves roving focus to the first or last enabled trigger/link in NavigationMenu::List." },
+        KeyboardDoc { key: "Tab / Shift + Tab", description: "Moves focus from an open trigger into its NavigationMenu::Content via dual FocusGuards and out to the next/previous trigger." },
+        KeyboardDoc { key: "Escape", description: "Closes the open NavigationMenu::Content panel and restores focus to its NavigationMenu::Trigger." },
     ],
 };

@@ -1,10 +1,7 @@
 use dioxus::prelude::*;
-use dioxus_icons::lucide::{ChevronLeft, ChevronRight};
-use monoxus::foundation::shared::Orientation;
-use monoxus::scroll_area::{
-    ScrollAreaRoot, ScrollAreaScrollbar, ScrollAreaThumb, ScrollAreaType, ScrollAreaViewport,
-};
-use monoxus::separator::{SeparatorOrientation, SeparatorRoot};
+use iconoxus::lucide::{ChevronLeft, ChevronRight};
+use monoxus::ScrollArea;
+use monoxus::Separator;
 
 use crate::components::sidebar_nav::SidebarNav;
 use crate::components::site_header::SiteHeader;
@@ -26,10 +23,10 @@ pub fn DocsLayout() -> Element {
                     Outlet::<Route> {}
                 }
                 // Workaround for dioxus 0.8.0-alpha.3 markerless hydration anchor bug.
-                {()}
+                {}
             }
             // Workaround for dioxus 0.8.0-alpha.3 markerless hydration anchor bug.
-            {()}
+            {}
         }
     }
 }
@@ -47,30 +44,32 @@ pub fn DocPageShell(toc: Vec<TocItem>, current_path: String, children: Element) 
             }
             aside {
                 aria_label: "On this page",
-                class: "hidden xl:block",
+                class: "sticky top-[103px] hidden self-start xl:block",
                 if !toc.is_empty() {
-                    ScrollAreaRoot {
-                        r#type: ScrollAreaType::Hover,
-                        class: "sticky top-[103px] max-h-[calc(100vh-120px)] w-full overflow-hidden",
-                        ScrollAreaViewport {
+                    ScrollArea {
+                        r#type: ScrollArea::Type::Hover,
+                        class: "max-h-[calc(100vh-120px)] w-full overflow-hidden",
+                        ScrollArea::Viewport {
                             class: "max-h-[calc(100vh-120px)] w-full overscroll-contain px-1 pr-3 focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-foreground",
-                            h4 {
-                                class: "mb-3 text-xs font-semibold tracking-wider text-foreground uppercase",
-                                "On this page"
-                            }
-                            ul {
-                                class: "space-y-1.5 border-l border-border-card text-[13px]",
-                                for item in toc.iter() {
-                                    {
-                                        let pad = if item.level >= 3 { "pl-6" } else { "pl-3.5" };
-                                        let href = format!("#{}", item.id);
-                                        rsx! {
-                                            li {
-                                                key: "{item.id}",
-                                                a {
-                                                    href: "{href}",
-                                                    class: "block rounded-sm py-0.5 text-foreground-alt transition-colors hover:text-foreground focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-foreground {pad}",
-                                                    "{item.title}"
+                            ScrollArea::Content {
+                                h4 {
+                                    class: "mb-3 text-xs font-semibold tracking-wider text-foreground uppercase",
+                                    "On this page"
+                                }
+                                ul {
+                                    class: "space-y-1.5 border-l border-border-card text-[13px]",
+                                    for item in toc.iter() {
+                                        {
+                                            let pad = if item.level >= 3 { "pl-6" } else { "pl-3.5" };
+                                            let href = format!("#{}", item.id);
+                                            rsx! {
+                                                li {
+                                                    key: "{item.id}",
+                                                    a {
+                                                        href: "{href}",
+                                                        class: "block rounded-sm py-0.5 text-foreground-alt transition-colors hover:text-foreground focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-foreground {pad}",
+                                                        "{item.title}"
+                                                    }
                                                 }
                                             }
                                         }
@@ -78,10 +77,10 @@ pub fn DocPageShell(toc: Vec<TocItem>, current_path: String, children: Element) 
                                 }
                             }
                         }
-                        ScrollAreaScrollbar {
-                            orientation: Orientation::Vertical,
+                        ScrollArea::Scrollbar {
+                            orientation: ScrollArea::Orientation::Vertical,
                             class: "flex w-2 touch-none select-none p-0.5 opacity-0 transition-opacity duration-150 data-[state=visible]:opacity-100",
-                            ScrollAreaThumb {
+                            ScrollArea::Thumb {
                                 class: "relative flex-1 rounded-full bg-dark-10 hover:bg-dark-40",
                             }
                         }
@@ -103,8 +102,8 @@ pub fn DocsPager(current_path: String) -> Element {
     rsx! {
         div {
             class: "mt-14 space-y-6",
-            SeparatorRoot {
-                orientation: SeparatorOrientation::Horizontal,
+            Separator {
+                orientation: Separator::Orientation::Horizontal,
                 decorative: true,
                 class: "h-px w-full bg-border-card",
             }
@@ -144,7 +143,7 @@ pub fn DocsPager(current_path: String) -> Element {
                 }
             }
             // Workaround for dioxus 0.8.0-alpha.3 markerless hydration anchor bug.
-            {()}
+            {}
         }
     }
 }

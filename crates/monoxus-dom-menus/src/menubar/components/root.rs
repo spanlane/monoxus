@@ -10,12 +10,12 @@ use monoxus_dom_foundation::agent::{
     DispatchExecResult, SurfaceMetaDefaults, cancel_current_agent_action, use_agent_surface,
 };
 use monoxus_dom_foundation::foundation::{
-    compose::{collect_user_attrs, merge_props},
-    shared::{Direction, ScopeHandle, use_direction_context, use_stable_id},
+    compose::{collect_user_attrs, merge_props, push_attr_opt},
+    shared::{Direction, Orientation, ScopeHandle, use_direction_context, use_stable_id},
     state::{ControllableConfig, use_controllable_signal_config},
 };
 use crate::menu::{MenuOpenFocusTarget, MenuPart, MenuVariant};
-use crate::menubar::{MenubarRelationships, MenubarRootAttributes, MenubarRuntimeContext};
+use crate::menubar::{MenubarRelationships, MenubarRuntimeContext};
 
 #[derive(Props, Clone, PartialEq)]
 pub struct MenubarRootProps {
@@ -35,6 +35,12 @@ pub struct MenubarRootProps {
     pub on_value_change_details: Option<EventHandler<ChangeEvent<String>>>,
     #[props(default)]
     pub dir: Option<Direction>,
+    #[props(default)]
+    pub orientation: Orientation,
+    #[props(default = true)]
+    pub modal: bool,
+    #[props(default = false)]
+    pub disabled: bool,
     #[props(default = true)]
     pub loop_focus: bool,
     #[props(default = false)]
@@ -90,15 +96,22 @@ pub fn MenubarRoot(props: MenubarRootProps) -> Element {
 
     {
         let mut st = runtime.state;
-        let changed = st
-            .try_peek()
-            .is_ok_and(|s| s.direction() != effective_dir || s.loop_focus() != props.loop_focus);
+        let changed = st.try_peek().is_ok_and(|s| {
+            s.direction() != effective_dir
+                || s.loop_focus() != props.loop_focus
+                || s.orientation() != props.orientation
+                || s.is_modal() != props.modal
+                || s.is_disabled() != props.disabled
+        });
         if changed {
             let _ = st.try_write().map(|mut w| {
                 let next = w
                     .clone()
                     .with_direction(effective_dir)
-                    .with_loop_focus(props.loop_focus);
+                    .with_loop_focus(props.loop_focus)
+                    .with_orientation(props.orientation)
+                    .with_modal(props.modal)
+                    .with_disabled(props.disabled);
                 *w = next;
             });
         }
@@ -130,7 +143,7 @@ pub fn MenubarRoot(props: MenubarRootProps) -> Element {
                 .with_items(items)
         }
     };
-    let agent_rt = runtime;
+    let agent_rt = runtime.clone();
     let reader_snap = build_menubar_snapshot;
     use_agent_surface(
         props.agent.as_ref(),
@@ -180,16 +193,34 @@ pub fn MenubarRoot(props: MenubarRootProps) -> Element {
         move || Rc::new(reader_snap),
     );
 
-    let attrs = MenubarRootAttributes::new(root_id, effective_dir);
+    let mut attrs = runtime.state.read().root_attrs();
+    attrs.id = root_id;
     let part_attr = MenuPart::Root.static_data_attr_name(MenuVariant::Menubar);
 
-    let base = vec![
-        Attribute::new("id", attrs.id, None, false),
-        Attribute::new("role", attrs.role, None, false),
-        Attribute::new("aria-orientation", attrs.aria_orientation, None, false),
-        Attribute::new("dir", attrs.dir, None, false),
-        Attribute::new(part_attr, "", None, false),
-    ];
+    let mut base = Vec::with_capacity(10);
+    base.push(Attribute::new("id", attrs.id, None, false));
+    base.push(Attribute::new("role", attrs.role, None, false));
+    base.push(Attribute::new(
+        "aria-orientation",
+        attrs.aria_orientation,
+        None,
+        false,
+    ));
+    base.push(Attribute::new(
+        "data-orientation",
+        attrs.data_orientation,
+        None,
+        false,
+    ));
+    push_attr_opt(&mut base, "data-modal", attrs.data_modal);
+    push_attr_opt(
+        &mut base,
+        "data-has-submenu-open",
+        attrs.data_has_submenu_open,
+    );
+    push_attr_opt(&mut base, "data-disabled", attrs.data_disabled);
+    base.push(Attribute::new("dir", attrs.dir, None, false));
+    base.push(Attribute::new(part_attr, "", None, false));
     let user = collect_user_attrs(props.class, props.style, props.attributes);
     let merged = merge_props(base, user);
 

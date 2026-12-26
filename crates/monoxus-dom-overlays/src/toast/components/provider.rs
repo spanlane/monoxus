@@ -9,8 +9,8 @@ use ui_sdk::agent::{
 
 use monoxus_dom_foundation::agent::{DispatchExecResult, SurfaceMetaDefaults, use_agent_surface};
 use crate::toast::runtime::{
-    ToastManager, allocate_local_provider_store, toast, toast_store_signal,
-    unregister_local_provider_store,
+    ToastManager, allocate_local_provider_store, register_toast_provider_mount, toast,
+    toast_store_signal, unregister_local_provider_store, unregister_toast_provider_mount,
 };
 use crate::toast::types::{ToastConfig, normalize_toaster_id};
 
@@ -131,10 +131,36 @@ pub fn ToastProvider(props: ToastProviderProps) -> Element {
         Some(id)
     };
 
+    let registered_mount_key = use_hook(|| {
+        let initial_key = normalize_toaster_id(resolved_toaster_id.as_deref());
+        register_toast_provider_mount(initial_key.as_deref());
+        Rc::new(RefCell::new(Some(initial_key)))
+    });
+
+    {
+        let next_key = normalize_toaster_id(resolved_toaster_id.as_deref());
+        let prev_key = {
+            let mut slot = registered_mount_key.borrow_mut();
+            if slot.as_ref() != Some(&next_key) {
+                slot.replace(next_key.clone())
+            } else {
+                None
+            }
+        };
+        if let Some(old_key) = prev_key {
+            unregister_toast_provider_mount(old_key.as_deref());
+            register_toast_provider_mount(next_key.as_deref());
+        }
+    }
+
     use_drop({
         let local_store_id = Rc::clone(&local_store_id);
+        let registered_mount_key = Rc::clone(&registered_mount_key);
         move || {
             let _ = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+                if let Some(mounted_key) = registered_mount_key.borrow_mut().take() {
+                    unregister_toast_provider_mount(mounted_key.as_deref());
+                }
                 if let Some(local_id) = local_store_id.borrow_mut().take() {
                     unregister_local_provider_store(&local_id);
                 }

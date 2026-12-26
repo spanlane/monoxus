@@ -4,7 +4,9 @@ use monoxus_dom_foundation::foundation::compose::{
     collect_user_attrs, merge_props, push_attr_opt, push_event_handler,
 };
 
-pub use ui_sdk::separator::*;
+pub use ui_sdk::separator::{
+    Separator as SeparatorModel, SeparatorAttributes, SeparatorOrientation,
+};
 
 /// Properties for the headless `Separator` component.
 #[derive(Clone, PartialEq, Props)]
@@ -30,7 +32,7 @@ pub struct SeparatorProps {
 /// Headless separator component rendering semantic or decorative dividers.
 #[component]
 pub fn Separator(props: SeparatorProps) -> Element {
-    let state = Separator::new()
+    let state = SeparatorModel::new()
         .with_orientation(props.orientation)
         .with_decorative(props.decorative);
     let attrs = state.attributes();

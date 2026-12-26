@@ -1,14 +1,31 @@
 use super::{ComponentDoc, DataAttrDoc, KeyboardDoc, PartDoc, PropDoc};
 
+pub(super) const TIME_FIELD_SEGMENT_PART: PartDoc = PartDoc {
+    name: "TimeFieldSegment",
+    description: "Individual interactive spinbutton (`role=\"spinbutton\"`) or literal separator segment.",
+    props: &[
+        PropDoc { name: "part", type_simple: "SegmentKind", type_full: "SegmentKind", default: None, required: true, description: "Segment kind (Hour, Minute, Second, DayPeriod, Literal)." },
+        PropDoc { name: "index", type_simple: "usize", type_full: "Option<usize>", default: None, required: false, description: "Template position index distinguishing repeated literal segments." },
+        PropDoc { name: "on_paste", type_simple: "EventHandler<ClipboardEvent>", type_full: "Option<EventHandler<ClipboardEvent>>", default: None, required: false, description: "Paste handler composed with ISO time parsing." },
+    ],
+    data_attrs: &[
+        DataAttrDoc { name: "data-time-field-segment", values: "\"\"", description: "Identifies a time field segment." },
+        DataAttrDoc { name: "data-segment", values: "\"hour\" | \"minute\" | \"second\" | \"dayPeriod\" | \"literal\"", description: "Segment kind token." },
+        DataAttrDoc { name: "data-placeholder", values: "\"\"", description: "Present when showing a placeholder value." },
+        DataAttrDoc { name: "data-invalid", values: "\"\"", description: "Present when invalid." },
+        DataAttrDoc { name: "data-disabled", values: "\"\"", description: "Present when disabled." },
+        DataAttrDoc { name: "data-readonly", values: "\"\"", description: "Present when read-only." },
+    ],
+    css_vars: &[],
+};
+
 pub(super) const TIME_FIELD_DOC: ComponentDoc = ComponentDoc {
     slug: "time-field",
     title: "Time Field",
     description: "Segmented wall-clock time spinbutton input supporting 12/24-hour cycles, configurable hour/minute/second granularity, keyboard stepping, paste parsing, validation, and hidden form input sync.",
     keywords: "time field input segment spinbutton clock hour minute second form",
-    anatomy: "use monoxus::TimeField;\n\nrsx! {\n    TimeField::Root {\n        TimeField::Label { \"Meeting time\" }\n        TimeField::Input {\n            render_children: move |segments| rsx! {\n                for seg in segments {\n                    TimeField::Segment {\n                        key: \"{seg.index}\",\n                        part: seg.kind(),\n                        index: Some(seg.index),\n                    }\n                }\n            }\n        }\n    }\n}",
+    anatomy: "use monoxus::TimeField;\n\nrsx! {\n    TimeField {\n        TimeField::Label {}\n        TimeField::Input {\n            TimeField::Segment {}\n        }\n    }\n}",
     source_path: "crates/monoxus-dom-datetime/src/time_field/mod.rs",
-    aria_url: "https://www.w3.org/WAI/ARIA/apg/patterns/spinbutton/",
-    aria_label: "WAI-ARIA Spinbutton Pattern",
     parts: &[
         PartDoc {
             name: "TimeFieldRoot",
@@ -33,7 +50,7 @@ pub(super) const TIME_FIELD_DOC: ComponentDoc = ComponentDoc {
                 PropDoc { name: "required", type_simple: "bool", type_full: "bool", default: Some("false"), required: false, description: "Marks the field and hidden input as required." },
                 PropDoc { name: "read_only_segments", type_simple: "Vec<EditableSegmentKind>", type_full: "Vec<EditableSegmentKind>", default: Some("Vec::new()"), required: false, description: "Specific segments locked as read-only." },
                 PropDoc { name: "validate", type_simple: "Callback<TimeValue, Option<Vec<String>>>", type_full: "Option<Callback<TimeValue, Option<Vec<String>>>>", default: None, required: false, description: "Custom validator returning optional error messages." },
-                PropDoc { name: "on_invalid", type_simple: "EventHandler<FieldInvalidEvent>", type_full: "Option<EventHandler<FieldInvalidEvent>>", default: None, required: false, description: "Called when validation transitions to invalid." },
+                PropDoc { name: "on_invalid", type_simple: "EventHandler<TimeField::InvalidEvent>", type_full: "Option<EventHandler<TimeField::InvalidEvent>>", default: None, required: false, description: "Called when validation transitions to invalid." },
                 PropDoc { name: "error_message_id", type_simple: "String", type_full: "Option<String>", default: None, required: false, description: "External error message ID linked via aria-describedby when invalid." },
                 PropDoc { name: "dir", type_simple: "Direction", type_full: "Option<Direction>", default: None, required: false, description: "Reading direction override (Ltr or Rtl)." },
             ],
@@ -46,7 +63,7 @@ pub(super) const TIME_FIELD_DOC: ComponentDoc = ComponentDoc {
             props: &[
                 PropDoc { name: "name", type_simple: "String", type_full: "Option<String>", default: None, required: false, description: "Form field name for the hidden `<input>` submitting ISO time strings." },
                 PropDoc { name: "form", type_simple: "String", type_full: "Option<String>", default: None, required: false, description: "Associates the hidden input with a form ID." },
-                PropDoc { name: "render_children", type_simple: "Callback<Vec<TimeFieldSegmentItem>, Element>", type_full: "Option<Callback<Vec<TimeFieldSegmentItem>, Element>>", default: None, required: false, description: "Render callback receiving the ordered time segment items." },
+                PropDoc { name: "render_children", type_simple: "Callback<Vec<TimeField::SegmentItem>, Element>", type_full: "Option<Callback<Vec<TimeField::SegmentItem>, Element>>", default: None, required: false, description: "Render callback receiving the ordered time segment items." },
                 PropDoc { name: "on_focus_out", type_simple: "EventHandler<FocusEvent>", type_full: "Option<EventHandler<FocusEvent>>", default: None, required: false, description: "Called when focus leaves the input group." },
             ],
             data_attrs: &[
@@ -58,27 +75,10 @@ pub(super) const TIME_FIELD_DOC: ComponentDoc = ComponentDoc {
             ],
             css_vars: &[],
         },
-        PartDoc {
-            name: "TimeFieldSegment",
-            description: "Individual interactive spinbutton (`role=\"spinbutton\"`) or literal separator segment.",
-            props: &[
-                PropDoc { name: "part", type_simple: "SegmentKind", type_full: "SegmentKind", default: None, required: true, description: "Segment kind (Hour, Minute, Second, DayPeriod, Literal)." },
-                PropDoc { name: "index", type_simple: "usize", type_full: "Option<usize>", default: None, required: false, description: "Template position index distinguishing repeated literal segments." },
-                PropDoc { name: "on_paste", type_simple: "EventHandler<ClipboardEvent>", type_full: "Option<EventHandler<ClipboardEvent>>", default: None, required: false, description: "Paste handler composed with ISO time parsing." },
-            ],
-            data_attrs: &[
-                DataAttrDoc { name: "data-time-field-segment", values: "\"\"", description: "Identifies a time field segment." },
-                DataAttrDoc { name: "data-segment", values: "\"hour\" | \"minute\" | \"second\" | \"dayPeriod\" | \"literal\"", description: "Segment kind token." },
-                DataAttrDoc { name: "data-placeholder", values: "\"\"", description: "Present when showing a placeholder value." },
-                DataAttrDoc { name: "data-invalid", values: "\"\"", description: "Present when invalid." },
-                DataAttrDoc { name: "data-disabled", values: "\"\"", description: "Present when disabled." },
-                DataAttrDoc { name: "data-readonly", values: "\"\"", description: "Present when read-only." },
-            ],
-            css_vars: &[],
-        },
+        TIME_FIELD_SEGMENT_PART,
         PartDoc {
             name: "TimeFieldLabel",
-            description: "Accessible label linked to TimeFieldInput via `aria-labelledby`; clicking focuses the first interactive segment.",
+            description: "Accessible label linked to TimeField::Input via `aria-labelledby`; clicking focuses the first interactive segment.",
             props: &[],
             data_attrs: &[
                 DataAttrDoc { name: "data-time-field-label", values: "\"\"", description: "Identifies the time field label." },

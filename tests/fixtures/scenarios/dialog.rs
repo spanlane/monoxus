@@ -1,6 +1,6 @@
 use dioxus::prelude::*;
-use monoxus::dialog::{
-    DialogClose, DialogContent, DialogDescription, DialogOverlay, DialogPortal, DialogRoot,
+use monoxus_dom_overlays_core::dialog::{
+    DialogClose, DialogPopup, DialogDescription, DialogBackdrop, DialogPortal, DialogRoot,
     DialogTitle, DialogTrigger,
 };
 
@@ -81,9 +81,9 @@ pub fn DialogPlayground() -> Element {
                         ", "
                         code { class: "rounded bg-slate-100 px-1.5 py-0.5 text-xs font-mono text-blue-600", "<DialogPortal>" }
                         ", "
-                        code { class: "rounded bg-slate-100 px-1.5 py-0.5 text-xs font-mono text-blue-600", "<DialogOverlay>" }
+                        code { class: "rounded bg-slate-100 px-1.5 py-0.5 text-xs font-mono text-blue-600", "<DialogBackdrop>" }
                         ", and "
-                        code { class: "rounded bg-slate-100 px-1.5 py-0.5 text-xs font-mono text-blue-600", "<DialogContent>" }
+                        code { class: "rounded bg-slate-100 px-1.5 py-0.5 text-xs font-mono text-blue-600", "<DialogPopup>" }
                         "."
                     }
                 }
@@ -97,7 +97,7 @@ pub fn DialogPlayground() -> Element {
                         "Edit Profile"
                     }
                     DialogPortal {
-                        DialogOverlay {
+                        DialogBackdrop {
                             id: "dialog-overlay",
                             class: "fixed inset-0 z-50 bg-slate-900/60 backdrop-blur-sm",
                             style: "position: fixed; inset: 0; width: 100%; height: 100%;",
@@ -105,7 +105,7 @@ pub fn DialogPlayground() -> Element {
                         div {
                             class: "fixed inset-0 z-50 flex items-center justify-center p-4 pointer-events-none",
                             style: "position: fixed; inset: 0; pointer-events: none;",
-                            DialogContent {
+                            DialogPopup {
                                 id: "dialog-content",
                                 aria_labelledby: "dialog-title".to_string(),
                                 aria_describedby: "dialog-description".to_string(),

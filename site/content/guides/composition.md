@@ -15,19 +15,19 @@ Every DOM-rendering Monoxus primitive part accepts a shared set of styling, comp
 | `class` | `Option<String>` | CSS class names merged with primitive-owned classes via `merge_props`. |
 | `style` | `Option<String>` | Inline CSS declarations merged with primitive-owned styles via `merge_props`. |
 | `attributes` | `Vec<Attribute>` (`#[props(extends = GlobalAttributes)]`) | Standard HTML, ARIA, `data-*`, and DOM event attributes forwarded to the rendered element. |
-| `child` | `Option<Callback<Vec<Attribute>, Element>>` | Custom render callback receiving merged attributes (`..props`). Floating `*Content` and stateful parts document their specialized payload type (`FloatingContentChildProps`, `ChildProps<S>`) inline. |
+| `child` | `Option<Callback<Vec<Attribute>, Element>>` | Custom render callback receiving merged attributes (`..props`). `DatePicker::Content`, `DateRangePicker::Content`, and stateful parts document their specialized payload type (`FloatingContentChildProps`, `ChildProps<S>`) inline. |
 | `on_mounted` | `Option<EventHandler<MountedEvent>>` | Callback invoked when the underlying DOM element mounts. |
-| `agent` | `Option<AgentHints>` | Semantic hints overriding label, description, confirmation, secret, hidden, or inert flags inside `<AgentProvider>`. |
+| `agent` | `Option<Agent::Hints>` | Semantic hints overriding label, description, confirmation, secret, hidden, or inert flags inside `Agent::Provider`. |
 | `children` | `Element` | Inner child elements rendered inside the part. |
 
-Non-DOM context provider parts (such as `Dialog::Root`, `Popover::Root`, `*::Portal`, and `*::Sub`) accept only `id`, `agent`, and `children` in addition to their component-specific state props.
+Non-DOM context provider parts (such as `Dialog`, `Popover`, `*::Portal`, and `*::Sub`) accept only `id`, `agent`, and `children` in addition to their component-specific state props.
 
 ## Controlled and Uncontrolled State
 
-Stateful primitives such as `DialogRoot`, `TabsRoot`, `SelectRoot`, and `TooltipRoot` share a unified controlled/uncontrolled pattern:
+Stateful primitives such as `Dialog`, `Tabs`, `Select`, and `Tooltip` share a unified controlled/uncontrolled pattern:
 
 - **Uncontrolled**: Pass `default_open: true` or `default_value: "account"` and let the primitive manage its internal signal.
-- **Controlled**: Pass `Option<T>` (`open: Some(open())` or `value: active()`) alongside `on_open_change` or `on_value_change`. If your callback declines to update the controlled value (controlled veto), the primitive suppresses any 1-frame state flash and keeps the rendered DOM synchronized with your prop.
+- **Controlled**: Pass `Option<T>` (`open: open()` or `value: active()`) alongside `on_open_change` or `on_value_change`. If your callback declines to update the controlled value (controlled veto), the primitive suppresses any 1-frame state flash and keeps the rendered DOM synchronized with your prop.
 
 ```rust
 use dioxus::prelude::*;
@@ -38,13 +38,13 @@ pub fn ControlledDialog() -> Element {
     let mut open = use_signal(|| false);
 
     rsx! {
-        Dialog::Root {
-            open: Some(open()),
+        Dialog {
+            open: open(),
             on_open_change: move |next| open.set(next),
             Dialog::Trigger { "Open" }
             Dialog::Portal {
-                Dialog::Overlay {}
-                Dialog::Content { "Controlled content" }
+                Dialog::Backdrop {}
+                Dialog::Popup { "Controlled content" }
             }
         }
     }
@@ -53,16 +53,16 @@ pub fn ControlledDialog() -> Element {
 
 ## The `child` Prop and `merge_props`
 
-Every DOM-rendering primitive part accepts an optional `child: Option<Callback<Vec<Attribute>, Element>>` prop (replacing `as_child` / `render_child`). Inside each part, Monoxus calls `merge_props` to combine primitive-owned ARIA/data attributes, inline styles, classes, and event listeners with user-supplied props before invoking `child`:
+Every DOM-rendering primitive part accepts an optional `child: Option<Callback<Vec<Attribute>, Element>>` prop for custom element composition. Inside each part, Monoxus calls `merge_props` to combine primitive-owned ARIA/data attributes, inline styles, classes, and event listeners with user-supplied props before invoking `child`:
 
 - **`class`**: Concatenates primitive and user classes with whitespace deduplication.
 - **`style`**: Merges inline CSS declarations cleanly with user declarations winning on duplicate properties.
-- **`aria-describedby`**: Merges ID token lists without clobbering sibling triggers (essential when stacking `TooltipTrigger` + `DialogTrigger`).
+- **`aria-describedby`**: Merges ID token lists without clobbering sibling triggers (essential when stacking `Tooltip::Trigger` + `Dialog::Trigger`).
 - **Event listeners (`onclick`, `onkeydown`, etc.)**: Chains user listeners before primitive listeners so calling `evt.prevent_default()` in a user handler cleanly vetoes the outer primitive's default action.
 
-> **Dioxus 0.8 tip**: Annotate the `child` closure parameter explicitly as `props: Vec<Attribute>` (or `c: FloatingContentChildProps` on floating `*Content` parts) so Rust can infer the `..props` spread without hitting `E0282`. Also avoid naming a `#[component]` function parameter literally `props` (use `attrs: Vec<Attribute>` instead).
+> **Dioxus 0.8 tip**: Annotate the `child` closure parameter explicitly as `props: Vec<Attribute>` (or `c: FloatingContentChildProps` on `DatePicker::Content` / `DateRangePicker::Content`) so Rust can infer the `..props` spread without hitting `E0282`. Also avoid naming a `#[component]` function parameter literally `props` (use `attrs: Vec<Attribute>` instead).
 
-### Multi-Layer Trigger Composition (`TooltipTrigger -> DialogTrigger -> Button`)
+### Multi-Layer Trigger Composition (`Tooltip::Trigger -> Dialog::Trigger -> Button`)
 
 Because `merge_props` chains event listeners and unions `aria-describedby`, you can stack triggers across primitives onto a single DOM `<button>` without wrapper elements:
 
@@ -74,8 +74,8 @@ use monoxus::{Button, Dialog, Tooltip};
 pub fn TooltipDialogButton() -> Element {
     rsx! {
         Tooltip::Provider {
-            Dialog::Root {
-                Tooltip::Root {
+            Dialog {
+                Tooltip {
                     Tooltip::Trigger {
                         child: move |tp: Vec<Attribute>| rsx! {
                             Dialog::Trigger {
@@ -91,11 +91,13 @@ pub fn TooltipDialogButton() -> Element {
                         }
                     }
                     Tooltip::Portal {
-                        Tooltip::Content { "Opens confirmation dialog" }
+                        Tooltip::Positioner {
+                            Tooltip::Popup { "Opens confirmation dialog" }
+                        }
                     }
                 }
                 Dialog::Portal {
-                    Dialog::Content { "Confirm deletion?" }
+                    Dialog::Popup { "Confirm deletion?" }
                 }
             }
         }
@@ -105,15 +107,15 @@ pub fn TooltipDialogButton() -> Element {
 
 ### Floating Content Composition (`FloatingContentChildProps`)
 
-Floating overlay content parts (`PopoverContent`, `TooltipContent`, `HoverCardContent`, `SelectContent`, `ComboboxContent`, `DropdownMenuContent`, `ContextMenuContent`, `MenubarContent`) render a positioned outer wrapper plus the inner surface element. Their `child` callback receives `FloatingContentChildProps` containing both `wrapper_props` and `props`:
+Floating date-picker content parts (`DatePicker::Content`, `DateRangePicker::Content`) render a positioned outer wrapper plus the inner surface element. Their `child` callback receives `FloatingContentChildProps` containing both `wrapper_props` and `props`:
 
 ```rust
 use dioxus::prelude::*;
-use monoxus::Tooltip;
+use monoxus::DatePicker;
 use monoxus::foundation::compose::FloatingContentChildProps;
 
 rsx! {
-    Tooltip::Content {
+    DatePicker::Content {
         child: move |c: FloatingContentChildProps| rsx! {
             div { ..c.wrapper_props,
                 section { ..c.props, "Custom floating surface" }
@@ -136,10 +138,10 @@ use monoxus::foundation::shared::{Direction, DirectionProvider};
 pub fn RtlTabs() -> Element {
     rsx! {
         DirectionProvider { dir: Direction::Rtl,
-            Tabs::Root { default_value: "one",
+            Tabs { default_value: "one",
                 Tabs::List {
-                    Tabs::Trigger { value: "one", "First" }
-                    Tabs::Trigger { value: "two", "Second" }
+                    Tabs::Tab { value: "one", "First" }
+                    Tabs::Tab { value: "two", "Second" }
                 }
             }
         }
@@ -151,7 +153,7 @@ Directional primitives (`Tabs`, `Accordion`, `Select`, `Tooltip`, `Slider`, `Rad
 
 ## PortalHost and `Portal.disabled`
 
-Overlay portals (`DialogPortal`, `SelectPortal`, `TooltipPortal`, `PopoverPortal`, and menus) accept `host: Option<PortalHost>` from `monoxus::foundation::overlay` and `disabled: bool`:
+Overlay portals (`Dialog::Portal`, `Select::Portal`, `Tooltip::Portal`, `Popover::Portal`, and menus) accept `host: Option<PortalHost>` from `monoxus::foundation::overlay` and `disabled: bool`:
 
 - `PortalHost::Default`: Resolves `#main` first (for Dioxus root mount parity) and falls back to `document.body` when `#main` is not present.
 - `PortalHost::Inline` (or `disabled: true`): Keeps content in-place in the DOM tree without teleporting.

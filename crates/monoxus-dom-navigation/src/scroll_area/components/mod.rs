@@ -21,7 +21,7 @@ use monoxus_dom_foundation::foundation::shared::{Direction, Orientation};
 use super::{
     relationships::ScrollAreaRelationships,
     runtime::ScrollAreaRuntime,
-    types::{ScrollAreaSizes, ScrollAreaType},
+    types::{OverflowEdgeThreshold, ScrollAreaSizes, ScrollAreaType},
 };
 
 #[derive(Clone, Copy)]
@@ -31,6 +31,7 @@ pub struct ScrollAreaContext {
     pub r#type: Signal<ScrollAreaType>,
     pub dir: Signal<Direction>,
     pub scroll_hide_delay: Signal<u64>,
+    pub overflow_edge_threshold: Signal<OverflowEdgeThreshold>,
 }
 
 impl ScrollAreaContext {
@@ -45,6 +46,10 @@ impl ScrollAreaContext {
     pub fn scroll_hide_delay(&self) -> u64 {
         (self.scroll_hide_delay)()
     }
+
+    pub fn overflow_edge_threshold(&self) -> OverflowEdgeThreshold {
+        (self.overflow_edge_threshold)()
+    }
 }
 
 #[derive(Clone, Copy)]
@@ -52,6 +57,7 @@ pub struct ScrollbarContext {
     pub orientation: Orientation,
     pub scrollbar_id: Signal<String>,
     pub thumb_id: Signal<String>,
+    pub thumb_mount_rev: Signal<u64>,
     pub sizes: Signal<ScrollAreaSizes>,
     pub pointer_offset: Signal<f64>,
     pub is_dragging: Signal<bool>,

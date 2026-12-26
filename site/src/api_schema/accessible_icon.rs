@@ -5,13 +5,11 @@ pub(super) const ACCESSIBLE_ICON_DOC: ComponentDoc = ComponentDoc {
     title: "Accessible Icon",
     description: "Makes decorative icons accessible to assistive technology by hiding the visual icon and rendering a visually hidden label.",
     keywords: "accessible icon svg screen reader visually hidden a11y label",
-    anatomy: "use monoxus::AccessibleIcon;\n\nrsx! {\n    AccessibleIcon {\n        label: \"Close\",\n        svg { /* icon paths */ }\n    }\n}",
+    anatomy: "use monoxus::AccessibleIcon;\n\nrsx! {\n    AccessibleIcon {}\n}",
     source_path: "crates/monoxus-dom-navigation/src/accessible_icon.rs",
-    aria_url: "https://www.w3.org/WAI/tutorials/images/functional/",
-    aria_label: "WAI Functional Images",
     parts: &[PartDoc {
         name: "AccessibleIcon",
-        description: "Wrapper pairing a hidden visual icon with a VisuallyHidden accessible label (also aliased as AccessibleIconRoot).",
+        description: "Wrapper pairing a hidden visual icon with a VisuallyHidden accessible label.",
         props: &[PropDoc {
             name: "label",
             type_simple: "String",

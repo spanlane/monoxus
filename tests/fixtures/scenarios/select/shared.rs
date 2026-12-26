@@ -1,5 +1,5 @@
 use dioxus::prelude::*;
-use monoxus::select::{SelectItemIndicator, SelectItemText};
+use monoxus_dom_select::select::{SelectItemIndicator, SelectItemText};
 
 pub const CARD_STYLE: &str = "display: grid; gap: 1rem; padding: 1.25rem; border-radius: 0.75rem; border: 1px solid #c084fc; background-color: white; box-shadow: 0 10px 30px rgba(147, 51, 234, 0.08);";
 pub const MUTED_STYLE: &str = "margin: 0; color: #6b21a8;";

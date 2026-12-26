@@ -6,11 +6,11 @@ use dioxus::prelude::*;
 
 use monoxus_dom_foundation::foundation::{
     compose::{collect_user_attrs, merge_props, push_attr_opt},
-    shared::use_stable_id,
+    shared::{Orientation, use_stable_id},
 };
 
 use crate::combobox::{
-    attrs::{ComboboxGroupAttrs, ComboboxGroupHeadingAttrs},
+    attrs::{ComboboxGroupAttrs, ComboboxGroupLabelAttrs},
     runtime::use_combobox_context,
     types::ComboboxGroupContext,
 };
@@ -96,7 +96,7 @@ pub fn ComboboxGroup(props: ComboboxGroupProps) -> Element {
 }
 
 #[derive(Props, Clone, PartialEq)]
-pub struct ComboboxGroupHeadingProps {
+pub struct ComboboxGroupLabelProps {
     #[props(default, into)]
     pub id: Option<String>,
     #[props(default, into)]
@@ -111,54 +111,52 @@ pub struct ComboboxGroupHeadingProps {
 }
 
 #[component]
-pub fn ComboboxGroupHeading(props: ComboboxGroupHeadingProps) -> Element {
+pub fn ComboboxGroupLabel(props: ComboboxGroupLabelProps) -> Element {
     let group_ctx = try_consume_context::<ComboboxGroupContext>();
-    let stable_heading = use_stable_id(props.id.clone().map(Cow::Owned));
-    let heading_id = props.id.clone().unwrap_or_else(|| {
+    let stable_label = use_stable_id(props.id.clone().map(Cow::Owned));
+    let label_id = props.id.clone().unwrap_or_else(|| {
         if let Some(ref g) = group_ctx {
-            format!("{}-heading", g.group_id)
+            format!("{}-label", g.group_id)
         } else {
-            stable_heading.into_owned()
+            stable_label.into_owned()
         }
     });
 
-    // DEF-CBX-12: Track latest dynamic `heading_id` for `use_drop`.
-    let tracked_heading_id: Rc<RefCell<String>> =
-        use_hook(|| Rc::new(RefCell::new(heading_id.clone())));
-    if *tracked_heading_id.borrow() != heading_id {
-        *tracked_heading_id.borrow_mut() = heading_id.clone();
+    let tracked_label_id: Rc<RefCell<String>> =
+        use_hook(|| Rc::new(RefCell::new(label_id.clone())));
+    if *tracked_label_id.borrow() != label_id {
+        *tracked_label_id.borrow_mut() = label_id.clone();
     }
 
     if let Some(mut g) = group_ctx.clone()
-        && g.heading_id.try_peek().ok().as_deref() != Some(&Some(heading_id.clone()))
+        && g.heading_id.try_peek().ok().as_deref() != Some(&Some(label_id.clone()))
     {
         let _ = g
             .heading_id
             .try_write()
-            .map(|mut w| *w = Some(heading_id.clone()));
+            .map(|mut w| *w = Some(label_id.clone()));
     }
 
     {
         let g = group_ctx;
-        let tracked = Rc::clone(&tracked_heading_id);
+        let tracked = Rc::clone(&tracked_label_id);
         use_drop(move || {
-            let hid = tracked.borrow().clone();
+            let lid = tracked.borrow().clone();
             if let Some(mut group) = g
                 && let Ok(mut w) = group.heading_id.try_write()
-                && w.as_deref() == Some(&hid)
+                && w.as_deref() == Some(&lid)
             {
                 *w = None;
             }
         });
     }
 
-    let attrs = ComboboxGroupHeadingAttrs::new(heading_id);
-    let id_str = attrs.id().to_owned();
+    let attrs = ComboboxGroupLabelAttrs::new(label_id);
 
     let base = vec![
-        Attribute::new("id", id_str, None, false),
+        Attribute::new("id", attrs.id().to_owned(), None, false),
+        Attribute::new("role", attrs.role(), None, false),
         Attribute::new("data-combobox-group-label", "", None, false),
-        Attribute::new("data-combobox-group-heading", "", None, false),
     ];
 
     let user = collect_user_attrs(props.class, props.style, props.attributes);
@@ -178,6 +176,8 @@ pub fn ComboboxGroupHeading(props: ComboboxGroupHeadingProps) -> Element {
 
 #[derive(Props, Clone, PartialEq)]
 pub struct ComboboxSeparatorProps {
+    #[props(default)]
+    pub orientation: Option<Orientation>,
     #[props(default, into)]
     pub class: Option<String>,
     #[props(default, into)]
@@ -190,9 +190,15 @@ pub struct ComboboxSeparatorProps {
 
 #[component]
 pub fn ComboboxSeparator(props: ComboboxSeparatorProps) -> Element {
+    let orientation_str = match props.orientation.unwrap_or(Orientation::Horizontal) {
+        Orientation::Vertical => "vertical",
+        Orientation::Horizontal | Orientation::Both => "horizontal",
+    };
+
     let base = vec![
-        Attribute::new("role", "presentation", None, false),
-        Attribute::new("aria-hidden", "true", None, false),
+        Attribute::new("role", "separator", None, false),
+        Attribute::new("aria-orientation", orientation_str, None, false),
+        Attribute::new("data-orientation", orientation_str, None, false),
         Attribute::new("data-combobox-separator", "", None, false),
     ];
 

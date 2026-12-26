@@ -23,7 +23,7 @@ pub struct ToastTitleProps {
 
 /// Semantic `<h2>` heading for primary toast message text.
 ///
-/// Consumes [`ToastRootContext`] to fall back to `toast.title` when `children` is empty,
+/// Consumes `ToastRootContext` to fall back to `toast.title` when `children` is empty,
 /// suppresses DOM rendering and clears `aria-labelledby` when no renderable content exists,
 /// and publishes `data-type`.
 #[component]

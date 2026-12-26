@@ -1,5 +1,5 @@
 use std::cell::{Cell, RefCell};
-use std::rc::Rc;
+use std::rc::{Rc, Weak};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::Duration;
 
@@ -85,6 +85,27 @@ pub fn focus_element_reliable(target_id: &str, options: FocusOptions) {
     }
 }
 
+pub(crate) fn focus_moved_into_another_active_overlay(
+    doc: &oxidase::dom::Document,
+    target: &oxidase::dom::Element,
+) -> bool {
+    let Some(active) = doc.active_element() else {
+        return false;
+    };
+    if !active.is_connected() || matches!(active.tag_name().as_deref(), Some("body" | "html")) {
+        return false;
+    }
+    for layer_id in crate::foundation::overlay::active_overlay_layers_snapshot() {
+        if let Some(layer_el) = doc.element_by_id(&layer_id)
+            && layer_el.contains(&active)
+            && !layer_el.contains(target)
+        {
+            return true;
+        }
+    }
+    false
+}
+
 #[doc(hidden)]
 pub fn restore_focus_element_by_id(target_id: &str) {
     restore_focus_element_by_id_with_options(target_id, FocusOptions::new(true));
@@ -92,11 +113,42 @@ pub fn restore_focus_element_by_id(target_id: &str) {
 
 #[doc(hidden)]
 pub fn restore_focus_element_by_id_with_options(target_id: &str, options: FocusOptions) {
-    focus_element_by_id_with_options(target_id, options);
+    if let Some(doc) = oxidase::dom::Document::current()
+        && let Some(el) = doc.element_by_id(target_id)
+    {
+        if focus_moved_into_another_active_overlay(&doc, &el) {
+            return;
+        }
+        if is_element_focusable(&el)
+            && el.focus_sync_with_options(options).is_ok()
+            && el.has_focus()
+        {
+            return;
+        }
+    }
+    let tid = target_id.to_string();
+    spawn_root_task(async move {
+        for _ in 0..5 {
+            let _ = oxidase::frame::next_frame().await;
+            let doc = oxidase::dom::Document::current().unwrap_or_else(oxidase::document);
+            let Some(el) = doc.element_by_id(&tid) else {
+                continue;
+            };
+            if focus_moved_into_another_active_overlay(&doc, &el) {
+                break;
+            }
+            if !is_element_focusable(&el) {
+                continue;
+            }
+            if el.focus_with_options(options).await.is_ok() && el.has_focus() {
+                break;
+            }
+        }
+    });
 }
 
-/// Focuses `el` synchronously with `options` when connected, falling back to a bounded 5-frame
-/// `next_frame()` retry loop if the element does not immediately accept focus.
+/// Focuses `el` unconditionally with `options` when connected, falling back to a bounded
+/// 5-frame `next_frame()` retry loop if the element does not immediately accept focus.
 #[doc(hidden)]
 pub fn focus_element_with_options(el: &oxidase::dom::Element, options: FocusOptions) {
     if el.is_connected() && el.focus_sync_with_options(options).is_ok() && el.has_focus() {
@@ -108,6 +160,43 @@ pub fn focus_element_with_options(el: &oxidase::dom::Element, options: FocusOpti
             let _ = oxidase::frame::next_frame().await;
             if !target.is_connected() {
                 break;
+            }
+            if !is_element_focusable(&target) {
+                continue;
+            }
+            if target.focus_with_options(options).await.is_ok() && target.has_focus() {
+                break;
+            }
+        }
+    });
+}
+
+/// Overlay-guarded focus restoration for a captured element handle, matching
+/// [`restore_focus_element_by_id_with_options`] with a bounded 5-frame retry loop and
+/// `focus_moved_into_another_active_overlay` protection.
+#[doc(hidden)]
+pub fn restore_focus_element_with_options(el: &oxidase::dom::Element, options: FocusOptions) {
+    if let Some(doc) = oxidase::dom::Document::current()
+        && focus_moved_into_another_active_overlay(&doc, el)
+    {
+        return;
+    }
+    if el.is_connected() && el.focus_sync_with_options(options).is_ok() && el.has_focus() {
+        return;
+    }
+    let target = el.clone();
+    spawn_root_task(async move {
+        for _ in 0..5 {
+            let _ = oxidase::frame::next_frame().await;
+            if !target.is_connected() {
+                break;
+            }
+            let doc = oxidase::dom::Document::current().unwrap_or_else(oxidase::document);
+            if focus_moved_into_another_active_overlay(&doc, &target) {
+                break;
+            }
+            if !is_element_focusable(&target) {
+                continue;
             }
             if target.focus_with_options(options).await.is_ok() && target.has_focus() {
                 break;
@@ -320,14 +409,13 @@ pub fn restore_tab_order(container_id: &str) {
 /// and `PointerDown`/`PointerMove` emit `false` on transitions.
 #[allow(dead_code)]
 pub fn start_keyboard_modality_monitor(on_change: impl FnMut(bool) + 'static) -> WatcherGuard {
-    let runtime = dioxus::core::Runtime::try_current();
-    let scope_id = runtime.as_ref().and_then(|rt| rt.try_current_scope_id());
+    let live_scope = super::LiveScopeHandle::capture_current();
     type ModalityCallbackCell = Rc<RefCell<Box<dyn FnMut(bool)>>>;
     let on_change_cell: ModalityCallbackCell = Rc::new(RefCell::new(Box::new(on_change)));
     let last_is_keyboard = Rc::new(Cell::new(None::<bool>));
 
     let emit = {
-        let runtime = runtime.clone();
+        let live_scope = live_scope.clone();
         let on_change_cell = Rc::clone(&on_change_cell);
         let last_is_keyboard = Rc::clone(&last_is_keyboard);
         move |is_keyboard: bool| {
@@ -340,9 +428,8 @@ pub fn start_keyboard_modality_monitor(on_change: impl FnMut(bool) + 'static) ->
                     cb(is_keyboard);
                 }
             };
-            if let Some(rt) = &runtime {
-                let scope = scope_id.unwrap_or(dioxus::core::ScopeId::ROOT);
-                rt.in_scope(scope, invoke);
+            if let Some(scope) = &live_scope {
+                scope.run(invoke);
             } else {
                 invoke();
             }
@@ -395,6 +482,135 @@ pub fn use_is_using_keyboard() -> Signal<bool> {
     });
 
     is_using_keyboard
+}
+
+struct DomKeyboardModalityState {
+    runtime: Weak<dioxus::core::Runtime>,
+    had_keyboard: bool,
+    observer: Option<WatcherGuard>,
+}
+
+impl Default for DomKeyboardModalityState {
+    fn default() -> Self {
+        Self {
+            runtime: Weak::new(),
+            had_keyboard: true,
+            observer: None,
+        }
+    }
+}
+
+impl Drop for DomKeyboardModalityState {
+    fn drop(&mut self) {
+        // `DomKeyboardModalityState` lives exclusively in TLS; its destructor only runs during
+        // OS thread teardown, where `oxidase`'s capture-observer TLS may already be destroyed
+        // (causing `WatcherGuard::drop` -> `LocalKey::with` to panic and abort with SIGTRAP).
+        // Live runtime transitions explicitly stop `prev_observer` in
+        // `ensure_dom_keyboard_modality_tracker()`.
+        if let Some(observer) = self.observer.take() {
+            std::mem::forget(observer);
+        }
+    }
+}
+
+thread_local! {
+    static DOM_KEYBOARD_MODALITY: RefCell<DomKeyboardModalityState> =
+        RefCell::new(DomKeyboardModalityState::default());
+}
+
+fn is_non_modality_key(key: &str) -> bool {
+    matches!(
+        key,
+        "Shift"
+            | "Control"
+            | "Alt"
+            | "AltGraph"
+            | "Meta"
+            | "CapsLock"
+            | "NumLock"
+            | "ScrollLock"
+            | "Dead"
+            | "Process"
+            | "Unidentified"
+            | ""
+    )
+}
+
+/// Ensures the document-level capture-phase `KeyDown | PointerDown` modality tracker is
+/// installed for the active Dioxus [`dioxus::core::Runtime`].
+///
+/// Keyed by `Weak<dioxus::core::Runtime>` (`Rc::ptr_eq` on upgraded live `Rc`) so sequential
+/// runtimes (e.g., native Blitz tests) never suffer heap ABA address reuse and always start
+/// cleanly with `had_keyboard = true`. When `Runtime::try_current()` is `None`, existing
+/// `had_keyboard` state is preserved without clobbering.
+pub fn ensure_dom_keyboard_modality_tracker() {
+    let current_rt = dioxus::core::Runtime::try_current();
+    let (needs_install, prev_observer) = DOM_KEYBOARD_MODALITY.with(|cell| {
+        let mut state = cell.borrow_mut();
+        match current_rt.as_ref() {
+            Some(cur) => {
+                let same_live_runtime = state
+                    .runtime
+                    .upgrade()
+                    .is_some_and(|prev| Rc::ptr_eq(&prev, cur));
+                if same_live_runtime && state.observer.is_some() {
+                    return (false, None);
+                }
+                if !same_live_runtime {
+                    state.runtime = Rc::downgrade(cur);
+                    state.had_keyboard = true;
+                }
+                (true, state.observer.take())
+            }
+            None => {
+                if state.observer.is_some() {
+                    return (false, None);
+                }
+                (true, None)
+            }
+        }
+    });
+    drop(prev_observer);
+
+    if !needs_install {
+        return;
+    }
+
+    let Ok(guard) = oxidase::dom::observer::observe_capture_events_with_mask(
+        CaptureEventMask::KEY_DOWN | CaptureEventMask::POINTER_DOWN,
+        move |event| match event.kind {
+            oxidase::dom::observer::CaptureEventKind::PointerDown { .. } => {
+                DOM_KEYBOARD_MODALITY.with(|cell| {
+                    if let Ok(mut s) = cell.try_borrow_mut() {
+                        s.had_keyboard = false;
+                    }
+                });
+            }
+            oxidase::dom::observer::CaptureEventKind::KeyDown { key, is_composing } => {
+                if !is_composing && !is_non_modality_key(&key) {
+                    DOM_KEYBOARD_MODALITY.with(|cell| {
+                        if let Ok(mut s) = cell.try_borrow_mut() {
+                            s.had_keyboard = true;
+                        }
+                    });
+                }
+            }
+            oxidase::dom::observer::CaptureEventKind::Click { .. }
+            | oxidase::dom::observer::CaptureEventKind::FocusIn => {}
+        },
+    ) else {
+        return;
+    };
+
+    let displaced = DOM_KEYBOARD_MODALITY.with(|cell| cell.borrow_mut().observer.replace(guard));
+    drop(displaced);
+}
+
+/// Returns whether the most recent user input modality observed on the active document was a
+/// non-modifier, non-composing keyboard `KeyDown` (rather than `PointerDown`).
+pub fn dom_had_keyboard_modality() -> bool {
+    ensure_dom_keyboard_modality_tracker();
+    DOM_KEYBOARD_MODALITY.with(|cell| cell.borrow().had_keyboard)
 }
 
 /// Composite focus-exit tracker for multi-part and portaled overlay controls whose DOM focus

@@ -6,7 +6,7 @@ pub(super) const DATE_FIELD_INPUT_PART: PartDoc = PartDoc {
     props: &[
         PropDoc { name: "name", type_simple: "String", type_full: "Option<String>", default: None, required: false, description: "Form field name for the hidden `<input>` submitting ISO-8601 values." },
         PropDoc { name: "form", type_simple: "String", type_full: "Option<String>", default: None, required: false, description: "Associates the hidden input with a form ID." },
-        PropDoc { name: "render_children", type_simple: "Callback<Vec<DateFieldSegmentItem>, Element>", type_full: "Option<Callback<Vec<DateFieldSegmentItem>, Element>>", default: None, required: false, description: "Render callback receiving the ordered locale segment items." },
+        PropDoc { name: "render_children", type_simple: "Callback<Vec<DateField::SegmentItem>, Element>", type_full: "Option<Callback<Vec<DateField::SegmentItem>, Element>>", default: None, required: false, description: "Render callback receiving the ordered locale segment items." },
         PropDoc { name: "on_focus_out", type_simple: "EventHandler<FocusEvent>", type_full: "Option<EventHandler<FocusEvent>>", default: None, required: false, description: "Called when focus leaves the input group." },
     ],
     data_attrs: &[
@@ -40,7 +40,7 @@ pub(super) const DATE_FIELD_SEGMENT_PART: PartDoc = PartDoc {
 
 pub(super) const DATE_FIELD_LABEL_PART: PartDoc = PartDoc {
     name: "DateFieldLabel",
-    description: "Accessible label linked to DateFieldInput via `aria-labelledby`; clicking focuses the first interactive segment.",
+    description: "Accessible label linked to DateField::Input via `aria-labelledby`; clicking focuses the first interactive segment.",
     props: &[],
     data_attrs: &[
         DataAttrDoc { name: "data-date-field-label", values: "\"\"", description: "Identifies the date field label." },
@@ -55,10 +55,8 @@ pub(super) const DATE_FIELD_DOC: ComponentDoc = ComponentDoc {
     title: "Date Field",
     description: "Segmented date and date-time spinbutton input with locale-aware formatting, keyboard stepping, clipboard paste parsing, validation, Field context integration, and hidden form input sync.",
     keywords: "date field input segment spinbutton datetime form validation locale",
-    anatomy: "use monoxus::DateField;\n\nrsx! {\n    DateField::Root {\n        DateField::Label { \"Event date\" }\n        DateField::Input {\n            render_children: move |segments| rsx! {\n                for seg in segments {\n                    DateField::Segment {\n                        key: \"{seg.index}\",\n                        part: seg.kind(),\n                        index: Some(seg.index),\n                    }\n                }\n            }\n        }\n    }\n}",
+    anatomy: "use monoxus::DateField;\n\nrsx! {\n    DateField {\n        DateField::Label {}\n        DateField::Input {\n            DateField::Segment {}\n        }\n    }\n}",
     source_path: "crates/monoxus-dom-datetime/src/date_field/mod.rs",
-    aria_url: "https://www.w3.org/WAI/ARIA/apg/patterns/spinbutton/",
-    aria_label: "WAI-ARIA Spinbutton Pattern",
     parts: &[
         PartDoc {
             name: "DateFieldRoot",
@@ -86,7 +84,7 @@ pub(super) const DATE_FIELD_DOC: ComponentDoc = ComponentDoc {
                 PropDoc { name: "read_only_segments", type_simple: "Vec<EditableSegmentKind>", type_full: "Vec<EditableSegmentKind>", default: Some("Vec::new()"), required: false, description: "Specific segments locked as read-only while others remain editable." },
                 PropDoc { name: "is_date_unavailable", type_simple: "Callback<CalendarDate, bool>", type_full: "Option<Callback<CalendarDate, bool>>", default: None, required: false, description: "Marks matching calendar dates as invalid/unavailable." },
                 PropDoc { name: "validate", type_simple: "Callback<DateValue, Option<Vec<String>>>", type_full: "Option<Callback<DateValue, Option<Vec<String>>>>", default: None, required: false, description: "Custom validator returning optional error messages." },
-                PropDoc { name: "on_invalid", type_simple: "EventHandler<FieldInvalidEvent>", type_full: "Option<EventHandler<FieldInvalidEvent>>", default: None, required: false, description: "Called when validation transitions to an invalid reason." },
+                PropDoc { name: "on_invalid", type_simple: "EventHandler<DateField::InvalidEvent>", type_full: "Option<EventHandler<DateField::InvalidEvent>>", default: None, required: false, description: "Called when validation transitions to an invalid reason." },
                 PropDoc { name: "error_message_id", type_simple: "String", type_full: "Option<String>", default: None, required: false, description: "Element ID of an external error message linked via aria-describedby when invalid." },
                 PropDoc { name: "dir", type_simple: "Direction", type_full: "Option<Direction>", default: None, required: false, description: "Reading direction override (Ltr or Rtl)." },
             ],

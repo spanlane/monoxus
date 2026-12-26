@@ -71,6 +71,33 @@ pub fn NavigationMenuArrow(props: NavigationMenuArrowProps) -> Element {
         pos_style.push_str(&format!(" top: {y}px;"));
     }
 
+    // Explicitly remove dropped `left`/`top` inline properties on axis flip so Dioxus Web
+    // (`#5810`) does not retain stale coordinates without remounting the element or emitting
+    // `left: auto;`/`top: auto;` that would override Tailwind edge classes.
+    let aid_for_cleanup = arrow_id.clone();
+    let has_arrow_x = arrow_x.is_some();
+    let has_arrow_y = arrow_y.is_some();
+    use_effect(use_reactive(
+        (&aid_for_cleanup, &has_arrow_x, &has_arrow_y),
+        move |(aid, has_x, has_y)| {
+            if has_x && has_y {
+                return;
+            }
+            let Some(doc) = oxidase::dom::Document::current() else {
+                return;
+            };
+            let Some(el) = doc.element_by_id(&aid) else {
+                return;
+            };
+            if !has_x {
+                let _ = el.remove_style_property("left");
+            }
+            if !has_y {
+                let _ = el.remove_style_property("top");
+            }
+        },
+    ));
+
     let arrow_attrs = ctx.arrow_attributes(
         open,
         side,

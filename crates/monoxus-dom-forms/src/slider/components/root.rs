@@ -28,10 +28,14 @@ use monoxus_dom_foundation::foundation::{
 use crate::slider::{
     relationships::SliderRelationships,
     runtime::{
-        SliderContext, SliderFieldState, find_closest_thumb, use_slider_runtime_with_details,
+        SliderContext, SliderFieldState, end_dom_drag, start_dom_drag,
+        use_slider_runtime_with_details,
     },
-    state::{SliderDefinition, percent_to_value},
-    types::{Direction, Orientation, SliderThumbAlignment, SliderThumbOrderPolicy, SliderValue},
+    state::SliderDefinition,
+    types::{
+        Direction, OptionalSliderValue, Orientation, SliderThumbAlignment,
+        SliderThumbCollisionBehavior, SliderThumbOrderPolicy, SliderValue,
+    },
 };
 
 /// Props for [`SliderRoot`].
@@ -39,16 +43,18 @@ use crate::slider::{
 pub struct SliderRootProps {
     #[props(default, into)]
     pub id: Option<String>,
-    #[props(default)]
-    pub value: Option<SliderValue>,
-    #[props(default)]
-    pub default_value: Option<SliderValue>,
+    #[props(default, into)]
+    pub value: OptionalSliderValue,
+    #[props(default, into)]
+    pub default_value: OptionalSliderValue,
     #[props(default)]
     pub on_value_change: Option<EventHandler<SliderValue>>,
     #[props(default)]
     pub on_value_change_details: Option<EventHandler<ChangeEvent<SliderValue>>>,
     #[props(default)]
     pub on_value_commit: Option<EventHandler<SliderValue>>,
+    #[props(default)]
+    pub on_value_committed: Option<EventHandler<SliderValue>>,
     #[props(default)]
     pub agent: Option<AgentHints>,
     #[props(default = 0.0)]
@@ -58,11 +64,17 @@ pub struct SliderRootProps {
     #[props(default = 1.0)]
     pub step: f64,
     #[props(default)]
+    pub large_step: Option<f64>,
+    #[props(default)]
     pub steps: Option<Vec<f64>>,
     #[props(default = 0)]
     pub min_steps_between_thumbs: usize,
     #[props(default)]
+    pub min_steps_between_values: Option<usize>,
+    #[props(default)]
     pub order_policy: SliderThumbOrderPolicy,
+    #[props(default)]
+    pub thumb_collision_behavior: Option<SliderThumbCollisionBehavior>,
     #[props(default)]
     pub thumb_alignment: SliderThumbAlignment,
     #[props(default)]
@@ -75,6 +87,8 @@ pub struct SliderRootProps {
     pub inverted: bool,
     #[props(default = false)]
     pub disabled: bool,
+    #[props(default = false)]
+    pub read_only: bool,
     #[props(default = false)]
     pub required: bool,
     #[props(default)]
@@ -89,6 +103,7 @@ pub struct SliderRootProps {
     pub form: Option<String>,
     #[props(default)]
     pub child: Option<Callback<Vec<Attribute>, Element>>,
+    #[props(default)]
     pub children: Element,
     #[props(default, into)]
     pub class: Option<String>,
@@ -100,7 +115,7 @@ pub struct SliderRootProps {
 
 fn finish_slider_pointer(evt: &PointerEvent, runtime: &mut crate::slider::runtime::SliderRuntime) {
     try_release_pointer_capture(Some(evt), None, None);
-    runtime.end_drag();
+    end_dom_drag(runtime);
 }
 
 /// Headless slider container coordinating value collection, thumb positioning, and form sync.
@@ -131,28 +146,35 @@ pub fn SliderRoot(props: SliderRootProps) -> Element {
     let scope = ScopeHandle::root("slider").child(root_id.clone());
     let rels = SliderRelationships::new(scope.clone());
 
+    let effective_min_steps = props
+        .min_steps_between_values
+        .unwrap_or(props.min_steps_between_thumbs);
     let def = SliderDefinition::new(scope)
         .with_min(props.min)
         .with_max(props.max)
         .with_step(props.step)
+        .with_large_step(props.large_step)
         .with_steps(props.steps.clone())
-        .with_min_steps_between_thumbs(props.min_steps_between_thumbs)
+        .with_min_steps_between_thumbs(effective_min_steps)
         .with_order_policy(props.order_policy)
+        .with_thumb_collision_behavior(props.thumb_collision_behavior)
         .with_thumb_alignment(props.thumb_alignment)
         .with_track_padding(props.track_padding)
         .with_orientation(props.orientation)
         .with_inverted(props.inverted)
-        .with_disabled(effective_disabled);
+        .with_disabled(effective_disabled)
+        .with_read_only(props.read_only);
 
     let runtime = use_slider_runtime_with_details(
         def,
         rels,
-        props.value.clone(),
-        props.default_value.clone(),
+        props.value.clone().into_option(),
+        props.default_value.clone().into_option(),
         props.dir,
         props.on_value_change,
         props.on_value_change_details,
         props.on_value_commit,
+        props.on_value_committed,
     );
 
     let mut req_sig = use_signal(|| effective_required);
@@ -172,9 +194,9 @@ pub fn SliderRoot(props: SliderRootProps) -> Element {
     let dom_root_id = props.id.clone().unwrap_or_else(|| attrs.id().to_string());
 
     let initial_values_for_reset = use_hook(|| {
-        if let Some(ref v) = props.value {
+        if let Some(v) = props.value.as_ref() {
             v.to_vec()
-        } else if let Some(ref dv) = props.default_value {
+        } else if let Some(dv) = props.default_value.as_ref() {
             dv.to_vec()
         } else {
             vec![props.min]
@@ -307,7 +329,7 @@ pub fn SliderRoot(props: SliderRootProps) -> Element {
     });
 
     let base_style = attrs.style();
-    let mut base = Vec::with_capacity(16);
+    let mut base = Vec::with_capacity(20);
     base.push(Attribute::new("id", dom_root_id.clone(), None, false));
     if !base_style.is_empty() {
         base.push(Attribute::new("style", base_style, None, false));
@@ -322,8 +344,15 @@ pub fn SliderRoot(props: SliderRootProps) -> Element {
     push_attr_opt(&mut base, "data-disabled", attrs.data_disabled());
     push_attr_opt(&mut base, "data-required", attrs.data_required());
     push_attr_opt(&mut base, "data-invalid", attrs.data_invalid());
+    push_attr_opt(&mut base, "data-dragging", attrs.data_dragging);
+    push_attr_opt(&mut base, "data-readonly", attrs.data_readonly);
     base.push(Attribute::new("data-monoxus-slider-root", "", None, false));
     push_attr_opt(&mut base, "aria-disabled", attrs.aria_disabled());
+    push_attr_opt(
+        &mut base,
+        "aria-labelledby",
+        attrs.aria_labelledby.as_deref(),
+    );
 
     {
         let mut runtime = runtime.clone();
@@ -333,7 +362,7 @@ pub fn SliderRoot(props: SliderRootProps) -> Element {
             "onpointerdown",
             Some(EventHandler::new(move |evt: PointerEvent| {
                 let def = runtime.def.peek().clone();
-                if def.disabled {
+                if def.disabled || def.read_only {
                     return;
                 }
                 if evt
@@ -353,11 +382,8 @@ pub fn SliderRoot(props: SliderRootProps) -> Element {
                     .or_else(|| get_element_client_rect(&dom_root_id))
                     .unwrap_or(Rect2D::new(0.0, 0.0, 100.0, 100.0));
 
-                let current_vals = runtime.values.peek().clone();
-                let fraction = runtime.compute_pointer_fraction(coords.x, coords.y, &rect);
-                let raw_val = percent_to_value(fraction * 100.0, def.min, def.max);
-                let closest_idx = find_closest_thumb(&current_vals, raw_val);
-                runtime.start_drag(closest_idx);
+                let closest_idx = runtime.resolve_pressed_thumb(None, coords.x, coords.y, &rect);
+                start_dom_drag(&mut runtime, closest_idx);
                 runtime.update_pointer_coord(coords.x, coords.y, &rect);
             })),
         );

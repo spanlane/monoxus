@@ -8,7 +8,10 @@
 use blitz_dom::Document;
 use blitz_test_harness::Harness;
 use blitz_traits::SmolStr;
-use blitz_traits::events::{BlitzKeyEvent, KeyState, UiEvent};
+use blitz_traits::events::{
+    BlitzKeyEvent, BlitzPointerEvent, BlitzPointerId, KeyState, MouseEventButton,
+    MouseEventButtons, PointerCoords, PointerDetails, UiEvent, UiEventData,
+};
 use dioxus::prelude::Element;
 use dioxus_native_dom::DioxusDocument;
 use keyboard_types::{Code, Key, Location, Modifiers};
@@ -93,6 +96,20 @@ pub fn advance_frame_and_pump(harness: &mut Harness<DioxusDocument>, dt_seconds:
 pub fn click_and_pump<D: Document>(harness: &mut Harness<D>, selector: &str) {
     let (x, y) = harness.center_of(selector);
     click_at_and_pump(harness, x, y);
+}
+
+/// Interaction Helper: Clicks the node matching `selector` and drains VDOM polls/layout without
+/// ticking the rAF frame clock, preserving Frame-0 `data-starting-style` prior to the enter tick.
+pub fn click_without_frame_tick<D: Document>(harness: &mut Harness<D>, selector: &str) {
+    let (x, y) = harness.center_of(selector);
+    let event = blitz_test_harness::mouse_pointer_event(x, y);
+    harness.dispatch(UiEvent::untimed(
+        blitz_traits::events::UiEventData::PointerDown(event.clone()),
+    ));
+    harness.dispatch(UiEvent::untimed(
+        blitz_traits::events::UiEventData::PointerUp(event),
+    ));
+    drain_polls_and_resolve(harness);
 }
 
 /// Interaction Helper: Clicks at page coordinates `(x, y)`, dispatching capture event and then pumping layout.
@@ -305,5 +322,246 @@ pub fn assert_rect_non_empty<D: Document>(harness: &Harness<D>, selector: &str) 
         "Expected non-empty rect for '{selector}', but got width={}, height={}",
         rect.width,
         rect.height
+    );
+}
+
+/// Reads the current `(scroll_left, scroll_top)` offset of the element matching `selector`.
+pub fn scroll_offset<D: Document>(harness: &Harness<D>, selector: &str) -> (f64, f64) {
+    let node_id = harness.node(selector);
+    let base = harness.base();
+    let offset = base
+        .get_node(node_id)
+        .unwrap_or_else(|| panic!("No node found for scroll_offset selector '{selector}'"))
+        .scroll_offset();
+    (offset.x, offset.y)
+}
+
+/// Mutates the `(scroll_left, scroll_top)` offset of the element matching `selector` and resolves layout.
+pub fn set_scroll_offset<D: Document>(harness: &mut Harness<D>, selector: &str, x: f64, y: f64) {
+    let node_id = harness.node(selector);
+    {
+        let mut doc = harness.base_mut();
+        let node = doc
+            .get_node_mut(node_id)
+            .unwrap_or_else(|| panic!("No node found for set_scroll_offset selector '{selector}'"));
+        let offset = node.scroll_offset_mut();
+        offset.x = x;
+        offset.y = y;
+    }
+    drain_polls_and_resolve(harness);
+}
+
+/// Interaction Helper: Moves the pointer over the center of `selector` and drains polls without
+/// ticking the rAF clock, preserving Frame-0 `data-starting-style` for hover overlays.
+pub fn hover_without_frame_tick<D: Document>(harness: &mut Harness<D>, selector: &str) {
+    let (x, y) = harness.center_of(selector);
+    harness.move_mouse_to(x, y);
+    drain_polls_and_resolve(harness);
+}
+
+/// Interaction Helper: Moves the pointer over the center of `selector`, drains polls, ticks frame, and pumps.
+pub fn hover_and_pump<D: Document>(harness: &mut Harness<D>, selector: &str) {
+    let (x, y) = harness.center_of(selector);
+    harness.move_mouse_to(x, y);
+    drain_polls_and_resolve(harness);
+    oxidase::frame::tick(std::time::Duration::from_millis(16));
+    drain_polls_and_resolve(harness);
+    harness.tick(0.01);
+}
+
+fn make_secondary_pointer_event(
+    x: f32,
+    y: f32,
+    buttons: MouseEventButtons,
+) -> BlitzPointerEvent {
+    BlitzPointerEvent {
+        id: BlitzPointerId::MOUSE,
+        is_primary: true,
+        coords: PointerCoords {
+            page_x: x,
+            page_y: y,
+            screen_x: x,
+            screen_y: y,
+            client_x: x,
+            client_y: y,
+        },
+        button: MouseEventButton::Secondary,
+        buttons,
+        mods: Default::default(),
+        details: PointerDetails::default(),
+        element: Default::default(),
+        active_pointers: Default::default(),
+    }
+}
+
+/// Interaction Helper: Dispatches a secondary-button (right) click at the center of `selector` and pumps.
+pub fn right_click_and_pump<D: Document>(harness: &mut Harness<D>, selector: &str) {
+    let (x, y) = harness.center_of(selector);
+    right_click_at_and_pump(harness, x, y);
+}
+
+/// Interaction Helper: Dispatches a secondary-button (right) click at page coordinates `(x, y)` and pumps.
+pub fn right_click_at_and_pump<D: Document>(harness: &mut Harness<D>, x: f32, y: f32) {
+    harness.dispatch(UiEvent::untimed(UiEventData::PointerDown(
+        make_secondary_pointer_event(x, y, MouseEventButtons::Secondary),
+    )));
+    drain_polls_and_resolve(harness);
+    harness.dispatch(UiEvent::untimed(UiEventData::PointerUp(
+        make_secondary_pointer_event(x, y, MouseEventButtons::empty()),
+    )));
+    drain_polls_and_resolve(harness);
+    oxidase::frame::tick(std::time::Duration::from_millis(16));
+    drain_polls_and_resolve(harness);
+    harness.tick(0.01);
+}
+
+/// Asserts that `item_sel` lies fully inside `container_sel`'s vertical viewport inset by
+/// symmetric `scroll_padding_y` (scaled by any active CSS `scale` transform on `container_sel`).
+pub fn assert_item_visible_with_scroll_padding<D: Document>(
+    harness: &Harness<D>,
+    container_sel: &str,
+    item_sel: &str,
+    scroll_padding_y: f32,
+    tolerance: f32,
+) {
+    let container_node = harness.node(container_sel);
+    let container_rect = harness.layout_rect_of(container_node);
+    let item_rect = harness.layout_rect(item_sel);
+    let (unscaled_h, scroll_y, max_scroll_y) = {
+        let base = harness.base();
+        let node = base
+            .get_node(container_node)
+            .unwrap_or_else(|| panic!("No node found for container selector '{container_sel}'"));
+        let layout = node.final_layout();
+        let sy = node.scroll_offset().y as f32;
+        let max_sy = (layout.scrollable_overflow_rect.bottom() - layout.size.height).max(0.0);
+        (layout.size.height, sy, max_sy)
+    };
+    let scale_y = if unscaled_h.is_finite() && unscaled_h > 1e-4 {
+        container_rect.height / unscaled_h
+    } else {
+        1.0
+    };
+    let effective_pad = scroll_padding_y * scale_y;
+    let pad_top = if scroll_y <= 0.5 { 0.0 } else { effective_pad };
+    let pad_bottom = if max_scroll_y > 0.0 && scroll_y >= max_scroll_y - 0.5 {
+        0.0
+    } else {
+        effective_pad
+    };
+    let padded_top = container_rect.y + pad_top;
+    let padded_bottom = container_rect.y + container_rect.height - pad_bottom;
+
+    assert!(
+        item_rect.y >= padded_top - tolerance
+            && item_rect.y + item_rect.height <= padded_bottom + tolerance,
+        "Item '{item_sel}' rect {item_rect:?} must lie inside '{container_sel}' padded viewport [{padded_top}..{padded_bottom}] (container={container_rect:?}, scroll_padding_y={scroll_padding_y}, scale_y={scale_y}, tolerance={tolerance})"
+    );
+}
+
+/// Asserts that `content_sel` is mounted inside a `[data-portal-host="default"]` node
+/// reparented under `#main`, returning the portal host `NodeId`.
+pub fn assert_portal_in_main<D: Document>(
+    harness: &Harness<D>,
+    content_sel: &str,
+) -> blitz_dom::NodeId {
+    let content_node = harness.node(content_sel);
+    let doc = harness.base();
+    let main_id = doc
+        .get_element_by_id("main")
+        .or_else(|| harness.query("#main"))
+        .expect("Document must contain #main portal host container");
+
+    let mut cur = Some(content_node);
+    let mut portal_host = None;
+    let mut reached_main = false;
+    while let Some(nid) = cur {
+        if nid == main_id {
+            reached_main = true;
+            break;
+        }
+        if portal_host.is_none()
+            && let Some(el) = doc.get_node(nid).and_then(|n| n.element_data())
+            && el
+                .attrs()
+                .iter()
+                .any(|a| &*a.name.local == "data-portal-host" && a.value == "default")
+        {
+            portal_host = Some(nid);
+        }
+        cur = doc.get_node(nid).and_then(|n| n.parent);
+    }
+
+    let host_id = portal_host.unwrap_or_else(|| {
+        panic!("Expected '{content_sel}' to be inside a [data-portal-host=\"default\"] ancestor")
+    });
+    assert!(
+        reached_main,
+        "Expected portal host {host_id:?} for '{content_sel}' to be reparented under #main ({main_id:?})"
+    );
+    host_id
+}
+
+/// Verifies Frame-0 `data-starting-style=""` + `data-state="open"`, 1-rAF enter clear,
+/// CSS exit `data-ending-style=""` + `data-state="closed"`, and settled unmount.
+pub fn assert_1raf_enter_and_settled_exit(
+    harness: &mut Harness<DioxusDocument>,
+    popup_sel: &str,
+    open_without_tick: impl FnOnce(&mut Harness<DioxusDocument>),
+    close_without_settle: impl FnOnce(&mut Harness<DioxusDocument>),
+    exit_settle_secs: f64,
+) {
+    open_without_tick(harness);
+    assert!(
+        harness.query(popup_sel).is_some(),
+        "Popup '{popup_sel}' must mount on Frame 0"
+    );
+    assert_eq!(
+        harness.attr(popup_sel, "data-state").as_deref(),
+        Some("open"),
+        "Popup '{popup_sel}' must have data-state=\"open\" on Frame 0"
+    );
+    assert_eq!(
+        harness.attr(popup_sel, "data-starting-style").as_deref(),
+        Some(""),
+        "Popup '{popup_sel}' must expose data-starting-style=\"\" on Frame 0"
+    );
+
+    advance_frame_and_pump(harness, 0.02);
+    drain_polls_and_resolve(harness);
+    assert_eq!(
+        harness.attr(popup_sel, "data-starting-style").as_deref(),
+        None,
+        "Popup '{popup_sel}' must clear data-starting-style after 1 rAF"
+    );
+    assert_eq!(
+        harness.attr(popup_sel, "data-state").as_deref(),
+        Some("open"),
+        "Popup '{popup_sel}' must remain data-state=\"open\" after enter rAF"
+    );
+
+    close_without_settle(harness);
+    assert!(
+        harness.query(popup_sel).is_some(),
+        "Popup '{popup_sel}' must stay mounted during CSS exit animation"
+    );
+    assert_eq!(
+        harness.attr(popup_sel, "data-state").as_deref(),
+        Some("closed"),
+        "Popup '{popup_sel}' must switch to data-state=\"closed\" during exit"
+    );
+    assert_eq!(
+        harness.attr(popup_sel, "data-ending-style").as_deref(),
+        Some(""),
+        "Popup '{popup_sel}' must expose data-ending-style=\"\" during exit animation"
+    );
+
+    advance_frame_and_pump(harness, exit_settle_secs);
+    drain_polls_and_resolve(harness);
+    advance_frame_and_pump(harness, 0.02);
+    drain_polls_and_resolve(harness);
+    assert!(
+        harness.query(popup_sel).is_none(),
+        "Popup '{popup_sel}' must unmount after exit animation settles ({exit_settle_secs}s)"
     );
 }

@@ -9,7 +9,10 @@ use monoxus_dom_foundation::foundation::{
     roving_focus::{RovingItemMeta, use_roving_focus_item},
     shared::use_stable_id,
 };
-use crate::toolbar::{components::ToolbarRootContext, state::Toolbar};
+use crate::toolbar::{
+    components::{ToolbarRootContext, extract_id_attr},
+    state::Toolbar,
+};
 
 #[derive(Clone, PartialEq, Props)]
 pub struct ToolbarLinkProps {
@@ -53,6 +56,8 @@ pub fn ToolbarLink(props: ToolbarLinkProps) -> Element {
     let link_id = props
         .id
         .clone()
+        .filter(|s| !s.trim().is_empty())
+        .or_else(|| extract_id_attr(&props.attributes))
         .unwrap_or_else(|| toolbar_state.relationships().link_id(&stable_id));
     let roving_key = props
         .value

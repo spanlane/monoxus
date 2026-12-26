@@ -2,189 +2,32 @@ use dioxus::prelude::*;
 use monoxus_dom_foundation::foundation::{
     overlay::AlertDialogHandleProp,
     shared::ScopeHandle,
-    state::{ControllableConfig, DataState, sync_signal, use_controllable_signal_config},
+    state::{ControllableConfig, sync_signal, use_controllable_signal_config},
 };
 use ui_sdk::{agent::AgentHints, kernel::ChangeEvent};
 
 use crate::dialog::{
-    Dialog, DialogCloseAttributes, DialogContentAttributes, DialogDescriptionAttributes,
-    DialogLifecycle, DialogMountedHandle, DialogNestedState, DialogOverlayAttributes,
-    DialogPortalAttributes, DialogRelationships, DialogRootAttributes, DialogRuntime,
-    DialogTitleAttributes, DialogTriggerAttributes,
+    DialogNestedState, DialogRuntime,
     components::{use_dialog_agent_surface, use_dialog_handle_attachment, use_dialog_nesting},
     use_dialog_runtime,
 };
 
 pub use ui_sdk::alert_dialog::*;
 
-#[derive(Clone)]
-pub struct AlertDialogRuntime {
-    alert: AlertDialog,
-    dialog_runtime: DialogRuntime,
-}
+pub type AlertDialogRuntime = monoxus_core::alert_dialog::AlertDialogRuntime<DialogRuntime>;
 
 pub fn use_alert_dialog_runtime(alert: AlertDialog) -> AlertDialogRuntime {
     let dialog_runtime = use_dialog_runtime(alert.dialog().clone());
-
-    AlertDialogRuntime {
-        alert,
-        dialog_runtime,
-    }
-}
-
-impl AlertDialogRuntime {
-    pub fn alert(&self) -> &AlertDialog {
-        &self.alert
-    }
-
-    pub fn dialog(&self) -> &Dialog {
-        self.alert.dialog()
-    }
-
-    pub fn dialog_runtime(&self) -> &DialogRuntime {
-        &self.dialog_runtime
-    }
-
-    pub const fn is_open(&self) -> bool {
-        self.alert.is_open()
-    }
-
-    pub fn data_state(&self) -> DataState {
-        self.alert.data_state()
-    }
-
-    pub fn relationships(&self) -> &DialogRelationships {
-        self.alert.relationships()
-    }
-
-    pub fn lifecycle(&self) -> &DialogLifecycle {
-        self.alert.lifecycle()
-    }
-
-    pub fn action_id(&self) -> &str {
-        self.alert.action_id()
-    }
-
-    pub fn cancel_id(&self) -> &str {
-        self.alert.cancel_id()
-    }
-
-    pub fn root(&self) -> DialogRootAttributes {
-        self.alert.root()
-    }
-
-    pub fn trigger(&self) -> DialogTriggerAttributes {
-        self.dialog_runtime.trigger()
-    }
-
-    pub fn portal(&self) -> DialogPortalAttributes {
-        self.alert.portal()
-    }
-
-    pub fn overlay(&self) -> DialogOverlayAttributes {
-        self.alert.overlay()
-    }
-
-    pub fn content(&self) -> DialogContentAttributes {
-        self.alert.content()
-    }
-
-    pub fn should_render_portal(&self) -> bool {
-        self.dialog_runtime.should_render_portal()
-    }
-
-    pub fn should_render_overlay(&self) -> bool {
-        self.dialog_runtime.should_render_overlay()
-    }
-
-    pub fn should_render_content(&self) -> bool {
-        self.dialog_runtime.should_render_content()
-    }
-
-    pub fn title(&self) -> DialogTitleAttributes {
-        self.alert.title()
-    }
-
-    pub fn description(&self) -> DialogDescriptionAttributes {
-        self.alert.description()
-    }
-
-    pub fn close(&self) -> DialogCloseAttributes {
-        self.alert.close()
-    }
-
-    pub fn action(&self) -> AlertDialogActionAttributes {
-        self.alert.action()
-    }
-
-    pub fn cancel(&self) -> AlertDialogCancelAttributes {
-        self.alert.cancel()
-    }
-
-    pub fn trigger_handle(&self) -> Option<DialogMountedHandle> {
-        self.dialog_runtime.trigger_handle()
-    }
-
-    pub fn content_handle(&self) -> Option<DialogMountedHandle> {
-        self.dialog_runtime.content_handle()
-    }
-
-    pub fn mounted_focus_target(&self, id: &str) -> Option<DialogMountedHandle> {
-        self.dialog_runtime.mounted_focus_target(id)
-    }
-
-    pub fn capture_trigger(&self, mounted: DialogMountedHandle) {
-        self.dialog_runtime.capture_trigger(mounted);
-    }
-
-    pub fn capture_content(&self, mounted: DialogMountedHandle) {
-        self.dialog_runtime.capture_content(mounted);
-    }
-
-    pub fn capture_close(&self, mounted: DialogMountedHandle) {
-        self.dialog_runtime.capture_close(mounted);
-    }
-
-    pub fn capture_action(&self, mounted: DialogMountedHandle) {
-        self.dialog_runtime
-            .capture_focus_target(self.action_id().to_owned(), mounted);
-    }
-
-    pub fn capture_cancel(&self, mounted: DialogMountedHandle) {
-        self.dialog_runtime
-            .capture_focus_target(self.cancel_id().to_owned(), mounted);
-    }
-
-    pub fn mount_trigger(&self) -> impl FnMut(MountedEvent) + 'static {
-        self.dialog_runtime.mount_trigger()
-    }
-
-    pub fn mount_content(&self) -> impl FnMut(MountedEvent) + 'static {
-        self.dialog_runtime.mount_content()
-    }
-
-    pub fn mount_close(&self) -> impl FnMut(MountedEvent) + 'static {
-        self.dialog_runtime.mount_close()
-    }
-
-    pub fn mount_action(&self) -> impl FnMut(MountedEvent) + 'static {
-        let runtime = self.clone();
-        move |event| runtime.capture_action(event.data())
-    }
-
-    pub fn mount_cancel(&self) -> impl FnMut(MountedEvent) + 'static {
-        let runtime = self.clone();
-        move |event| runtime.capture_cancel(event.data())
-    }
+    monoxus_core::alert_dialog::AlertDialogRuntime::from_dialog_runtime(alert, dialog_runtime)
 }
 
 pub use crate::dialog::{
-    AlertDialogAction, AlertDialogActionProps, AlertDialogCancel, AlertDialogCancelProps,
-    CloseAutoFocusEvent, DialogClose, DialogCloseProps, DialogContent, DialogContentProps,
-    DialogDescription, DialogDescriptionProps, DialogOverlay, DialogOverlayProps, DialogPortal,
+    CloseAutoFocusEvent, DialogBackdrop, DialogBackdropProps, DialogClose, DialogCloseProps,
+    DialogDescription, DialogDescriptionProps, DialogPopup, DialogPopupProps, DialogPortal,
     DialogPortalProps, DialogTitle, DialogTitleProps, DialogTrigger, DialogTriggerProps,
-    EscapeKeyDownEvent, FocusOutsideEvent, InteractOutsideEvent, OpenAutoFocusEvent,
-    PointerDownOutsideEvent, PreventableEvent,
+    DialogViewport, DialogViewportProps, EscapeKeyDownEvent, FocusOutsideEvent,
+    InteractOutsideEvent, OpenAutoFocusEvent, PointerDownOutsideEvent, PreventableEvent,
+    use_dialog_payload,
 };
 pub type AlertDialogPreventableEvent = PreventableEvent<()>;
 
@@ -202,6 +45,12 @@ pub struct AlertDialogRootProps {
     pub on_open_change_details: Option<EventHandler<ChangeEvent<bool>>>,
     #[props(default)]
     pub on_open_change_complete: Option<EventHandler<bool>>,
+    /// Controlled active trigger ID for detached multi-trigger handles.
+    #[props(default, into)]
+    pub trigger_id: Option<String>,
+    /// Initial active trigger ID for detached multi-trigger handles.
+    #[props(default, into)]
+    pub default_trigger_id: Option<String>,
     #[props(default, into)]
     pub handle: AlertDialogHandleProp,
     #[props(default)]
@@ -218,6 +67,8 @@ pub fn AlertDialogRoot(props: AlertDialogRootProps) -> Element {
         on_open_change,
         on_open_change_details,
         on_open_change_complete,
+        trigger_id: controlled_trigger_id,
+        default_trigger_id,
         handle,
         agent,
         children,
@@ -271,10 +122,11 @@ pub fn AlertDialogRoot(props: AlertDialogRootProps) -> Element {
         any_handle.clone(),
         root_id,
         is_open,
+        controlled_trigger_id,
+        default_trigger_id,
         open_signal,
         open_ctl,
         alert_runtime.dialog_runtime(),
-        runtime_sig,
     );
 
     use_dialog_agent_surface(
@@ -309,12 +161,11 @@ pub fn AlertDialogRoot(props: AlertDialogRootProps) -> Element {
 }
 
 pub use self::{
-    AlertDialogAction as Action, AlertDialogActionProps as ActionProps,
-    AlertDialogCancel as Cancel, AlertDialogCancelProps as CancelProps, AlertDialogRoot as Root,
-    AlertDialogRootProps as RootProps, DialogContent as Content,
-    DialogContentProps as ContentProps, DialogDescription as Description,
-    DialogDescriptionProps as DescriptionProps, DialogOverlay as Overlay,
-    DialogOverlayProps as OverlayProps, DialogPortal as Portal, DialogPortalProps as PortalProps,
-    DialogTitle as Title, DialogTitleProps as TitleProps, DialogTrigger as Trigger,
-    DialogTriggerProps as TriggerProps,
+    AlertDialogRoot as Root, AlertDialogRootProps as RootProps, DialogBackdrop as Backdrop,
+    DialogBackdropProps as BackdropProps, DialogClose as Close, DialogCloseProps as CloseProps,
+    DialogDescription as Description, DialogDescriptionProps as DescriptionProps,
+    DialogPopup as Popup, DialogPopupProps as PopupProps, DialogPortal as Portal,
+    DialogPortalProps as PortalProps, DialogTitle as Title, DialogTitleProps as TitleProps,
+    DialogTrigger as Trigger, DialogTriggerProps as TriggerProps, DialogViewport as Viewport,
+    DialogViewportProps as ViewportProps, use_dialog_payload as use_payload,
 };

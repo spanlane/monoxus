@@ -25,7 +25,8 @@ pub struct ComboboxEmptyProps {
 pub fn ComboboxEmpty(props: ComboboxEmptyProps) -> Element {
     let ctx = use_combobox_context();
     let is_empty = ctx.runtime.is_empty();
-    if !is_empty && !props.force_mount {
+    let uses_positioner = ctx.runtime.uses_positioner();
+    if !is_empty && !props.force_mount && !uses_positioner {
         return rsx! {};
     }
 
@@ -37,11 +38,15 @@ pub fn ComboboxEmpty(props: ComboboxEmptyProps) -> Element {
 
     let id_str = attrs.id().to_owned();
     let role_str = attrs.role();
+    let aria_live = attrs.aria_live();
+    let aria_atomic = attrs.aria_atomic();
     let data_empty = attrs.data_empty();
 
-    let mut base = Vec::with_capacity(4);
+    let mut base = Vec::with_capacity(6);
     base.push(Attribute::new("id", id_str, None, false));
     base.push(Attribute::new("role", role_str, None, false));
+    base.push(Attribute::new("aria-live", aria_live, None, false));
+    base.push(Attribute::new("aria-atomic", aria_atomic, None, false));
     base.push(Attribute::new("data-combobox-empty", "", None, false));
     push_attr_opt(&mut base, "data-empty", data_empty);
 
@@ -55,7 +60,9 @@ pub fn ComboboxEmpty(props: ComboboxEmptyProps) -> Element {
     rsx! {
         div {
             ..merged,
-            {props.children}
+            if is_empty || props.force_mount {
+                {props.children}
+            }
         }
     }
 }

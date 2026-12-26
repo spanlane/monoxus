@@ -1,10 +1,16 @@
-use std::{borrow::Cow, cell::RefCell, collections::BTreeMap, rc::Rc};
+use std::rc::Rc;
 
 use dioxus::prelude::*;
-use monoxus_core::field::try_use_field_context;
+use monoxus_core::{
+    calendar::use_unpinned_date_placeholder_hydration,
+    date_field::{
+        SegmentFieldRuntimeInit, sync_field_control_target, use_segment_field_label_registration,
+        use_segment_field_runtime_with_host,
+    },
+    field::{try_use_field_context, try_use_field_control_context},
+};
 use ui_sdk::foundation::date_time::field_policy::{
-    DateFieldPolicy, FieldRangeRole, FieldRelationships, FieldSegmentItem, SegmentFieldDefinition,
-    SegmentFieldState,
+    DateFieldPolicy, FieldRangeRole, FieldSegmentItem,
 };
 use ui_sdk::kernel::ChangeEvent;
 
@@ -14,7 +20,7 @@ use monoxus_dom_foundation::{
         SnapshotValue, SurfaceMetaDefaults, use_agent_surface,
     },
     foundation::{
-        browser::{focus::use_composite_focus_out, local_today},
+        browser::focus::use_composite_focus_out,
         compose::{
             collect_user_attrs, extract_aria_invalid_and_describedby, merge_aria_describedby,
             merge_props, push_attr_opt, push_event_handler, resolve_invalid_and_describedby,
@@ -22,20 +28,19 @@ use monoxus_dom_foundation::{
         config::use_locale_context,
         date_time::{
             CalendarDate, CalendarLocale, DateValue, EditableSegmentKind, FieldInvalidEvent,
-            FieldSegment, Granularity, HourCycle, SegmentKind,
+            FieldSegment, Granularity, HourCycle, OptionalDateValue, SegmentKind,
         },
         form::{HiddenFormInput, HiddenInputKind, use_form_control_sync_with_epoch},
-        shared::{Direction, ScopeHandle, use_direction_context, use_stable_id},
-        state::{ControllableConfig, sync_signal, use_controllable_signal_config},
+        host::dom_host,
+        shared::Direction,
+        state::sync_signal,
     },
     visually_hidden::VisuallyHidden,
 };
 use crate::calendar::runtime::{initial_deterministic_today, use_today_context};
 
 use super::{
-    runtime::{
-        SegmentFieldContext, SegmentFieldRuntime, SegmentFieldUiPolicy, use_segment_field_context,
-    },
+    runtime::{SegmentFieldRuntime, SegmentFieldUiPolicy, use_segment_field_context},
     state::default_date_field_placeholder,
     types::DateFieldSegmentItem,
 };
@@ -77,202 +82,44 @@ pub(crate) struct SegmentFieldRootSpec<P: SegmentFieldUiPolicy> {
     pub children: Element,
 }
 
-/// Initializes a [`SegmentFieldRuntime<P>`], wires `B5`-compliant reactive prop/validate effects,
-/// and provides `SegmentFieldContext<P>` for descendants.
+/// Initializes a [`SegmentFieldRuntime<P>`] via `monoxus-core`'s host-neutral SSoT hook.
 pub(crate) fn use_segment_field_runtime<P: SegmentFieldUiPolicy>(
     spec: &SegmentFieldRootSpec<P>,
     initial_placeholder: P::Value,
 ) -> SegmentFieldRuntime<P> {
-    let field_ctx = try_use_field_context();
-    let effective_disabled = spec.disabled || field_ctx.is_some_and(|f| f.is_disabled());
-    let effective_read_only = spec.read_only || field_ctx.is_some_and(|f| f.is_read_only());
-    let effective_required = spec.required || field_ctx.is_some_and(|f| f.is_required());
-    let effective_invalid_override = spec
-        .is_invalid_override
-        .or_else(|| field_ctx.map(|f| f.is_invalid()));
-
-    let resolved_dir = use_direction_context(spec.dir);
-    let stable_id = use_stable_id(spec.id.clone().map(Cow::Owned)).into_owned();
-    let scope = use_hook(|| ScopeHandle::root(P::SCOPE_PREFIX).child(stable_id.clone()));
-    let rels = use_hook(|| FieldRelationships::new(scope.clone()));
-
-    let value_ctl = use_controllable_signal_config(
-        ControllableConfig::new(spec.value, spec.default_value)
-            .with_explicit_default(spec.default_value.is_some())
-            .with_on_change(spec.on_value_change)
-            .with_on_change_details(spec.on_value_change_details)
-            .with_component(P::COMPONENT_NAME)
-            .with_prop("value"),
-    );
-    let placeholder_ctl = use_controllable_signal_config(
-        ControllableConfig::new(spec.placeholder, initial_placeholder)
-            .with_explicit_default(spec.has_explicit_default_placeholder)
-            .with_on_change(spec.on_placeholder_change)
-            .with_on_change_details(spec.on_placeholder_change_details)
-            .with_component(P::COMPONENT_NAME)
-            .with_prop("placeholder"),
-    );
-
-    let initial_value = value_ctl.peek();
-
-    let def = SegmentFieldDefinition::<P>::new()
-        .with_locale(spec.locale.clone())
-        .with_granularity(spec.granularity)
-        .with_hour_cycle(spec.hour_cycle)
-        .with_hide_time_zone(spec.hide_time_zone)
-        .with_min_value(spec.min_value)
-        .with_max_value(spec.max_value)
-        .with_disabled(effective_disabled)
-        .with_read_only(effective_read_only)
-        .with_required(effective_required)
-        .with_readonly_segments(spec.read_only_segments.clone())
-        .with_error_message_id(spec.error_message_id.clone())
-        .with_dir(resolved_dir);
-
-    let state = use_signal(|| {
-        let mut st = SegmentFieldState::<P>::new(def.clone(), initial_value, initial_placeholder);
-        if let Some(inv) = effective_invalid_override {
-            st.set_external_invalid(inv);
-        }
-        st
-    });
-
-    let input_dom_id = use_signal(|| rels.input_id().to_string());
-    let label_id_override = use_signal(|| spec.label_id_override.clone());
-    let custom_label_id = use_signal(|| None::<String>);
-    let trailing_trigger_id = use_signal(|| None::<String>);
-    let announcement = use_signal(String::new);
-    let last_invalid_reason = use_signal(|| None);
-
-    let mut range_role = use_hook(|| CopyValue::new(spec.range_role));
-    range_role.set(spec.range_role);
-
-    // Freeze mount-time reset baseline (`use_hook`) from controlled-or-default.
-    let default_value = use_hook(|| CopyValue::new(initial_value));
-
-    let mut is_date_unavailable = use_hook(|| CopyValue::new(spec.is_date_unavailable));
-    is_date_unavailable.set(spec.is_date_unavailable);
-
-    let mut validate = use_hook(|| CopyValue::new(spec.validate));
-    validate.set(spec.validate);
-
-    let mut on_invalid = use_hook(|| CopyValue::new(spec.on_invalid));
-    on_invalid.set(spec.on_invalid);
-
-    let mut on_prev_boundary = use_hook(|| CopyValue::new(spec.on_prev_boundary));
-    on_prev_boundary.set(spec.on_prev_boundary);
-
-    let mut on_next_boundary = use_hook(|| CopyValue::new(spec.on_next_boundary));
-    on_next_boundary.set(spec.on_next_boundary);
-
-    let mut on_root_focus_out = use_hook(|| CopyValue::new(spec.on_focus_out));
-    on_root_focus_out.set(spec.on_focus_out);
-
-    let parent_focus_in = use_hook(|| CopyValue::new(None::<EventHandler<FocusEvent>>));
-    let parent_focus_out = use_hook(|| CopyValue::new(None::<EventHandler<FocusEvent>>));
-
-    let segment_dom_ids = use_hook(|| Rc::new(RefCell::new(BTreeMap::new())));
-
-    let mut runtime = SegmentFieldRuntime::<P> {
-        state,
-        rels,
-        range_role,
-        input_dom_id,
-        label_id_override,
-        custom_label_id,
-        trailing_trigger_id,
-        segment_dom_ids,
-        announcement,
-        last_invalid_reason,
-        value_ctl,
-        placeholder_ctl,
-        default_value,
-        is_date_unavailable,
-        validate,
-        on_invalid,
-        on_prev_boundary,
-        on_next_boundary,
-        on_root_focus_out,
-        parent_focus_in,
-        parent_focus_out,
-        field_label_id: use_signal(|| None),
-        mounted_internal_labels: use_signal(Vec::new),
-        host: monoxus_dom_foundation::foundation::host::dom_host(),
+    let init = SegmentFieldRuntimeInit::<P> {
+        id: spec.id.clone(),
+        value: spec.value,
+        default_value: spec.default_value,
+        on_value_change: spec.on_value_change,
+        on_value_change_details: spec.on_value_change_details,
+        placeholder: spec.placeholder,
+        has_explicit_default_placeholder: spec.has_explicit_default_placeholder,
+        on_placeholder_change: spec.on_placeholder_change,
+        on_placeholder_change_details: spec.on_placeholder_change_details,
+        on_focus_out: spec.on_focus_out,
+        granularity: spec.granularity,
+        hour_cycle: spec.hour_cycle,
+        locale: spec.locale.clone(),
+        hide_time_zone: spec.hide_time_zone,
+        min_value: spec.min_value,
+        max_value: spec.max_value,
+        disabled: spec.disabled,
+        read_only: spec.read_only,
+        required: spec.required,
+        read_only_segments: spec.read_only_segments.clone(),
+        is_date_unavailable: spec.is_date_unavailable,
+        validate: spec.validate,
+        on_invalid: spec.on_invalid,
+        error_message_id: spec.error_message_id.clone(),
+        dir: spec.dir,
+        is_invalid_override: spec.is_invalid_override,
+        range_role: spec.range_role,
+        label_id_override: spec.label_id_override.clone(),
+        on_prev_boundary: spec.on_prev_boundary,
+        on_next_boundary: spec.on_next_boundary,
     };
-
-    // Synchronous render-time reconciliation for external controlled props & invalid override.
-    // Preserves partial segment drafts because `set_value` only fires when `state.value() != val`.
-    {
-        if let Some(val) = spec.value
-            && runtime.state.peek().value() != val
-        {
-            runtime.state.write().set_value(val);
-        }
-        if let Some(ph) = spec.placeholder
-            && runtime.state.peek().placeholder() != ph
-        {
-            runtime.state.write().set_placeholder(ph);
-        }
-        let ext_inv_now = effective_invalid_override.unwrap_or(false);
-        if runtime.state.peek().external_invalid() != ext_inv_now {
-            runtime.state.write().set_external_invalid(ext_inv_now);
-        }
-    }
-
-    let mut predicate_rev = use_signal(|| 0_u64);
-    let has_pred = spec.is_date_unavailable.is_some() || spec.validate.is_some();
-    let mut pred_initialized = use_hook(|| CopyValue::new(false));
-    let mut prev_had_pred = use_hook(|| CopyValue::new(has_pred));
-    if pred_initialized.try_read().is_ok_and(|init| *init) {
-        let had_pred = prev_had_pred.try_read().is_ok_and(|had| *had);
-        prev_had_pred.set(has_pred);
-        if has_pred || had_pred {
-            let next_rev = predicate_rev.try_peek().ok().map(|cur| cur.wrapping_add(1));
-            if let Some(next_rev) = next_rev {
-                sync_signal(&mut predicate_rev, next_rev);
-            }
-        }
-    } else {
-        pred_initialized.set(true);
-    }
-
-    // DEF-5C-09 & B5: Reconcile definition, predicates (`validate`, `is_date_unavailable`),
-    // controlled props, and validation inside guarded effects for BOTH DateField and TimeField.
-    use_effect(use_reactive(
-        (
-            &def,
-            &spec.label_id_override,
-            &spec.is_date_unavailable,
-            &spec.validate,
-        ),
-        {
-            let mut rt = runtime.clone();
-            move |(next_def, label_override, _next_unavailable, _next_validate)| {
-                let _ = *predicate_rev.read();
-                if *rt.label_id_override.peek() != label_override {
-                    rt.label_id_override.set(label_override);
-                }
-                if *rt.state.peek().def() != next_def {
-                    rt.state.write().sync_definition(next_def);
-                }
-                rt.sync_validation_and_notify();
-            }
-        },
-    ));
-
-    let eff_inv_bool = effective_invalid_override.unwrap_or(false);
-    use_effect(use_reactive(
-        (&spec.value, &spec.placeholder, &eff_inv_bool),
-        {
-            let mut rt = runtime.clone();
-            move |(ext_val, ext_ph, inv_override)| {
-                rt.reconcile_external_state(ext_val, ext_ph, Some(inv_override));
-            }
-        },
-    ));
-
-    use_context_provider(|| SegmentFieldContext::<P>(runtime.clone()));
-    runtime
+    use_segment_field_runtime_with_host::<P>(&init, initial_placeholder, dom_host())
 }
 
 /// Renders the accessible description and live-region chrome around `body` for a [`SegmentFieldRuntime<P>`].
@@ -439,10 +286,17 @@ pub(crate) fn render_segment_field_input_with_runtime<P: SegmentFieldUiPolicy>(
     spec: SegmentFieldInputSpec,
 ) -> Element {
     let field_ctx = try_use_field_context();
+    let control_ctx = try_use_field_control_context();
     let snap = runtime.snapshot();
     let extracted = extract_aria_invalid_and_describedby(spec.attributes);
     let raw_attrs = runtime.input_attrs(spec.id.clone());
     runtime.set_input_dom_id(raw_attrs.id.clone());
+    sync_field_control_target(
+        field_ctx,
+        control_ctx,
+        *runtime.range_role.read(),
+        &raw_attrs.id,
+    );
 
     let field_describedby = field_ctx.and_then(|f| f.aria_describedby(None));
     let merged_internal_and_field_desc = merge_aria_describedby([
@@ -740,32 +594,7 @@ pub(crate) fn render_segment_field_label<P: SegmentFieldUiPolicy>(
     spec: SegmentFieldLabelSpec,
 ) -> Element {
     let mut runtime = use_segment_field_context::<P>();
-    let normalized_id = spec.id.clone().filter(|s| !s.is_empty());
-    let latest_label_id = use_hook(|| Rc::new(RefCell::new(normalized_id.clone())));
-    {
-        let mut prev = latest_label_id.borrow_mut();
-        if *prev != normalized_id {
-            if let Some(old) = prev.as_deref() {
-                runtime.unregister_custom_label_id(old);
-            }
-            *prev = normalized_id;
-        }
-    }
-    use_effect(use_reactive((&spec.id,), {
-        let mut rt = runtime.clone();
-        move |(custom_id,)| {
-            rt.register_custom_label_id(custom_id);
-        }
-    }));
-    {
-        let mut rt_drop = runtime.clone();
-        let latest_drop = Rc::clone(&latest_label_id);
-        use_drop(move || {
-            if let Some(id) = latest_drop.borrow().as_deref() {
-                rt_drop.unregister_custom_label_id(id);
-            }
-        });
-    }
+    use_segment_field_label_registration::<P>(&mut runtime, &spec.id);
 
     let attrs = runtime.label_attrs(spec.id);
     let base_on_click = {
@@ -809,16 +638,16 @@ pub struct DateFieldRootProps {
     pub id: Option<String>,
     #[props(default)]
     pub value: Option<Option<DateValue>>,
-    #[props(default)]
-    pub default_value: Option<DateValue>,
+    #[props(default, into)]
+    pub default_value: OptionalDateValue,
     #[props(default)]
     pub on_value_change: Option<EventHandler<Option<DateValue>>>,
     #[props(default)]
     pub on_value_change_details: Option<EventHandler<ChangeEvent<Option<DateValue>>>>,
-    #[props(default)]
-    pub placeholder: Option<DateValue>,
-    #[props(default)]
-    pub default_placeholder: Option<DateValue>,
+    #[props(default, into)]
+    pub placeholder: OptionalDateValue,
+    #[props(default, into)]
+    pub default_placeholder: OptionalDateValue,
     #[props(default)]
     pub today: Option<CalendarDate>,
     #[props(default)]
@@ -835,10 +664,10 @@ pub struct DateFieldRootProps {
     pub locale: Option<CalendarLocale>,
     #[props(default = false)]
     pub hide_time_zone: bool,
-    #[props(default)]
-    pub min_value: Option<DateValue>,
-    #[props(default)]
-    pub max_value: Option<DateValue>,
+    #[props(default, into)]
+    pub min_value: OptionalDateValue,
+    #[props(default, into)]
+    pub max_value: OptionalDateValue,
     #[props(default = false)]
     pub disabled: bool,
     #[props(default = false)]
@@ -866,39 +695,38 @@ pub struct DateFieldRootProps {
 /// Root provider for segmented date / date-time spinbutton fields.
 #[component]
 pub fn DateFieldRoot(props: DateFieldRootProps) -> Element {
+    let default_value = props.default_value.into_option();
+    let placeholder = props.placeholder.into_option();
+    let default_placeholder = props.default_placeholder.into_option();
+    let min_value = props.min_value.into_option();
+    let max_value = props.max_value.into_option();
+
     let resolved_locale = use_locale_context(props.locale);
     let pinned_today = use_today_context(props.today);
-    let initial_value = props.value.unwrap_or(props.default_value);
-    let has_explicit_default_placeholder = props.default_placeholder.is_some();
+    let initial_value = props.value.unwrap_or(default_value);
+    let has_explicit_default_placeholder = default_placeholder.is_some();
     let placeholder_was_unpinned = use_hook(|| {
-        props.placeholder.is_none()
-            && props.default_placeholder.is_none()
-            && initial_value.is_none()
+        placeholder.is_none() && default_placeholder.is_none() && initial_value.is_none()
     });
     let seed_today = initial_deterministic_today(pinned_today);
-    let initial_placeholder = props
-        .placeholder
-        .or(props.default_placeholder)
-        .unwrap_or_else(|| {
-            default_date_field_placeholder(
-                initial_value,
-                props.granularity,
-                props.min_value,
-                props.max_value,
-                seed_today,
-            )
-        });
+    let initial_placeholder = placeholder.or(default_placeholder).unwrap_or_else(|| {
+        default_date_field_placeholder(
+            initial_value,
+            props.granularity,
+            min_value,
+            max_value,
+            seed_today,
+        )
+    });
 
     let granularity = props.granularity;
-    let min_value = props.min_value;
-    let max_value = props.max_value;
     let spec = SegmentFieldRootSpec {
         id: props.id,
         value: props.value,
-        default_value: props.default_value,
+        default_value,
         on_value_change: props.on_value_change,
         on_value_change_details: props.on_value_change_details,
-        placeholder: props.placeholder,
+        placeholder,
         has_explicit_default_placeholder,
         on_placeholder_change: props.on_placeholder_change,
         on_placeholder_change_details: props.on_placeholder_change_details,
@@ -929,15 +757,13 @@ pub fn DateFieldRoot(props: DateFieldRootProps) -> Element {
 
     let runtime = use_segment_field_runtime::<DateFieldPolicy>(&spec, initial_placeholder);
 
-    let mut hydrated_unpinned_placeholder = use_hook(|| CopyValue::new(false));
     {
         let mut rt = runtime.clone();
-        use_effect(use_reactive((&pinned_today,), move |(pinned,)| {
-            if pinned.is_none()
-                && placeholder_was_unpinned
-                && !hydrated_unpinned_placeholder.try_read().is_ok_and(|d| *d)
-            {
-                hydrated_unpinned_placeholder.set(true);
+        use_unpinned_date_placeholder_hydration(
+            dom_host(),
+            pinned_today,
+            placeholder_was_unpinned,
+            move |resolved_today| {
                 if !rt.placeholder_ctl.is_controlled()
                     && rt.state.peek().value().is_none()
                     && rt.state.peek().placeholder() == initial_placeholder
@@ -947,14 +773,14 @@ pub fn DateFieldRoot(props: DateFieldRootProps) -> Element {
                         granularity,
                         min_value,
                         max_value,
-                        local_today(),
+                        resolved_today,
                     );
                     let mut ph_sig = rt.placeholder_ctl.signal();
                     sync_signal(&mut ph_sig, next_ph);
                     rt.state.write().set_placeholder(next_ph);
                 }
-            }
-        }));
+            },
+        );
     }
 
     render_segment_field_root_with_runtime::<DateFieldPolicy>(runtime, spec)

@@ -3,13 +3,13 @@ use std::{cell::RefCell, rc::Rc};
 use dioxus::prelude::*;
 
 use monoxus_dom_foundation::foundation::{
-    compose::{collect_user_attrs, merge_props, push_attr_opt},
+    compose::{collect_user_attrs, merge_props, push_attr_opt, push_bool_data_attr},
     overlay::{
         FloatingArrowSpec, PlacementAlign, PlacementSide, compute_arrow_inline_style,
         render_floating_arrow,
     },
 };
-use crate::popover::components::PopoverContext;
+use crate::popover::components::{PopoverContext, positioner::PopoverPositionerContext};
 
 #[derive(Props, Clone, PartialEq)]
 pub struct PopoverArrowProps {
@@ -44,6 +44,7 @@ pub fn PopoverArrow(props: PopoverArrowProps) -> Element {
         children,
     } = props;
     let ctx = use_context::<PopoverContext>();
+    let positioner_ctx = try_consume_context::<PopoverPositionerContext>();
     let runtime = ctx.runtime.read().clone();
     let arrow = runtime.arrow();
     let arrow_id = id.unwrap_or_else(|| arrow.id().to_string());
@@ -64,6 +65,58 @@ pub fn PopoverArrow(props: PopoverArrowProps) -> Element {
         rt_for_drop.unregister_arrow_id(&current);
     });
 
+    let data_state = match arrow.data_state().as_str() {
+        "open" => "open",
+        _ => "closed",
+    };
+    let is_open = arrow.data_open();
+    let is_closed = arrow.data_closed();
+
+    // Canonical Base UI path: inside `PopoverPositioner`, render a single `<div aria-hidden="true">`
+    // directly with `position: absolute; left/top`, `data-open`/`data-closed`/`data-side`/`data-align`/
+    // `data-uncentered`, and `{children}` so CSS `::before` rotated diamond arrows render cleanly.
+    if let Some(pos_ctx) = positioner_ctx {
+        let side = *pos_ctx.side.read();
+        let align = *pos_ctx.align.read();
+        let arrow_x = *pos_ctx.arrow_x.read();
+        let arrow_y = *pos_ctx.arrow_y.read();
+        let uncentered = *pos_ctx.arrow_uncentered.read();
+
+        let mut pos_style = String::from("position: absolute;");
+        if let Some(x) = arrow_x {
+            pos_style.push_str(&format!(" left: {x}px;"));
+        }
+        if let Some(y) = arrow_y {
+            pos_style.push_str(&format!(" top: {y}px;"));
+        }
+
+        let mut base = Vec::with_capacity(10);
+        base.push(Attribute::new("id", arrow_id, None, false));
+        base.push(Attribute::new("aria-hidden", "true", None, false));
+        base.push(Attribute::new("style", pos_style, None, false));
+        base.push(Attribute::new("data-state", data_state, None, false));
+        push_bool_data_attr(&mut base, "data-open", is_open);
+        push_bool_data_attr(&mut base, "data-closed", is_closed);
+        base.push(Attribute::new("data-side", side.as_str(), None, false));
+        base.push(Attribute::new("data-align", align.as_str(), None, false));
+        push_bool_data_attr(&mut base, "data-uncentered", uncentered);
+
+        let user = collect_user_attrs(class, style, attributes);
+        let merged = merge_props(base, user);
+
+        if let Some(child) = child {
+            return child.call(merged);
+        }
+
+        return rsx! {
+            div {
+                ..merged,
+                {children}
+            }
+        };
+    }
+
+    // Compat path: outside `PopoverPositioner` (`PopoverContent` / `DatePickerArrow` / `DateRangePickerArrow`).
     let placement = runtime.placement();
     let side = placement
         .as_ref()
@@ -82,11 +135,8 @@ pub fn PopoverArrow(props: PopoverArrowProps) -> Element {
             "end" => PlacementAlign::End,
             _ => PlacementAlign::Center,
         });
-    let data_state = match arrow.data_state().as_str() {
-        "open" => "open",
-        _ => "closed",
-    };
     let arrow_pos = placement.as_ref().map(|p| *p.arrow());
+    let uncentered = arrow_pos.is_some_and(|a| a.uncentered());
     let arrow_padding = runtime.effective_arrow_padding();
 
     if let Some(child) = child {
@@ -101,7 +151,7 @@ pub fn PopoverArrow(props: PopoverArrowProps) -> Element {
             arrow_padding,
             false,
         );
-        let mut base = Vec::with_capacity(6);
+        let mut base = Vec::with_capacity(9);
         base.push(Attribute::new("id", arrow_id, None, false));
         push_attr_opt(
             &mut base,
@@ -109,13 +159,26 @@ pub fn PopoverArrow(props: PopoverArrowProps) -> Element {
             (!pos_style.is_empty()).then_some(pos_style),
         );
         base.push(Attribute::new("data-state", data_state, None, false));
+        push_bool_data_attr(&mut base, "data-open", is_open);
+        push_bool_data_attr(&mut base, "data-closed", is_closed);
         base.push(Attribute::new("data-side", side.as_str(), None, false));
         base.push(Attribute::new("data-align", align.as_str(), None, false));
+        push_bool_data_attr(&mut base, "data-uncentered", uncentered);
         base.push(Attribute::new("aria-hidden", "true", None, false));
 
         let user = collect_user_attrs(class, style, attributes);
         let merged = merge_props(base, user);
         return child.call(merged);
+    }
+
+    let mut compat_attrs = attributes;
+    if is_open {
+        compat_attrs.push(Attribute::new("data-open", "", None, false));
+    } else if is_closed {
+        compat_attrs.push(Attribute::new("data-closed", "", None, false));
+    }
+    if uncentered {
+        compat_attrs.push(Attribute::new("data-uncentered", "", None, false));
     }
 
     render_floating_arrow(FloatingArrowSpec {
@@ -131,7 +194,7 @@ pub fn PopoverArrow(props: PopoverArrowProps) -> Element {
         class,
         style,
         part_attr: None,
-        attributes,
+        attributes: compat_attrs,
         children,
     })
 }

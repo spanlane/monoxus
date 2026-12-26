@@ -2,7 +2,7 @@ use std::borrow::Cow;
 use std::rc::Rc;
 
 use dioxus::prelude::*;
-use monoxus_core::field::try_use_field_context;
+use monoxus_core::field::{try_use_field_context, try_use_field_item_context};
 use ui_sdk::kernel::{ChangeContext, ChangeEvent, ChangeReason, ChangeSource};
 
 use monoxus_dom_foundation::agent::{
@@ -17,8 +17,8 @@ use monoxus_dom_foundation::foundation::{
         resolve_invalid_and_describedby,
     },
     form::{HiddenFormInput, HiddenInputKind, use_form_control_sync_with_epoch},
-    keyboard::is_enter_key,
-    overlay::use_presence,
+    keyboard::{NavKey, is_enter_key, translate_nav_key},
+    overlay::use_presence_with_keep_mounted,
     roving_focus::{RovingItemMeta, use_roving_focus_item},
     shared::{Direction, ScopeHandle, use_direction_context, use_stable_id},
     state::{ControllableConfig, sync_signal, use_controllable_signal_config},
@@ -49,6 +49,8 @@ pub struct RadioGroupItemContext {
     pub value: String,
     pub disabled: bool,
     pub(crate) disabled_sig: Signal<bool>,
+    pub(crate) read_only_sig: Signal<bool>,
+    pub(crate) required_sig: Signal<bool>,
 }
 
 impl RadioGroupItemContext {
@@ -62,6 +64,14 @@ impl RadioGroupItemContext {
 
     pub fn is_disabled(&self) -> bool {
         *self.disabled_sig.read()
+    }
+
+    pub fn is_read_only(&self) -> bool {
+        *self.read_only_sig.read()
+    }
+
+    pub fn is_required(&self) -> bool {
+        *self.required_sig.read()
     }
 }
 
@@ -320,16 +330,18 @@ pub fn RadioGroupRoot(props: RadioGroupRootProps) -> Element {
     let (handle_focus_in, handle_focus_out) =
         use_composite_focus_out(vec![resolved_id.clone()], props.on_focus_out);
 
+    let field_labelledby = field_ctx.and_then(|f| f.aria_labelledby());
     let root_attrs = runtime
         .root_attributes(None)
         .with_invalid(effective_invalid)
-        .with_aria_describedby(effective_describedby);
+        .with_aria_describedby(effective_describedby)
+        .with_aria_labelledby(field_labelledby);
     let resolved_role = props
         .role
         .clone()
         .unwrap_or_else(|| root_attrs.role().to_string());
 
-    let mut base = Vec::with_capacity(18);
+    let mut base = Vec::with_capacity(20);
     base.push(Attribute::new("id", resolved_id, None, false));
     base.push(Attribute::new("role", resolved_role, None, false));
     base.push(Attribute::new("dir", root_attrs.dir, None, false));
@@ -339,6 +351,7 @@ pub fn RadioGroupRoot(props: RadioGroupRootProps) -> Element {
     push_attr_opt(&mut base, "aria-readonly", root_attrs.aria_readonly);
     push_attr_opt(&mut base, "aria-invalid", root_attrs.aria_invalid);
     push_attr_opt(&mut base, "aria-describedby", root_attrs.aria_describedby);
+    push_attr_opt(&mut base, "aria-labelledby", root_attrs.aria_labelledby);
     push_attr_opt(&mut base, "data-orientation", root_attrs.data_orientation);
     push_attr_opt(&mut base, "data-disabled", root_attrs.data_disabled);
     push_attr_opt(&mut base, "data-required", root_attrs.data_required);
@@ -389,6 +402,12 @@ pub struct RadioGroupItemProps {
     pub value: String,
     #[props(default = false)]
     pub disabled: bool,
+    #[props(default = false)]
+    pub read_only: bool,
+    #[props(default = false)]
+    pub required: bool,
+    #[props(default = true)]
+    pub native_button: bool,
     #[props(default)]
     pub on_click: Option<EventHandler<MouseEvent>>,
     #[props(default)]
@@ -410,6 +429,7 @@ pub struct RadioGroupItemProps {
 #[component]
 pub fn RadioGroupItem(props: RadioGroupItemProps) -> Element {
     let group_ctx = use_radio_group_context();
+    let field_item_ctx = try_use_field_item_context();
     let runtime = group_ctx.runtime.clone();
 
     let item_id = props
@@ -420,8 +440,10 @@ pub fn RadioGroupItem(props: RadioGroupItemProps) -> Element {
         .state()
         .relationships()
         .hidden_input_id(&props.value);
-    let effective_disabled = runtime.is_item_disabled(props.disabled);
-    let effective_read_only = runtime.is_read_only();
+    let item_disabled_flag = props.disabled || field_item_ctx.is_some_and(|fi| fi.is_disabled());
+    let effective_disabled = runtime.is_item_disabled(item_disabled_flag);
+    let effective_read_only = runtime.is_item_read_only(props.read_only);
+    let effective_required = runtime.is_item_required(props.required);
     let is_checked = runtime.is_item_checked(&props.value);
 
     use_roving_focus_item(
@@ -432,21 +454,37 @@ pub fn RadioGroupItem(props: RadioGroupItemProps) -> Element {
 
     let mut item_disabled_sig = use_signal(|| effective_disabled);
     sync_signal(&mut item_disabled_sig, effective_disabled);
+    let mut item_read_only_sig = use_signal(|| props.read_only);
+    sync_signal(&mut item_read_only_sig, props.read_only);
+    let mut item_required_sig = use_signal(|| props.required);
+    sync_signal(&mut item_required_sig, props.required);
 
     use_context_provider(|| RadioGroupItemContext {
         id: item_id.clone(),
         value: props.value.clone(),
         disabled: effective_disabled,
         disabled_sig: item_disabled_sig,
+        read_only_sig: item_read_only_sig,
+        required_sig: item_required_sig,
     });
 
     let item_attrs = runtime
-        .item_attributes(&props.value, Some(item_id.clone()), props.disabled)
+        .item_attributes_with_options(
+            &props.value,
+            Some(item_id.clone()),
+            item_disabled_flag,
+            props.read_only,
+            props.required,
+            props.native_button,
+        )
         .with_invalid(runtime.is_invalid());
 
-    let mut base = Vec::with_capacity(18);
+    let button_type = item_attrs.button_type();
+    let aria_disabled = item_attrs.aria_disabled();
+    let native_disabled = item_attrs.native_disabled();
+    let mut base = Vec::with_capacity(22);
     base.push(Attribute::new("id", item_attrs.id, None, false));
-    base.push(Attribute::new("type", "button", None, false));
+    push_attr_opt(&mut base, "type", button_type);
     base.push(Attribute::new("role", item_attrs.role, None, false));
     base.push(Attribute::new(
         "aria-checked",
@@ -454,8 +492,10 @@ pub fn RadioGroupItem(props: RadioGroupItemProps) -> Element {
         None,
         false,
     ));
+    push_attr_opt(&mut base, "aria-readonly", item_attrs.aria_readonly);
+    push_attr_opt(&mut base, "aria-disabled", aria_disabled);
     base.push(Attribute::new("tabindex", item_attrs.tabindex, None, false));
-    if item_attrs.disabled {
+    if native_disabled {
         base.push(Attribute::new("disabled", true, None, false));
     }
     base.push(Attribute::new(
@@ -464,7 +504,10 @@ pub fn RadioGroupItem(props: RadioGroupItemProps) -> Element {
         None,
         false,
     ));
+    push_attr_opt(&mut base, "data-checked", item_attrs.data_checked);
+    push_attr_opt(&mut base, "data-unchecked", item_attrs.data_unchecked);
     push_attr_opt(&mut base, "data-disabled", item_attrs.data_disabled);
+    push_attr_opt(&mut base, "data-required", item_attrs.data_required);
     push_attr_opt(&mut base, "data-readonly", item_attrs.data_readonly);
     push_attr_opt(&mut base, "data-invalid", item_attrs.data_invalid);
     push_attr_opt(&mut base, "data-orientation", item_attrs.data_orientation);
@@ -500,6 +543,7 @@ pub fn RadioGroupItem(props: RadioGroupItemProps) -> Element {
     {
         let runtime = runtime.clone();
         let val = props.value.clone();
+        let native_button = props.native_button;
         push_event_handler(
             &mut base,
             "onkeydown",
@@ -510,6 +554,16 @@ pub fn RadioGroupItem(props: RadioGroupItemProps) -> Element {
                 if is_enter_key(&evt.key()) {
                     // RG-5: Enter suppression on RadioGroupItem
                     evt.prevent_default();
+                    return;
+                }
+                if !native_button && matches!(translate_nav_key(&evt.key()), Some(NavKey::Space)) {
+                    evt.prevent_default();
+                    if !effective_read_only {
+                        runtime.check_item_with_context(
+                            &val,
+                            ChangeContext::new(ChangeReason::Selection, ChangeSource::Keyboard),
+                        );
+                    }
                     return;
                 }
                 // RG-3, D-5: Directional roving navigation with immediate auto-selection
@@ -563,14 +617,20 @@ pub fn RadioGroupItem(props: RadioGroupItemProps) -> Element {
     let reset_epoch = (runtime.reset_epoch)();
     let group_name = (runtime.name)();
     let group_form = (runtime.form)();
-    let group_required = (runtime.required)();
     let group_autocomplete = (runtime.autocomplete)();
 
     let item_el = if let Some(child) = props.child {
         child.call(merged)
-    } else {
+    } else if props.native_button {
         rsx! {
             button {
+                ..merged,
+                {props.children}
+            }
+        }
+    } else {
+        rsx! {
+            span {
                 ..merged,
                 {props.children}
             }
@@ -587,7 +647,7 @@ pub fn RadioGroupItem(props: RadioGroupItemProps) -> Element {
                 value: props.value.clone(),
                 checked: is_checked,
                 disabled: effective_disabled,
-                required: group_required,
+                required: effective_required,
                 read_only: effective_read_only,
                 form: group_form,
                 autocomplete: group_autocomplete,
@@ -607,6 +667,8 @@ pub struct RadioGroupIndicatorProps {
     #[props(default, into)]
     pub style: Option<String>,
     #[props(default = false)]
+    pub keep_mounted: bool,
+    #[props(default = false)]
     pub force_mount: bool,
     #[props(default)]
     pub on_mounted: Option<EventHandler<MountedEvent>>,
@@ -624,21 +686,27 @@ pub fn RadioGroupIndicator(props: RadioGroupIndicatorProps) -> Element {
     let item_ctx = use_radio_group_item_context();
 
     let is_checked = group_ctx.runtime.is_item_checked(&item_ctx.value);
-    let attrs = group_ctx.runtime.indicator_attributes(
+    let keep = props.keep_mounted || props.force_mount;
+    let base_attrs = group_ctx.runtime.indicator_attributes_with_options(
         &item_ctx.value,
         props.id.clone(),
         item_ctx.is_disabled(),
+        item_ctx.is_read_only(),
+        item_ctx.is_required(),
     );
 
-    let presence = use_presence(is_checked, &attrs.id, true, None);
-    let should_render = is_checked || presence.should_render() || props.force_mount;
+    let presence = use_presence_with_keep_mounted(is_checked, &base_attrs.id, true, keep, None);
 
-    if !should_render {
+    if !presence.should_render() {
         return rsx! {};
     }
 
+    let attrs = base_attrs
+        .with_starting_style(presence.data_starting_style().is_some())
+        .with_ending_style(presence.data_ending_style().is_some());
+
     let base_style = attrs.style();
-    let mut base = Vec::with_capacity(8);
+    let mut base = Vec::with_capacity(14);
     base.push(Attribute::new("id", attrs.id, None, false));
     if !base_style.is_empty() {
         base.push(Attribute::new("style", base_style, None, false));
@@ -649,8 +717,14 @@ pub fn RadioGroupIndicator(props: RadioGroupIndicatorProps) -> Element {
         None,
         false,
     ));
+    push_attr_opt(&mut base, "data-checked", attrs.data_checked);
+    push_attr_opt(&mut base, "data-unchecked", attrs.data_unchecked);
     push_attr_opt(&mut base, "data-disabled", attrs.data_disabled);
+    push_attr_opt(&mut base, "data-required", attrs.data_required);
     push_attr_opt(&mut base, "data-readonly", attrs.data_readonly);
+    push_attr_opt(&mut base, "data-invalid", attrs.data_invalid);
+    push_attr_opt(&mut base, "data-starting-style", attrs.data_starting_style);
+    push_attr_opt(&mut base, "data-ending-style", attrs.data_ending_style);
     push_attr_opt(&mut base, "data-orientation", attrs.data_orientation);
     base.push(Attribute::new(
         "data-radio-group-indicator",

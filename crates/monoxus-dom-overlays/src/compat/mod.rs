@@ -6,5 +6,5 @@
 #![allow(unused_imports, dead_code)]
 
 pub(crate) mod drawer;
-pub(crate) mod hover_card;
+pub(crate) mod preview_card;
 pub mod toast;

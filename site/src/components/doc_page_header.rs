@@ -1,6 +1,6 @@
 use dioxus::prelude::*;
-use dioxus_icons::lucide::{Check, Copy, ExternalLink};
-use monoxus::button::Button;
+use iconoxus::lucide::{Check, Copy, ExternalLink};
+use monoxus::Button;
 
 use crate::theme::copy_to_clipboard;
 
@@ -11,8 +11,7 @@ pub fn DocPageHeader(
     description: String,
     markdown_content: String,
     #[props(default)] source_url: Option<String>,
-    #[props(default)] aria_url: Option<String>,
-    #[props(default)] aria_label: Option<String>,
+    #[props(default)] storybooxus_href: Option<String>,
 ) -> Element {
     let mut copied = use_signal(|| false);
 
@@ -62,13 +61,13 @@ pub fn DocPageHeader(
                     }
                 }
 
-                if let Some(url) = aria_url {
+                if let Some(url) = storybooxus_href {
                     a {
                         href: "{url}",
                         target: "_blank",
-                        rel: "noreferrer",
+                        rel: "noopener noreferrer",
                         class: "inline-flex h-8 items-center gap-1.5 rounded-button border border-border-card bg-background px-3 text-xs font-medium text-foreground-alt transition-colors hover:border-border-input-hover hover:text-foreground",
-                        span { "{aria_label.as_deref().unwrap_or(\"WAI-ARIA Pattern\")}" }
+                        span { "Try in Storybooxus" }
                         ExternalLink { class: "h-3 w-3", "aria-hidden": "true" }
                     }
                 }

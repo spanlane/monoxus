@@ -6,6 +6,7 @@ use dioxus::prelude::*;
 use monoxus_dom_foundation::foundation::{
     compose::{collect_user_attrs, merge_props, push_attr_opt, push_event_handler},
     date_time::CalendarDate,
+    keyboard::is_ime_composing_key,
 };
 
 use super::{
@@ -138,6 +139,9 @@ pub fn CalendarDay(props: CalendarDayProps) -> Element {
     let base_on_key_down = use_hook(|| {
         let mut rt = runtime.clone();
         EventHandler::new(move |evt: KeyboardEvent| {
+            if is_ime_composing_key(&evt) {
+                return;
+            }
             let current = *slot.read();
             let key = evt.key();
             if is_calendar_activate_key(&key) {

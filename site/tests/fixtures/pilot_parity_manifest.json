@@ -1,0 +1,913 @@
+{
+  "entries": [
+    {
+      "category": "Actions",
+      "component_name": "Button",
+      "controls": [
+        {
+          "binding": "Children",
+          "default_value": {
+            "Text": "Continue"
+          },
+          "key": "label",
+          "kind": "Text",
+          "library_value": {
+            "Text": "Continue"
+          },
+          "options": [],
+          "prop": "label",
+          "remount_on_change": false
+        },
+        {
+          "binding": "Prop",
+          "default_value": {
+            "Boolean": false
+          },
+          "key": "disabled",
+          "kind": "Toggle",
+          "library_value": {
+            "Boolean": false
+          },
+          "options": [],
+          "prop": "disabled",
+          "remount_on_change": false
+        },
+        {
+          "binding": "Prop",
+          "default_value": {
+            "Boolean": false
+          },
+          "key": "pending",
+          "kind": "Toggle",
+          "library_value": {
+            "Boolean": false
+          },
+          "options": [],
+          "prop": "pending",
+          "remount_on_change": false
+        },
+        {
+          "binding": "Prop",
+          "default_value": {
+            "Boolean": false
+          },
+          "key": "focusable_when_disabled",
+          "kind": "Toggle",
+          "library_value": {
+            "Boolean": false
+          },
+          "options": [],
+          "prop": "focusable_when_disabled",
+          "remount_on_change": false
+        }
+      ],
+      "fixtures": [
+        {
+          "control_values": {
+            "disabled": {
+              "Boolean": false
+            },
+            "focusable_when_disabled": {
+              "Boolean": false
+            },
+            "label": {
+              "Text": "Continue"
+            },
+            "pending": {
+              "Boolean": false
+            }
+          },
+          "id": "button-default-light",
+          "inspect_state": {
+            "clicks": "0"
+          },
+          "presentation": {
+            "direction": "Ltr",
+            "theme": "Light",
+            "viewport": "Responsive"
+          }
+        },
+        {
+          "control_values": {
+            "disabled": {
+              "Boolean": false
+            },
+            "focusable_when_disabled": {
+              "Boolean": false
+            },
+            "label": {
+              "Text": "Continue"
+            },
+            "pending": {
+              "Boolean": false
+            }
+          },
+          "id": "button-default-dark",
+          "inspect_state": {
+            "clicks": "0"
+          },
+          "presentation": {
+            "direction": "Ltr",
+            "theme": "Dark",
+            "viewport": "Responsive"
+          }
+        },
+        {
+          "control_values": {
+            "disabled": {
+              "Boolean": true
+            },
+            "focusable_when_disabled": {
+              "Boolean": false
+            },
+            "label": {
+              "Text": "Continue"
+            },
+            "pending": {
+              "Boolean": false
+            }
+          },
+          "id": "button-disabled",
+          "inspect_state": {
+            "clicks": "0"
+          },
+          "presentation": {
+            "direction": "Ltr",
+            "theme": "Light",
+            "viewport": "Responsive"
+          }
+        },
+        {
+          "control_values": {
+            "disabled": {
+              "Boolean": false
+            },
+            "focusable_when_disabled": {
+              "Boolean": false
+            },
+            "label": {
+              "Text": "Saving"
+            },
+            "pending": {
+              "Boolean": true
+            }
+          },
+          "id": "button-pending",
+          "inspect_state": {
+            "clicks": "0"
+          },
+          "presentation": {
+            "direction": "Ltr",
+            "theme": "Light",
+            "viewport": "Responsive"
+          }
+        }
+      ],
+      "presets": [
+        {
+          "controls": {
+            "disabled": {
+              "Boolean": false
+            },
+            "focusable_when_disabled": {
+              "Boolean": false
+            },
+            "label": {
+              "Text": "Continue"
+            },
+            "pending": {
+              "Boolean": false
+            }
+          },
+          "id": "default",
+          "presentation": null,
+          "substory": null
+        },
+        {
+          "controls": {
+            "disabled": {
+              "Boolean": true
+            },
+            "focusable_when_disabled": {
+              "Boolean": false
+            },
+            "pending": {
+              "Boolean": false
+            }
+          },
+          "id": "disabled",
+          "presentation": null,
+          "substory": null
+        },
+        {
+          "controls": {
+            "disabled": {
+              "Boolean": true
+            },
+            "focusable_when_disabled": {
+              "Boolean": true
+            },
+            "pending": {
+              "Boolean": false
+            }
+          },
+          "id": "focusable-disabled",
+          "presentation": null,
+          "substory": null
+        },
+        {
+          "controls": {
+            "disabled": {
+              "Boolean": false
+            },
+            "label": {
+              "Text": "Saving"
+            },
+            "pending": {
+              "Boolean": true
+            }
+          },
+          "id": "pending",
+          "presentation": null,
+          "substory": null
+        }
+      ],
+      "rsx_default": "use monoxus::Button;\n\nrsx! {\n    Button {\n        \"Continue\"\n    }\n}",
+      "rsx_full": "use monoxus::Button;\n\nrsx! {\n    Button {\n        disabled: false,\n        pending: false,\n        focusable_when_disabled: false,\n        \"Continue\"\n    }\n}",
+      "slug": "button",
+      "title": "Button"
+    },
+    {
+      "category": "Overlays",
+      "component_name": "Drawer",
+      "controls": [
+        {
+          "binding": "Prop",
+          "default_value": {
+            "Choice": "bottom"
+          },
+          "key": "direction",
+          "kind": "Choice",
+          "library_value": {
+            "Choice": "bottom"
+          },
+          "options": [
+            "bottom",
+            "top",
+            "left",
+            "right"
+          ],
+          "prop": "direction",
+          "remount_on_change": false
+        },
+        {
+          "binding": "Prop",
+          "default_value": {
+            "Choice": "modal"
+          },
+          "key": "modal",
+          "kind": "Choice",
+          "library_value": {
+            "Choice": "modal"
+          },
+          "options": [
+            "modal",
+            "non-modal",
+            "trap-focus"
+          ],
+          "prop": "modal",
+          "remount_on_change": false
+        },
+        {
+          "binding": "Prop",
+          "default_value": {
+            "Boolean": true
+          },
+          "key": "dismissible",
+          "kind": "Toggle",
+          "library_value": {
+            "Boolean": true
+          },
+          "options": [],
+          "prop": "dismissible",
+          "remount_on_change": false
+        },
+        {
+          "binding": "Prop",
+          "default_value": {
+            "Boolean": false
+          },
+          "key": "disable_pointer_dismissal",
+          "kind": "Toggle",
+          "library_value": {
+            "Boolean": false
+          },
+          "options": [],
+          "prop": "disable_pointer_dismissal",
+          "remount_on_change": false
+        },
+        {
+          "binding": "Prop",
+          "default_value": {
+            "Boolean": false
+          },
+          "key": "should_scale_background",
+          "kind": "Toggle",
+          "library_value": {
+            "Boolean": false
+          },
+          "options": [],
+          "prop": "should_scale_background",
+          "remount_on_change": false
+        },
+        {
+          "binding": "StoryOnly",
+          "default_value": {
+            "Boolean": true
+          },
+          "key": "show_handle",
+          "kind": "Toggle",
+          "library_value": {
+            "Boolean": true
+          },
+          "options": [],
+          "prop": "show_handle",
+          "remount_on_change": false
+        },
+        {
+          "binding": "Children",
+          "default_value": {
+            "Text": "Workspace settings"
+          },
+          "key": "title",
+          "kind": "Text",
+          "library_value": {
+            "Text": "Workspace settings"
+          },
+          "options": [],
+          "prop": "title",
+          "remount_on_change": false
+        }
+      ],
+      "fixtures": [
+        {
+          "control_values": {
+            "direction": {
+              "Choice": "bottom"
+            },
+            "disable_pointer_dismissal": {
+              "Boolean": false
+            },
+            "dismissible": {
+              "Boolean": true
+            },
+            "modal": {
+              "Choice": "modal"
+            },
+            "should_scale_background": {
+              "Boolean": false
+            },
+            "show_handle": {
+              "Boolean": true
+            },
+            "title": {
+              "Text": "Workspace settings"
+            }
+          },
+          "id": "drawer-closed",
+          "inspect_state": {
+            "open": "false"
+          },
+          "presentation": {
+            "direction": "Ltr",
+            "theme": "System",
+            "viewport": "Responsive"
+          }
+        },
+        {
+          "control_values": {
+            "direction": {
+              "Choice": "bottom"
+            },
+            "disable_pointer_dismissal": {
+              "Boolean": false
+            },
+            "dismissible": {
+              "Boolean": true
+            },
+            "modal": {
+              "Choice": "modal"
+            },
+            "should_scale_background": {
+              "Boolean": false
+            },
+            "show_handle": {
+              "Boolean": true
+            },
+            "title": {
+              "Text": "Workspace settings"
+            }
+          },
+          "id": "drawer-open-bottom",
+          "inspect_state": {
+            "open": "true"
+          },
+          "presentation": {
+            "direction": "Ltr",
+            "theme": "System",
+            "viewport": "Responsive"
+          }
+        },
+        {
+          "control_values": {
+            "direction": {
+              "Choice": "right"
+            },
+            "disable_pointer_dismissal": {
+              "Boolean": false
+            },
+            "dismissible": {
+              "Boolean": true
+            },
+            "modal": {
+              "Choice": "modal"
+            },
+            "should_scale_background": {
+              "Boolean": false
+            },
+            "show_handle": {
+              "Boolean": true
+            },
+            "title": {
+              "Text": "Workspace settings"
+            }
+          },
+          "id": "drawer-open-right",
+          "inspect_state": {
+            "open": "true"
+          },
+          "presentation": {
+            "direction": "Ltr",
+            "theme": "System",
+            "viewport": "Responsive"
+          }
+        }
+      ],
+      "presets": [
+        {
+          "controls": {
+            "direction": {
+              "Choice": "bottom"
+            },
+            "dismissible": {
+              "Boolean": true
+            },
+            "modal": {
+              "Choice": "modal"
+            }
+          },
+          "id": "default",
+          "presentation": null,
+          "substory": null
+        },
+        {
+          "controls": {
+            "direction": {
+              "Choice": "right"
+            },
+            "dismissible": {
+              "Boolean": true
+            },
+            "modal": {
+              "Choice": "modal"
+            }
+          },
+          "id": "side-panel",
+          "presentation": null,
+          "substory": null
+        },
+        {
+          "controls": {
+            "direction": {
+              "Choice": "right"
+            },
+            "dismissible": {
+              "Boolean": true
+            },
+            "modal": {
+              "Choice": "non-modal"
+            }
+          },
+          "id": "non-modal",
+          "presentation": null,
+          "substory": null
+        },
+        {
+          "controls": {
+            "direction": {
+              "Choice": "bottom"
+            },
+            "dismissible": {
+              "Boolean": false
+            },
+            "modal": {
+              "Choice": "modal"
+            }
+          },
+          "id": "non-dismissible",
+          "presentation": null,
+          "substory": null
+        }
+      ],
+      "rsx_default": "use monoxus::Drawer;\n\nrsx! {\n    Drawer {\n        Drawer::Trigger {\n            \"Open Drawer\"\n        }\n        Drawer::Portal {\n            Drawer::Backdrop {}\n            Drawer::Viewport {\n                Drawer::Popup {\n                    Drawer::SwipeHandle {}\n                    Drawer::Content {\n                        Drawer::Title {\n                            \"Workspace settings\"\n                        }\n                        Drawer::Close {\n                            \"Close\"\n                        }\n                    }\n                }\n            }\n        }\n    }\n}",
+      "rsx_full": "use monoxus::Drawer;\n\nrsx! {\n    Drawer {\n        direction: Some(Drawer::Direction::Bottom),\n        modal: Drawer::Mode::Modal,\n        dismissible: true,\n        disable_pointer_dismissal: false,\n        should_scale_background: false,\n        Drawer::Trigger {\n            \"Open Drawer\"\n        }\n        Drawer::Portal {\n            Drawer::Backdrop {}\n            Drawer::Viewport {\n                Drawer::Popup {\n                    Drawer::SwipeHandle {}\n                    Drawer::Content {\n                        Drawer::Title {\n                            \"Workspace settings\"\n                        }\n                        Drawer::Close {\n                            \"Close\"\n                        }\n                    }\n                }\n            }\n        }\n    }\n}",
+      "slug": "drawer",
+      "title": "Drawer"
+    },
+    {
+      "category": "Forms",
+      "component_name": "Select",
+      "controls": [
+        {
+          "binding": "Prop",
+          "default_value": {
+            "Text": "Choose framework"
+          },
+          "key": "placeholder",
+          "kind": "Text",
+          "library_value": {
+            "Text": "Choose framework"
+          },
+          "options": [],
+          "prop": "placeholder",
+          "remount_on_change": false
+        },
+        {
+          "binding": "Prop",
+          "default_value": {
+            "Choice": "dioxus"
+          },
+          "key": "default_value",
+          "kind": "Choice",
+          "library_value": {
+            "Choice": "dioxus"
+          },
+          "options": [
+            "none",
+            "dioxus",
+            "vello",
+            "taffy",
+            "parley"
+          ],
+          "prop": "default_value",
+          "remount_on_change": true
+        },
+        {
+          "binding": "Prop",
+          "default_value": {
+            "Boolean": false
+          },
+          "key": "disabled",
+          "kind": "Toggle",
+          "library_value": {
+            "Boolean": false
+          },
+          "options": [],
+          "prop": "disabled",
+          "remount_on_change": false
+        },
+        {
+          "binding": "Prop",
+          "default_value": {
+            "Boolean": false
+          },
+          "key": "invalid",
+          "kind": "Toggle",
+          "library_value": {
+            "Boolean": false
+          },
+          "options": [],
+          "prop": "invalid",
+          "remount_on_change": false
+        },
+        {
+          "binding": "Prop",
+          "default_value": {
+            "Boolean": false
+          },
+          "key": "required",
+          "kind": "Toggle",
+          "library_value": {
+            "Boolean": false
+          },
+          "options": [],
+          "prop": "required",
+          "remount_on_change": false
+        },
+        {
+          "binding": "Prop",
+          "default_value": {
+            "Boolean": false
+          },
+          "key": "allow_deselect",
+          "kind": "Toggle",
+          "library_value": {
+            "Boolean": false
+          },
+          "options": [],
+          "prop": "allow_deselect",
+          "remount_on_change": false
+        },
+        {
+          "binding": "Prop",
+          "default_value": {
+            "Boolean": false
+          },
+          "key": "loop_selection",
+          "kind": "Toggle",
+          "library_value": {
+            "Boolean": false
+          },
+          "options": [],
+          "prop": "loop_selection",
+          "remount_on_change": false
+        },
+        {
+          "binding": "Prop",
+          "default_value": {
+            "Choice": "bottom"
+          },
+          "key": "side",
+          "kind": "Choice",
+          "library_value": {
+            "Choice": "bottom"
+          },
+          "options": [
+            "bottom",
+            "top",
+            "left",
+            "right"
+          ],
+          "prop": "side",
+          "remount_on_change": false
+        },
+        {
+          "binding": "Prop",
+          "default_value": {
+            "Choice": "start"
+          },
+          "key": "align",
+          "kind": "Choice",
+          "library_value": {
+            "Choice": "start"
+          },
+          "options": [
+            "start",
+            "center",
+            "end"
+          ],
+          "prop": "align",
+          "remount_on_change": false
+        },
+        {
+          "binding": "Prop",
+          "default_value": {
+            "Float": 4.0
+          },
+          "key": "side_offset",
+          "kind": "Number",
+          "library_value": {
+            "Float": 4.0
+          },
+          "options": [],
+          "prop": "side_offset",
+          "remount_on_change": false
+        },
+        {
+          "binding": "Prop",
+          "default_value": {
+            "Boolean": false
+          },
+          "key": "same_width",
+          "kind": "Toggle",
+          "library_value": {
+            "Boolean": false
+          },
+          "options": [],
+          "prop": "same_width",
+          "remount_on_change": false
+        }
+      ],
+      "fixtures": [
+        {
+          "control_values": {
+            "align": {
+              "Choice": "start"
+            },
+            "allow_deselect": {
+              "Boolean": false
+            },
+            "default_value": {
+              "Choice": "dioxus"
+            },
+            "disabled": {
+              "Boolean": false
+            },
+            "invalid": {
+              "Boolean": false
+            },
+            "loop_selection": {
+              "Boolean": false
+            },
+            "placeholder": {
+              "Text": "Choose framework"
+            },
+            "required": {
+              "Boolean": false
+            },
+            "same_width": {
+              "Boolean": false
+            },
+            "side": {
+              "Choice": "bottom"
+            },
+            "side_offset": {
+              "Float": 4.0
+            }
+          },
+          "id": "select-default",
+          "inspect_state": {
+            "open": "false",
+            "value": "dioxus"
+          },
+          "presentation": {
+            "direction": "Ltr",
+            "theme": "System",
+            "viewport": "Responsive"
+          }
+        },
+        {
+          "control_values": {
+            "align": {
+              "Choice": "start"
+            },
+            "allow_deselect": {
+              "Boolean": false
+            },
+            "default_value": {
+              "Choice": "dioxus"
+            },
+            "disabled": {
+              "Boolean": true
+            },
+            "invalid": {
+              "Boolean": false
+            },
+            "loop_selection": {
+              "Boolean": false
+            },
+            "placeholder": {
+              "Text": "Choose framework"
+            },
+            "required": {
+              "Boolean": false
+            },
+            "same_width": {
+              "Boolean": false
+            },
+            "side": {
+              "Choice": "bottom"
+            },
+            "side_offset": {
+              "Float": 4.0
+            }
+          },
+          "id": "select-disabled",
+          "inspect_state": {
+            "open": "false",
+            "value": "dioxus"
+          },
+          "presentation": {
+            "direction": "Ltr",
+            "theme": "System",
+            "viewport": "Responsive"
+          }
+        },
+        {
+          "control_values": {
+            "align": {
+              "Choice": "start"
+            },
+            "allow_deselect": {
+              "Boolean": false
+            },
+            "default_value": {
+              "Choice": "dioxus"
+            },
+            "disabled": {
+              "Boolean": false
+            },
+            "invalid": {
+              "Boolean": false
+            },
+            "loop_selection": {
+              "Boolean": false
+            },
+            "placeholder": {
+              "Text": "Choose framework"
+            },
+            "required": {
+              "Boolean": false
+            },
+            "same_width": {
+              "Boolean": false
+            },
+            "side": {
+              "Choice": "bottom"
+            },
+            "side_offset": {
+              "Float": 4.0
+            }
+          },
+          "id": "select-open",
+          "inspect_state": {
+            "open": "true",
+            "value": "dioxus"
+          },
+          "presentation": {
+            "direction": "Ltr",
+            "theme": "System",
+            "viewport": "Responsive"
+          }
+        }
+      ],
+      "presets": [
+        {
+          "controls": {
+            "default_value": {
+              "Choice": "dioxus"
+            },
+            "disabled": {
+              "Boolean": false
+            },
+            "invalid": {
+              "Boolean": false
+            },
+            "placeholder": {
+              "Text": "Choose framework"
+            }
+          },
+          "id": "default",
+          "presentation": null,
+          "substory": null
+        },
+        {
+          "controls": {
+            "default_value": {
+              "Choice": "none"
+            },
+            "disabled": {
+              "Boolean": false
+            },
+            "invalid": {
+              "Boolean": false
+            }
+          },
+          "id": "placeholder",
+          "presentation": null,
+          "substory": null
+        },
+        {
+          "controls": {
+            "disabled": {
+              "Boolean": true
+            }
+          },
+          "id": "disabled",
+          "presentation": null,
+          "substory": null
+        },
+        {
+          "controls": {
+            "default_value": {
+              "Choice": "none"
+            },
+            "disabled": {
+              "Boolean": false
+            },
+            "invalid": {
+              "Boolean": true
+            }
+          },
+          "id": "invalid",
+          "presentation": null,
+          "substory": null
+        }
+      ],
+      "rsx_default": "use monoxus::Select;\n\nrsx! {\n    Select {\n        default_value: \"dioxus\",\n        Select::Trigger {\n            Select::Value {\n                placeholder: \"Choose framework\",\n            }\n        }\n        Select::Portal {\n            Select::Positioner {\n                Select::Popup {\n                    Select::List {\n                        Select::Group {\n                            Select::Label {\n                                \"Dioxus Stack\"\n                            }\n                            Select::Item {\n                                value: \"dioxus\",\n                                text: \"Dioxus\",\n                                Select::ItemText {\n                                    \"Dioxus\"\n                                }\n                            }\n                            Select::Item {\n                                value: \"vello\",\n                                text: \"Vello\",\n                                Select::ItemText {\n                                    \"Vello\"\n                                }\n                            }\n                            Select::Item {\n                                value: \"taffy\",\n                                text: \"Taffy\",\n                                Select::ItemText {\n                                    \"Taffy\"\n                                }\n                            }\n                            Select::Item {\n                                value: \"parley\",\n                                text: \"Parley\",\n                                Select::ItemText {\n                                    \"Parley\"\n                                }\n                            }\n                        }\n                    }\n                }\n            }\n        }\n    }\n}",
+      "rsx_full": "use monoxus::Select;\n\nrsx! {\n    Select {\n        default_value: \"dioxus\",\n        disabled: false,\n        invalid: Some(false),\n        required: false,\n        allow_deselect: false,\n        loop_selection: false,\n        Select::Trigger {\n            Select::Value {\n                placeholder: \"Choose framework\",\n            }\n        }\n        Select::Portal {\n            Select::Positioner {\n                side: Select::Side::Bottom,\n                align: Select::Align::Start,\n                side_offset: 4.0,\n                Select::Popup {\n                    Select::List {\n                        Select::Group {\n                            Select::Label {\n                                \"Dioxus Stack\"\n                            }\n                            Select::Item {\n                                value: \"dioxus\",\n                                text: \"Dioxus\",\n                                Select::ItemText {\n                                    \"Dioxus\"\n                                }\n                            }\n                            Select::Item {\n                                value: \"vello\",\n                                text: \"Vello\",\n                                Select::ItemText {\n                                    \"Vello\"\n                                }\n                            }\n                            Select::Item {\n                                value: \"taffy\",\n                                text: \"Taffy\",\n                                Select::ItemText {\n                                    \"Taffy\"\n                                }\n                            }\n                            Select::Item {\n                                value: \"parley\",\n                                text: \"Parley\",\n                                Select::ItemText {\n                                    \"Parley\"\n                                }\n                            }\n                        }\n                    }\n                }\n            }\n        }\n    }\n}",
+      "slug": "select",
+      "title": "Select"
+    }
+  ]
+}

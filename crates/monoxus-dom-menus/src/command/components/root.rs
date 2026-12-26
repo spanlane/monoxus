@@ -21,7 +21,7 @@ use monoxus_dom_foundation::visually_hidden::VisuallyHiddenState;
 use super::super::{
     attrs::{CommandInputLabelAttrs, CommandRootAttrs},
     relationships::CommandRelationships,
-    runtime::{CommandContext, CommandFilterCallback},
+    runtime::{CommandContext, CommandStateBag},
     state::CommandRegistry,
     types::CommandStateSnapshot,
 };
@@ -45,7 +45,7 @@ pub struct CommandRootProps {
     #[props(default = true)]
     pub should_filter: bool,
     #[props(default)]
-    pub filter: Option<CommandFilterCallback>,
+    pub filter: Option<Callback<(String, String, Vec<String>), f64>>,
     #[props(default = false)]
     pub loop_focus: bool,
     #[props(default = true)]
@@ -155,34 +155,36 @@ pub fn CommandRoot(props: CommandRootProps) -> Element {
     let select_handlers = use_signal(BTreeMap::<String, EventHandler<()>>::new);
     let link_items = use_signal(BTreeSet::<String>::new);
 
-    let mut ctx = use_context_provider(|| CommandContext {
-        relationships,
-        registry,
-        filtered_rev,
-        pending_recompute,
-        recompute_request_rev,
-        search,
-        value: value_sig,
-        value_ctl,
-        on_state_change,
-        should_filter,
-        filter,
-        loop_focus,
-        vim_bindings,
-        disable_pointer_selection,
-        disable_initial_scroll,
-        columns,
-        label: label_sig,
-        input_id,
-        label_id,
-        list_id,
-        viewport_id,
-        list_height,
-        settled,
-        is_composing,
-        has_scrolled_initially,
-        select_handlers,
-        link_items,
+    let mut ctx = use_context_provider(|| {
+        CommandContext::new(CommandStateBag {
+            relationships,
+            registry,
+            filtered_rev,
+            pending_recompute,
+            recompute_request_rev,
+            search,
+            value: value_sig,
+            value_ctl,
+            on_state_change,
+            should_filter,
+            filter,
+            loop_focus,
+            vim_bindings,
+            disable_pointer_selection,
+            disable_initial_scroll,
+            columns,
+            label: label_sig,
+            input_id,
+            label_id,
+            list_id,
+            viewport_id,
+            list_height,
+            settled,
+            is_composing,
+            has_scrolled_initially,
+            select_handlers,
+            link_items,
+        })
     });
 
     if should_filter_changed || filter_changed {

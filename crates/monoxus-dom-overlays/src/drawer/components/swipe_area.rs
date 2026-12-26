@@ -331,8 +331,7 @@ fn arm_release_guard(shared: &SwipeAreaShared) {
 
     let runtime_sig = cfg.ctx.runtime;
     let disarmed_cb = Rc::clone(&disarmed);
-    let dx_runtime = dioxus::core::Runtime::try_current();
-    let dx_scope = dx_runtime.as_ref().and_then(|r| r.try_current_scope_id());
+    let live_scope = monoxus_dom_foundation::foundation::browser::LiveScopeHandle::capture_current();
 
     let guard = observe_capture_events_with_mask(
         CaptureEventMask::POINTER_DOWN | CaptureEventMask::CLICK,
@@ -356,8 +355,8 @@ fn arm_release_guard(shared: &SwipeAreaShared) {
                     rt_inner.disarm_swipe_release_guard();
                 }
             };
-            if let Some(ref dx_rt) = dx_runtime {
-                dx_rt.in_scope(dx_scope.unwrap_or(dioxus::core::ScopeId::ROOT), disarm);
+            if let Some(ref scope) = live_scope {
+                scope.run(disarm);
             } else {
                 disarm();
             }

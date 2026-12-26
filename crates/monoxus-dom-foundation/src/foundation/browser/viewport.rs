@@ -3,8 +3,11 @@ use std::rc::Rc;
 
 use dioxus::prelude::*;
 use oxidase::WatcherGuard;
-use oxidase::dom::ResizeObserverBox;
-use ui_sdk::foundation::shared::{ElementScrollMetrics, ElementSize};
+use oxidase::dom::{ElementBoxInsets, ElementScrollPadding, ResizeObserverBox};
+use ui_sdk::foundation::shared::{
+    ElementScrollMetrics, ElementSize, ViewportScrollAlignment,
+    compute_viewport_scroll_target_with_insets,
+};
 
 use super::floating_measure::{get_element_client_rect, measure_element_without_animation};
 
@@ -19,6 +22,21 @@ pub async fn get_viewport_size() -> Result<[f64; 2], String> {
     } else {
         Err("Viewport dimensions are unavailable or non-positive".to_string())
     }
+}
+
+#[doc(hidden)]
+pub fn get_viewport_size_sync() -> Option<(f64, f64)> {
+    let (width, height) = oxidase::window().inner_size_sync();
+    if width.is_finite() && height.is_finite() && width > 0.0 && height > 0.0 {
+        Some((width, height))
+    } else {
+        None
+    }
+}
+
+#[doc(hidden)]
+pub fn get_root_font_size() -> f64 {
+    oxidase::dom::document().root_font_size()
 }
 
 #[doc(hidden)]
@@ -69,6 +87,213 @@ pub fn set_element_scroll_position(element_id: &str, x: f64, y: f64) -> bool {
     false
 }
 
+/// Returns `true` when the active host prefers reduced motion.
+#[doc(hidden)]
+#[allow(dead_code)]
+pub fn prefers_reduced_motion() -> bool {
+    #[cfg(target_arch = "wasm32")]
+    {
+        web_sys::window()
+            .and_then(|win| {
+                win.match_media("(prefers-reduced-motion: reduce)")
+                    .ok()
+                    .flatten()
+            })
+            .is_some_and(|mql| mql.matches())
+    }
+    #[cfg(not(target_arch = "wasm32"))]
+    {
+        false
+    }
+}
+
+/// Scrolls the element identified by `element_id` to `(x, y)`, honoring `smooth`
+/// (downgraded to `Instant` when [`prefers_reduced_motion`] is active on web).
+/// Returns `true` when the target element was found and scrolled.
+#[doc(hidden)]
+#[allow(dead_code)]
+pub fn scroll_element_to(element_id: &str, x: f64, y: f64, smooth: bool) -> bool {
+    if element_id.is_empty() {
+        return false;
+    }
+    #[cfg(target_arch = "wasm32")]
+    {
+        let Some(win) = web_sys::window() else {
+            return false;
+        };
+        let Some(doc) = win.document() else {
+            return false;
+        };
+        let Some(el) = doc.get_element_by_id(element_id) else {
+            return false;
+        };
+        let options = web_sys::ScrollToOptions::new();
+        options.set_left(x);
+        options.set_top(y);
+        options.set_behavior(if smooth && !prefers_reduced_motion() {
+            web_sys::ScrollBehavior::Smooth
+        } else {
+            web_sys::ScrollBehavior::Instant
+        });
+        el.scroll_to_with_scroll_to_options(&options);
+        true
+    }
+    #[cfg(not(target_arch = "wasm32"))]
+    {
+        let _ = smooth;
+        set_element_scroll_position(element_id, x, y)
+    }
+}
+
+#[cfg(any(target_arch = "wasm32", feature = "native"))]
+fn parse_css_px_value(raw: &str) -> Option<f64> {
+    let trimmed = raw.trim();
+    if trimmed.is_empty() || trimmed.eq_ignore_ascii_case("normal") {
+        return None;
+    }
+    let numeric = trimmed.strip_suffix("px").unwrap_or(trimmed).trim();
+    numeric.parse::<f64>().ok().filter(|v| v.is_finite())
+}
+
+/// Reads resolved `(padding_top, padding_bottom, row_gap)` in logical pixels for `element_id`.
+/// Returns `None` when the element is unmounted or no live layout engine is active.
+#[doc(hidden)]
+#[allow(dead_code)]
+pub fn get_element_box_padding_and_gap(element_id: &str) -> Option<(f32, f32, f32)> {
+    if element_id.is_empty() {
+        return None;
+    }
+    #[cfg(target_arch = "wasm32")]
+    {
+        let win = web_sys::window()?;
+        let doc = win.document()?;
+        let el = doc.get_element_by_id(element_id)?;
+        let style = win.get_computed_style(&el).ok().flatten()?;
+        let read_prop = |primary: &str, fallback: &str| -> f32 {
+            style
+                .get_property_value(primary)
+                .ok()
+                .and_then(|v| parse_css_px_value(&v))
+                .or_else(|| {
+                    style
+                        .get_property_value(fallback)
+                        .ok()
+                        .and_then(|v| parse_css_px_value(&v))
+                })
+                .unwrap_or(0.0)
+                .max(0.0) as f32
+        };
+        let padding_top = read_prop("padding-top", "padding-block-start");
+        let padding_bottom = read_prop("padding-bottom", "padding-block-end");
+        let row_gap = read_prop("row-gap", "gap");
+        Some((padding_top, padding_bottom, row_gap))
+    }
+    #[cfg(all(not(target_arch = "wasm32"), feature = "native"))]
+    {
+        let doc = oxidase::dom::Document::current()?;
+        let insets = doc.computed_box_insets_by_id(element_id)?;
+        let padding_top = insets.padding.top.max(0.0) as f32;
+        let padding_bottom = insets.padding.bottom.max(0.0) as f32;
+        let base_rc = doc.base();
+        let row_gap = base_rc
+            .try_borrow()
+            .ok()
+            .and_then(|base| {
+                let node_id = base.get_element_by_id(element_id)?;
+                let raw = base.resolved_style_value(node_id, "row-gap");
+                parse_css_px_value(&raw).or_else(|| {
+                    let fallback = base.resolved_style_value(node_id, "gap");
+                    fallback.split_whitespace().next().and_then(parse_css_px_value)
+                })
+            })
+            .unwrap_or(0.0)
+            .max(0.0) as f32;
+        Some((padding_top, padding_bottom, row_gap))
+    }
+    #[cfg(all(not(target_arch = "wasm32"), not(feature = "native")))]
+    {
+        None
+    }
+}
+
+/// Reads the resolved CSS `scroll-padding-{top,right,bottom,left}` insets (in CSS pixels)
+/// for `element_id` from the active host document.
+#[doc(hidden)]
+#[allow(dead_code)]
+pub fn get_element_computed_scroll_padding(element_id: &str) -> Option<ElementScrollPadding> {
+    oxidase::dom::Document::current()?.computed_scroll_padding_by_id(element_id)
+}
+
+/// Reads the resolved CSS box model insets (`padding`, `border`, `margin` in CSS pixels)
+/// for `element_id` from the active host document.
+#[doc(hidden)]
+#[allow(dead_code)]
+pub fn get_element_computed_box_insets(element_id: &str) -> Option<ElementBoxInsets> {
+    oxidase::dom::Document::current()?.computed_box_insets_by_id(element_id)
+}
+
+/// Computes the vertical CSS transform scale factor (`client_rect_height / offset_rect.height`)
+/// for `element_id`, returning `1.0` when untransformed, unmeasured, or degenerate.
+#[doc(hidden)]
+#[allow(dead_code)]
+pub fn measure_element_scale_y(element_id: &str, client_rect_height: f64) -> f64 {
+    let Some(offset) = oxidase::dom::Document::current()
+        .and_then(|doc| doc.element_by_id(element_id))
+        .and_then(|el| el.offset_rect())
+    else {
+        return 1.0;
+    };
+    if !offset.height.is_finite() || offset.height <= 1e-4 {
+        return 1.0;
+    }
+    let scale_y = client_rect_height / offset.height;
+    if scale_y.is_finite() && scale_y > 1e-4 {
+        scale_y
+    } else {
+        1.0
+    }
+}
+
+/// Synchronously scrolls `item_id` into view within `container_id`, normalizing vertical
+/// geometry by any active CSS `scale` transform and honoring CSS `scroll-padding-{top,bottom}`
+/// while preserving `scroll_left`. Returns `false` when geometry is not yet measurable.
+#[doc(hidden)]
+#[allow(dead_code)]
+pub fn try_scroll_item_in_container_viewport(
+    container_id: &str,
+    item_id: &str,
+    alignment: ViewportScrollAlignment,
+) -> bool {
+    let Some(container_rect) = get_element_client_rect(container_id) else {
+        return false;
+    };
+    let Some(item_rect) = get_element_client_rect(item_id) else {
+        return false;
+    };
+    if container_rect.height <= 0.0 || item_rect.height <= 0.0 {
+        return false;
+    }
+    let scale_y = measure_element_scale_y(container_id, container_rect.height);
+    let metrics = get_element_scroll_metrics(container_id).unwrap_or_default();
+    let sp = get_element_computed_scroll_padding(container_id).unwrap_or_default();
+
+    if let Some(target_top) = compute_viewport_scroll_target_with_insets(
+        container_rect.top() / scale_y,
+        container_rect.bottom() / scale_y,
+        container_rect.height / scale_y,
+        metrics.scroll_top,
+        item_rect.top() / scale_y,
+        item_rect.bottom() / scale_y,
+        item_rect.height / scale_y,
+        alignment,
+        sp.top,
+        sp.bottom,
+    ) {
+        set_element_scroll_position(container_id, metrics.scroll_left, target_top);
+    }
+    true
+}
+
 /// Sets an inline style property on an element by ID.
 #[doc(hidden)]
 #[allow(dead_code)]
@@ -87,12 +312,10 @@ pub fn start_element_scroll_monitor(
     element_id: &str,
     mut on_scroll: impl FnMut() + 'static,
 ) -> WatcherGuard {
-    let runtime = dioxus::core::Runtime::try_current();
-    let scope_id = runtime.as_ref().and_then(|rt| rt.try_current_scope_id());
+    let live_scope = super::LiveScopeHandle::capture_current();
     oxidase::dom::observer::observe_element_scroll(element_id, move || {
-        if let Some(rt) = &runtime {
-            let scope = scope_id.unwrap_or(dioxus::core::ScopeId::ROOT);
-            rt.in_scope(scope, &mut on_scroll);
+        if let Some(scope) = &live_scope {
+            scope.run(&mut on_scroll);
         } else {
             on_scroll();
         }
@@ -109,8 +332,7 @@ pub fn start_resize_monitor(
     box_model: ResizeObserverBox,
     mut on_resize: impl FnMut(ElementSize) + 'static,
 ) -> WatcherGuard {
-    let runtime = dioxus::core::Runtime::try_current();
-    let scope_id = runtime.as_ref().and_then(|rt| rt.try_current_scope_id());
+    let live_scope = super::LiveScopeHandle::capture_current();
     oxidase::dom::observer::observe_element_resize_with_box(
         element_id,
         box_model,
@@ -119,9 +341,8 @@ pub fn start_resize_monitor(
                 width: entry.content_rect.width,
                 height: entry.content_rect.height,
             };
-            if let Some(rt) = &runtime {
-                let scope = scope_id.unwrap_or(dioxus::core::ScopeId::ROOT);
-                rt.in_scope(scope, || on_resize(size));
+            if let Some(scope) = &live_scope {
+                scope.run(|| on_resize(size));
             } else {
                 on_resize(size);
             }

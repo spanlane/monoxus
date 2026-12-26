@@ -6,7 +6,7 @@ use dioxus::html::PlatformEventData;
 use dioxus::prelude::*;
 
 use monoxus_dom_foundation::foundation::{
-    browser::{WatcherGuard, get_element_client_rect},
+    browser::{WatcherGuard, get_element_client_rect, get_element_scroll_metrics},
     compose::{collect_user_attrs, merge_props},
     overlay::use_presence,
     shared::Orientation,
@@ -122,17 +122,13 @@ pub fn ScrollAreaThumb(props: ScrollAreaThumbProps) -> Element {
         return rsx! {};
     }
 
+    let live_metrics =
+        get_element_scroll_metrics(&viewport_id).or_else(|| ctx.runtime.viewport_metrics());
     let scroll_pos = match scrollbar_ctx.orientation {
-        Orientation::Horizontal => ctx
-            .runtime
-            .viewport_metrics()
-            .map(|m| m.scroll_left)
-            .unwrap_or(0.0),
-        Orientation::Vertical | Orientation::Both => ctx
-            .runtime
-            .viewport_metrics()
-            .map(|m| m.scroll_top)
-            .unwrap_or(0.0),
+        Orientation::Horizontal => live_metrics.map(|m| m.scroll_left).unwrap_or(0.0),
+        Orientation::Vertical | Orientation::Both => {
+            live_metrics.map(|m| m.scroll_top).unwrap_or(0.0)
+        }
     };
 
     let offset = get_thumb_offset_from_scroll_for_orientation(
@@ -145,15 +141,23 @@ pub fn ScrollAreaThumb(props: ScrollAreaThumbProps) -> Element {
 
     let base_style = match scrollbar_ctx.orientation {
         Orientation::Vertical | Orientation::Both => format!(
-            "width: 100%; height: var(--monoxus-scroll-area-thumb-height, var(--radix-scroll-area-thumb-height, {thumb_size}px)); transform: translate3d(0, {offset}px, 0);"
+            "width: 100%; height: var(--scroll-area-thumb-height, var(--monoxus-scroll-area-thumb-height, var(--radix-scroll-area-thumb-height, {thumb_size}px))); transform: translate3d(0, {offset}px, 0);"
         ),
         Orientation::Horizontal => format!(
-            "height: 100%; width: var(--monoxus-scroll-area-thumb-width, var(--radix-scroll-area-thumb-width, {thumb_size}px)); transform: translate3d({offset}px, 0, 0);"
+            "height: 100%; width: var(--scroll-area-thumb-width, var(--monoxus-scroll-area-thumb-width, var(--radix-scroll-area-thumb-width, {thumb_size}px))); transform: translate3d({offset}px, 0, 0);"
         ),
     };
-    let thumb_attrs = ScrollAreaThumbAttributes::new(&thumb_id).with_visible(has_thumb_val);
+    let axis_scrolling = match scrollbar_ctx.orientation {
+        Orientation::Horizontal => ctx.runtime.scrolling_x(),
+        Orientation::Vertical => ctx.runtime.scrolling_y(),
+        Orientation::Both => ctx.runtime.is_scrolling(),
+    };
+    let thumb_attrs = ScrollAreaThumbAttributes::new(&thumb_id)
+        .with_visible(has_thumb_val)
+        .with_orientation(scrollbar_ctx.orientation)
+        .with_scrolling(axis_scrolling);
 
-    let mut base = Vec::with_capacity(8);
+    let mut base = Vec::with_capacity(10);
     base.push(Attribute::new(
         "id",
         thumb_attrs.id().to_string(),
@@ -167,6 +171,12 @@ pub fn ScrollAreaThumb(props: ScrollAreaThumbProps) -> Element {
         None,
         false,
     ));
+    if let Some(val) = thumb_attrs.data_orientation() {
+        base.push(Attribute::new("data-orientation", val, None, false));
+    }
+    if let Some(val) = thumb_attrs.data_scrolling() {
+        base.push(Attribute::new("data-scrolling", val, None, false));
+    }
     base.push(Attribute::new(
         "data-monoxus-scroll-area-thumb",
         "",
@@ -176,8 +186,15 @@ pub fn ScrollAreaThumb(props: ScrollAreaThumbProps) -> Element {
     base.push(Attribute::new(
         "onmounted",
         AttributeValue::Listener(
-            ListenerCallback::<PlatformEventData>::new(move |_: Event<PlatformEventData>| {
-                mounted_rev += 1;
+            ListenerCallback::<PlatformEventData>::new({
+                let mut tid_sig = scrollbar_ctx.thumb_id;
+                let tid_for_mount = thumb_id.clone();
+                let mut thumb_mount_rev = scrollbar_ctx.thumb_mount_rev;
+                move |_: Event<PlatformEventData>| {
+                    sync_signal(&mut tid_sig, tid_for_mount.clone());
+                    mounted_rev += 1;
+                    thumb_mount_rev += 1;
+                }
             })
             .erase(),
         ),

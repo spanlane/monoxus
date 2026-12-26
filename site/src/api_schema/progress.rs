@@ -5,14 +5,12 @@ pub(super) const PROGRESS_DOC: ComponentDoc = ComponentDoc {
     title: "Progress",
     description: "Displays an indicator showing the completion progress of a task, supporting determinate and indeterminate states.",
     keywords: "progress progressbar loading indicator indeterminate determinate aria-valuenow",
-    anatomy: "use monoxus::Progress;\n\nrsx! {\n    Progress::Root { value: Some(66.0), max: 100.0,\n        Progress::Indicator { style: \"width: 66%\" }\n    }\n}",
+    anatomy: "use monoxus::Progress;\n\nrsx! {\n    Progress {\n        Progress::Label {}\n        Progress::Value {}\n        Progress::Track {\n            Progress::Indicator {}\n        }\n    }\n}",
     source_path: "crates/monoxus-dom-navigation/src/progress/mod.rs",
-    aria_url: "https://www.w3.org/TR/wai-aria-1.2/#progressbar",
-    aria_label: "WAI-ARIA Progressbar Role",
     parts: &[
         PartDoc {
             name: "ProgressRoot",
-            description: "Progress bar container publishing WAI-ARIA range attributes and progress state context (also aliased as Progress).",
+            description: "Progress bar container publishing WAI-ARIA range attributes and progress state context.",
             props: &[
                 PropDoc {
                     name: "value",
@@ -84,14 +82,72 @@ pub(super) const PROGRESS_DOC: ComponentDoc = ComponentDoc {
                 DataAttrDoc {
                     name: "data-indeterminate",
                     values: "\"\"",
-                    description: "Present when value is None.",
+                    description: "Present when status is Progress::Status::Indeterminate.",
+                },
+                DataAttrDoc {
+                    name: "data-progressing",
+                    values: "\"\"",
+                    description: "Present when status is Progress::Status::Progressing.",
+                },
+                DataAttrDoc {
+                    name: "data-complete",
+                    values: "\"\"",
+                    description: "Present when status is Progress::Status::Complete.",
+                },
+            ],
+            css_vars: &[],
+        },
+        PartDoc {
+            name: "ProgressTrack",
+            description: "Visual rail container framing Progress::Indicator.",
+            props: &[],
+            data_attrs: &[
+                DataAttrDoc {
+                    name: "data-progress-track",
+                    values: "\"\"",
+                    description: "Present on the progress track element.",
+                },
+                DataAttrDoc {
+                    name: "data-state",
+                    values: "\"indeterminate\" | \"loading\" | \"complete\" | \"loaded\"",
+                    description: "Mirrors the owning progress root state.",
+                },
+                DataAttrDoc {
+                    name: "data-value",
+                    values: "<number>",
+                    description: "Current value (omitted when indeterminate).",
+                },
+                DataAttrDoc {
+                    name: "data-max",
+                    values: "<number>",
+                    description: "Maximum value.",
+                },
+                DataAttrDoc {
+                    name: "data-min",
+                    values: "<number>",
+                    description: "Minimum value.",
+                },
+                DataAttrDoc {
+                    name: "data-indeterminate",
+                    values: "\"\"",
+                    description: "Present when status is Progress::Status::Indeterminate.",
+                },
+                DataAttrDoc {
+                    name: "data-progressing",
+                    values: "\"\"",
+                    description: "Present when status is Progress::Status::Progressing.",
+                },
+                DataAttrDoc {
+                    name: "data-complete",
+                    values: "\"\"",
+                    description: "Present when status is Progress::Status::Complete.",
                 },
             ],
             css_vars: &[],
         },
         PartDoc {
             name: "ProgressIndicator",
-            description: "Visual fill element mirroring the progress state and numeric data attributes (also aliased as Indicator).",
+            description: "Visual fill element mirroring progress state and sized proportionally when determinate.",
             props: &[],
             data_attrs: &[
                 DataAttrDoc {
@@ -122,7 +178,120 @@ pub(super) const PROGRESS_DOC: ComponentDoc = ComponentDoc {
                 DataAttrDoc {
                     name: "data-indeterminate",
                     values: "\"\"",
-                    description: "Present when value is None.",
+                    description: "Present when status is Progress::Status::Indeterminate.",
+                },
+                DataAttrDoc {
+                    name: "data-progressing",
+                    values: "\"\"",
+                    description: "Present when status is Progress::Status::Progressing.",
+                },
+                DataAttrDoc {
+                    name: "data-complete",
+                    values: "\"\"",
+                    description: "Present when status is Progress::Status::Complete.",
+                },
+            ],
+            css_vars: &[],
+        },
+        PartDoc {
+            name: "ProgressLabel",
+            description: "Accessible label automatically linked to the progress root via aria-labelledby.",
+            props: &[],
+            data_attrs: &[
+                DataAttrDoc {
+                    name: "data-progress-label",
+                    values: "\"\"",
+                    description: "Present on the progress label element.",
+                },
+                DataAttrDoc {
+                    name: "data-state",
+                    values: "\"indeterminate\" | \"loading\" | \"complete\" | \"loaded\"",
+                    description: "Mirrors the owning progress root state.",
+                },
+                DataAttrDoc {
+                    name: "data-value",
+                    values: "<number>",
+                    description: "Current value (omitted when indeterminate).",
+                },
+                DataAttrDoc {
+                    name: "data-max",
+                    values: "<number>",
+                    description: "Maximum value.",
+                },
+                DataAttrDoc {
+                    name: "data-min",
+                    values: "<number>",
+                    description: "Minimum value.",
+                },
+                DataAttrDoc {
+                    name: "data-indeterminate",
+                    values: "\"\"",
+                    description: "Present when status is Progress::Status::Indeterminate.",
+                },
+                DataAttrDoc {
+                    name: "data-progressing",
+                    values: "\"\"",
+                    description: "Present when status is Progress::Status::Progressing.",
+                },
+                DataAttrDoc {
+                    name: "data-complete",
+                    values: "\"\"",
+                    description: "Present when status is Progress::Status::Complete.",
+                },
+            ],
+            css_vars: &[],
+        },
+        PartDoc {
+            name: "ProgressValue",
+            description: "Text readout displaying the formatted percentage when determinate or custom render output.",
+            props: &[PropDoc {
+                name: "render",
+                type_simple: "Callback<(Option<String>, Option<f64>), Element>",
+                type_full: "Option<Callback<(Option<String>, Option<f64>), Element>>",
+                default: None,
+                required: false,
+                description: "Custom render callback receiving (formatted_value, raw_value).",
+            }],
+            data_attrs: &[
+                DataAttrDoc {
+                    name: "data-progress-value",
+                    values: "\"\"",
+                    description: "Present on the progress value element.",
+                },
+                DataAttrDoc {
+                    name: "data-state",
+                    values: "\"indeterminate\" | \"loading\" | \"complete\" | \"loaded\"",
+                    description: "Mirrors the owning progress root state.",
+                },
+                DataAttrDoc {
+                    name: "data-value",
+                    values: "<number>",
+                    description: "Current value (omitted when indeterminate).",
+                },
+                DataAttrDoc {
+                    name: "data-max",
+                    values: "<number>",
+                    description: "Maximum value.",
+                },
+                DataAttrDoc {
+                    name: "data-min",
+                    values: "<number>",
+                    description: "Minimum value.",
+                },
+                DataAttrDoc {
+                    name: "data-indeterminate",
+                    values: "\"\"",
+                    description: "Present when status is Progress::Status::Indeterminate.",
+                },
+                DataAttrDoc {
+                    name: "data-progressing",
+                    values: "\"\"",
+                    description: "Present when status is Progress::Status::Progressing.",
+                },
+                DataAttrDoc {
+                    name: "data-complete",
+                    values: "\"\"",
+                    description: "Present when status is Progress::Status::Complete.",
                 },
             ],
             css_vars: &[],

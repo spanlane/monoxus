@@ -166,14 +166,24 @@ pub fn ComboboxInput(props: ComboboxInputProps) -> Element {
     let aria_activedescendant = attrs.aria_activedescendant().map(str::to_owned);
     let aria_invalid = attrs.aria_invalid();
     let aria_describedby = attrs.aria_describedby().map(str::to_owned);
+    let aria_labelledby = attrs.aria_labelledby().map(str::to_owned);
     let aria_required = attrs.aria_required();
+    let aria_readonly = attrs.aria_readonly();
     let is_disabled = attrs.is_disabled();
+    let is_read_only = attrs.is_read_only();
     let autocomplete = attrs.autocomplete();
     let data_state = attrs.data_state_str();
+    let data_open = attrs.data_open();
+    let data_closed = attrs.data_closed();
+    let data_popup_open = attrs.data_popup_open();
+    let data_popup_side = attrs.data_popup_side();
+    let data_list_empty = attrs.data_list_empty();
     let data_disabled = attrs.data_disabled();
+    let data_readonly = attrs.data_readonly();
+    let data_required = attrs.data_required();
     let data_invalid = attrs.data_invalid();
 
-    let mut base = Vec::with_capacity(24);
+    let mut base = Vec::with_capacity(32);
     base.push(Attribute::new("id", id_str, None, false));
     base.push(Attribute::new("type", "text", None, false));
     base.push(Attribute::new("role", role_str, None, false));
@@ -188,17 +198,32 @@ pub fn ComboboxInput(props: ComboboxInputProps) -> Element {
     push_attr_opt(&mut base, "aria-activedescendant", aria_activedescendant);
     push_attr_opt(&mut base, "aria-invalid", aria_invalid);
     push_attr_opt(&mut base, "aria-describedby", aria_describedby);
+    push_attr_opt(&mut base, "aria-labelledby", aria_labelledby);
     push_attr_opt(&mut base, "aria-required", aria_required);
+    push_attr_opt(&mut base, "aria-readonly", aria_readonly);
     if is_disabled {
         base.push(Attribute::new("disabled", true, None, false));
+    }
+    if is_read_only {
+        base.push(Attribute::new("readonly", true, None, false));
     }
     base.push(Attribute::new("autocomplete", autocomplete, None, false));
     base.push(Attribute::new("data-combobox-input", "", None, false));
     base.push(Attribute::new("data-state", data_state, None, false));
+    push_attr_opt(&mut base, "data-open", data_open);
+    push_attr_opt(&mut base, "data-closed", data_closed);
+    push_attr_opt(&mut base, "data-popup-open", data_popup_open);
+    push_attr_opt(&mut base, "data-popup-side", data_popup_side);
+    push_attr_opt(&mut base, "data-list-empty", data_list_empty);
     push_attr_opt(&mut base, "data-disabled", data_disabled);
+    push_attr_opt(&mut base, "data-readonly", data_readonly);
+    push_attr_opt(&mut base, "data-required", data_required);
     push_attr_opt(&mut base, "data-invalid", data_invalid);
     base.push(Attribute::new("value", current_value, None, false));
     push_attr_opt(&mut base, "placeholder", props.placeholder);
+    if ctx.runtime.is_open() && ctx.runtime.is_modal() {
+        base.push(Attribute::new("style", "pointer-events: auto;", None, false));
+    }
     push_event_handler(&mut base, "onclick", Some(base_on_click));
     push_event_handler(&mut base, "oninput", Some(base_on_input));
     push_event_handler(&mut base, "onkeydown", Some(base_on_key_down));

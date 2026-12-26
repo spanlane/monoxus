@@ -41,74 +41,7 @@ use super::{
 };
 
 pub use monoxus_core::dialog::DialogNestingContext;
-pub(crate) use monoxus_core::dialog::use_dialog_nesting;
-
-pub(crate) fn use_dialog_handle_attachment(
-    handle: Option<AnyDialogHandle>,
-    root_id: String,
-    is_open: bool,
-    open_signal: Signal<bool>,
-    open_ctl: ControllableSignal<bool>,
-    runtime: &DialogRuntime,
-    runtime_sig: Signal<DialogRuntime>,
-) {
-    let _handle_version = use_overlay_handle_version(handle.as_ref());
-    let mut attached: CopyValue<Option<(AnyDialogHandle, String)>> =
-        use_hook(|| CopyValue::new(None));
-
-    let needs_rebind = {
-        let current = attached.try_read().ok().and_then(|g| g.clone());
-        match (&current, &handle) {
-            (Some((prev_h, prev_id)), Some(next_h)) => prev_h != next_h || prev_id != &root_id,
-            (Some(_), None) | (None, Some(_)) => true,
-            (None, None) => false,
-        }
-    };
-
-    if needs_rebind {
-        if let Some((prev_h, prev_id)) = attached.try_write().ok().and_then(|mut g| g.take()) {
-            prev_h.detach_root(&prev_id);
-        }
-        if let Some(ref next_h) = handle {
-            let open_sig_cb = open_signal;
-            let open_ctl_cb = open_ctl;
-            let runtime_sig_cb = runtime_sig;
-            next_h.attach_root(
-                root_id.clone(),
-                Rc::new(move || open_sig_cb.try_peek().map(|v| *v).unwrap_or(false)),
-                Rc::new(move |next: bool| {
-                    if let Ok(rt) = runtime_sig_cb.try_peek() {
-                        rt.clear_pointer_dismiss();
-                    }
-                    let reason = if next {
-                        ChangeReason::Open
-                    } else {
-                        ChangeReason::Close
-                    };
-                    let ctx = ChangeContext::new(reason, ChangeSource::Programmatic);
-                    open_ctl_cb.set_with_context(next, ctx);
-                }),
-            );
-            attached.set(Some((next_h.clone(), root_id.clone())));
-        }
-    }
-
-    if let Some(ref h) = handle {
-        h.sync_open_state_for_root(&root_id, is_open);
-        if let Some(active_tid) = h.active_trigger_id() {
-            runtime.register_trigger_id(&active_tid);
-            runtime.set_restore_focus_target(Some(active_tid));
-        } else if h.opened_without_trigger() {
-            runtime.set_restore_focus_target(None);
-        }
-    }
-
-    use_drop(move || {
-        if let Some((prev_h, prev_id)) = attached.try_write().ok().and_then(|mut g| g.take()) {
-            prev_h.detach_root(&prev_id);
-        }
-    });
-}
+pub(crate) use monoxus_core::dialog::{use_dialog_handle_attachment, use_dialog_nesting};
 
 pub(crate) fn use_dialog_agent_surface(
     kind: &'static str,
@@ -189,6 +122,34 @@ pub struct DialogContext {
     pub handle: Signal<Option<AnyDialogHandle>>,
 }
 
+#[derive(Clone, Copy)]
+pub struct DialogPortalContext {
+    pub keep_mounted: Signal<bool>,
+}
+
+pub fn try_use_dialog_portal_context() -> Option<DialogPortalContext> {
+    try_consume_context::<DialogPortalContext>()
+}
+
+/// Reads the typed payload from the enclosing [`DialogRoot`] or [`crate::alert_dialog::AlertDialogRoot`]'s
+/// attached handle, subscribing reactively to payload and handle updates.
+pub fn use_dialog_payload<P: Clone + 'static>() -> Option<P> {
+    let ctx = try_consume_context::<DialogContext>()?;
+    let handle = ctx.handle.read().clone()?;
+    let _version = use_overlay_handle_version(Some(&handle));
+    handle
+        .raw_payload()
+        .and_then(|payload| payload.downcast_cloned::<P>())
+}
+
+fn has_pointer_events_override(style: Option<&str>, class: Option<&str>) -> bool {
+    style.is_some_and(|s| s.contains("pointer-events:"))
+        || class.is_some_and(|c| {
+            c.split_whitespace()
+                .any(|tok| matches!(tok, "pointer-events-none" | "pointer-events-auto"))
+        })
+}
+
 #[derive(Clone, PartialEq, Props)]
 pub struct DialogRootProps {
     #[props(default, into)]
@@ -203,8 +164,21 @@ pub struct DialogRootProps {
     pub on_open_change_details: Option<EventHandler<ChangeEvent<bool>>>,
     #[props(default)]
     pub on_open_change_complete: Option<EventHandler<bool>>,
+    /// Base UI modality prop (`Modal | NonModal | TrapFocus`); takes precedence over compat `mode`.
+    #[props(default)]
+    pub modal: Option<DialogMode>,
+    /// Compat modality prop; bridged to `modal`.
     #[props(default)]
     pub mode: Option<DialogMode>,
+    /// Disables dismissing the dialog via outside pointer interactions.
+    #[props(default = false)]
+    pub disable_pointer_dismissal: bool,
+    /// Controlled active trigger ID for detached multi-trigger handles.
+    #[props(default, into)]
+    pub trigger_id: Option<String>,
+    /// Initial active trigger ID for detached multi-trigger handles.
+    #[props(default, into)]
+    pub default_trigger_id: Option<String>,
     #[props(default, into)]
     pub handle: DialogHandleProp,
     #[props(default)]
@@ -221,7 +195,11 @@ pub fn DialogRoot(props: DialogRootProps) -> Element {
         on_open_change,
         on_open_change_details,
         on_open_change_complete,
+        modal,
         mode,
+        disable_pointer_dismissal,
+        trigger_id: controlled_trigger_id,
+        default_trigger_id,
         handle,
         agent,
         children,
@@ -242,8 +220,11 @@ pub fn DialogRoot(props: DialogRootProps) -> Element {
     let scope = ScopeHandle::root("dialog").child(scope_id);
 
     let mut dialog = Dialog::new(scope, is_open);
-    if let Some(m) = mode {
+    if let Some(m) = modal.or(mode) {
         dialog.lifecycle_mut().set_mode(m);
+    }
+    if disable_pointer_dismissal {
+        dialog.lifecycle_mut().set_disable_pointer_dismissal(true);
     }
     let mut nested_state = DialogNestedState::new(is_nested);
     nested_state.nested_open_dialog_count = nested_open_count;
@@ -272,10 +253,11 @@ pub fn DialogRoot(props: DialogRootProps) -> Element {
         any_handle.clone(),
         root_id,
         is_open,
+        controlled_trigger_id,
+        default_trigger_id,
         open_signal,
         open_ctl,
         &runtime,
-        runtime_sig,
     );
 
     use_dialog_agent_surface(
@@ -430,30 +412,30 @@ pub fn DialogTrigger(props: DialogTriggerProps) -> Element {
         }
     });
 
-    let (aria_expanded, data_state, controls) = if let Some(ref h) = effective_handle {
+    let (is_active, aria_expanded, data_state, controls) = if let Some(ref h) = effective_handle {
         let expanded = h.is_opened_by_trigger(&trig_id);
         let controls = if expanded {
-            runtime.as_ref().map(|rt| rt.content_element_id())
+            h.attached_popup_id()
+                .or_else(|| runtime.as_ref().map(|rt| rt.content_element_id()))
         } else {
             None
         };
         (
+            expanded,
             if expanded { "true" } else { "false" },
             if expanded { "open" } else { "closed" },
             controls,
         )
     } else if let Some(ref trigger) = trigger_attrs {
+        let expanded = trigger.aria_expanded();
         (
-            if trigger.aria_expanded() {
-                "true"
-            } else {
-                "false"
-            },
+            expanded,
+            if expanded { "true" } else { "false" },
             trigger.data_state().as_str(),
             trigger.aria_controls().map(str::to_owned),
         )
     } else {
-        ("false", "closed", None)
+        (false, "false", "closed", None)
     };
 
     let runtime_for_mount = runtime.clone();
@@ -466,7 +448,7 @@ pub fn DialogTrigger(props: DialogTriggerProps) -> Element {
     let trig_id_for_click = trig_id.clone();
     let open_ctl_opt = ctx.map(|c| c.open_ctl);
 
-    let mut base = Vec::with_capacity(11);
+    let mut base = Vec::with_capacity(14);
     base.push(Attribute::new("id", trig_id, None, false));
     base.push(Attribute::new("type", "button", None, false));
     if disabled {
@@ -477,6 +459,9 @@ pub fn DialogTrigger(props: DialogTriggerProps) -> Element {
     base.push(Attribute::new("aria-expanded", aria_expanded, None, false));
     push_attr_opt(&mut base, "aria-controls", controls);
     base.push(Attribute::new("data-state", data_state, None, false));
+    push_bool_data_attr(&mut base, "data-open", is_active);
+    push_bool_data_attr(&mut base, "data-closed", !is_active);
+    push_bool_data_attr(&mut base, "data-popup-open", is_active);
     push_event_handler(
         &mut base,
         "onmounted",
@@ -504,6 +489,9 @@ pub fn DialogTrigger(props: DialogTriggerProps) -> Element {
             if evt.default_action_enabled() {
                 if let Some(ref rt) = runtime_for_click {
                     rt.clear_pointer_dismiss();
+                    if !rt.is_open() {
+                        rt.mark_trigger_open();
+                    }
                 }
                 if let Some(ref h) = handle_for_click {
                     h.activate_trigger(&trig_id_for_click, true);
@@ -542,8 +530,13 @@ pub fn DialogTrigger(props: DialogTriggerProps) -> Element {
 pub struct DialogPortalProps {
     #[props(default)]
     pub host: Option<PortalHost>,
+    /// Base UI container alias bridged to [`PortalHost`].
+    #[props(default)]
+    pub container: Option<PortalHost>,
     #[props(default = false)]
     pub disabled: bool,
+    #[props(default = false)]
+    pub keep_mounted: bool,
     #[props(default = false)]
     pub force_mount: bool,
     pub children: Element,
@@ -553,71 +546,63 @@ pub struct DialogPortalProps {
 pub fn DialogPortal(props: DialogPortalProps) -> Element {
     let DialogPortalProps {
         host,
+        container,
         disabled,
+        keep_mounted,
         force_mount,
         children,
     } = props;
     let ctx = use_context::<DialogContext>();
-    let runtime = ctx.runtime.read();
-    let should_render = force_mount || runtime.should_render_portal();
-    let resolved_host = use_portal_host_context(host, runtime.portal().host().clone());
+    let runtime = ctx.runtime.read().clone();
+    runtime.set_portal_keep_mounted(keep_mounted);
+
+    let mut keep_sig = use_signal(|| keep_mounted);
+    sync_signal(&mut keep_sig, keep_mounted);
+    use_context_provider(|| DialogPortalContext {
+        keep_mounted: keep_sig,
+    });
+
+    let should_render = force_mount || keep_mounted || runtime.should_render_portal();
+    let resolved_host =
+        use_portal_host_context(container.or(host), runtime.portal().host().clone());
     let pid = runtime.relationships().scope().qualify("portal");
 
     render_overlay_portal(OverlayPortalSpec {
         portal_id: pid,
         host: resolved_host,
         should_render,
-        force_mount,
+        force_mount: force_mount || keep_mounted,
         disabled,
         emit_status_attrs: false,
         children,
     })
 }
 
-#[derive(Clone, PartialEq, Props)]
-pub struct DialogOverlayProps {
-    #[props(default, into)]
-    pub id: Option<String>,
-    #[props(default, into)]
-    pub class: Option<String>,
-    #[props(default, into)]
-    pub style: Option<String>,
-    #[props(default = false)]
-    pub force_mount: bool,
-    #[props(default = false)]
-    pub keep_mounted: bool,
-    #[props(default = false)]
-    pub force_render: bool,
-    #[props(default)]
-    pub child: Option<Callback<Vec<Attribute>, Element>>,
-    #[props(extends = GlobalAttributes)]
-    pub attributes: Vec<Attribute>,
-    #[props(default)]
-    pub children: Option<Element>,
-}
-
-#[component]
-pub fn DialogOverlay(props: DialogOverlayProps) -> Element {
-    let DialogOverlayProps {
-        id,
-        class,
-        style,
-        force_mount,
-        keep_mounted,
-        force_render,
-        child,
-        attributes,
-        children,
-    } = props;
+#[allow(clippy::too_many_arguments)]
+fn render_dialog_backdrop_surface(
+    id: Option<String>,
+    class: Option<String>,
+    style: Option<String>,
+    force_mount: bool,
+    keep_mounted: bool,
+    force_render: bool,
+    child: Option<Callback<Vec<Attribute>, Element>>,
+    attributes: Vec<Attribute>,
+    children: Option<Element>,
+    is_overlay_compat: bool,
+) -> Element {
     let ctx = use_context::<DialogContext>();
+    let portal_ctx = try_use_dialog_portal_context();
+    let effective_keep = keep_mounted || portal_ctx.is_some_and(|p| *p.keep_mounted.read());
     let runtime = ctx.runtime.read().clone();
-    runtime.set_overlay_keep_mounted(keep_mounted);
+    runtime.set_overlay_keep_mounted(effective_keep);
 
     let is_modal = runtime.lifecycle().mode().is_modal();
     let is_nested = runtime.is_nested_reactive();
-    let should_render = is_modal
+    let modal_gate = if is_overlay_compat { is_modal } else { true };
+    let should_render = modal_gate
         && (force_render || !is_nested)
-        && (force_mount || runtime.should_render_overlay());
+        && (force_mount || effective_keep || runtime.should_render_overlay());
     if !should_render {
         return rsx! {};
     }
@@ -636,22 +621,31 @@ pub fn DialogOverlay(props: DialogOverlayProps) -> Element {
     let runtime_for_click = runtime.clone();
     let mut mount_cb = runtime.mount_overlay();
 
-    let has_pointer_events = style
-        .as_deref()
-        .is_some_and(|s| s.contains("pointer-events:"));
-    let base_pointer_style: Option<&'static str> = if !is_open || is_closed_state {
-        Some("pointer-events: none;")
+    let has_pointer_events = has_pointer_events_override(style.as_deref(), class.as_deref());
+    let has_user_select = style.as_deref().is_some_and(|s| s.contains("user-select:"));
+    let mut style_parts = Vec::with_capacity(2);
+    if !is_open || is_closed_state {
+        style_parts.push("pointer-events: none;");
     } else if !has_pointer_events {
-        Some("pointer-events: auto;")
-    } else {
-        None
-    };
+        style_parts.push("pointer-events: auto;");
+    }
+    if !is_overlay_compat && !has_user_select {
+        style_parts.push("user-select: none; -webkit-user-select: none;");
+    }
+    let base_style = (!style_parts.is_empty()).then(|| style_parts.join(" "));
 
-    let mut base = Vec::with_capacity(12);
+    let mut base = Vec::with_capacity(16);
     base.push(Attribute::new("id", overlay_id, None, false));
-    push_attr_opt(&mut base, "style", base_pointer_style);
+    push_attr_opt(&mut base, "style", base_style);
+    if !is_overlay_compat {
+        base.push(Attribute::new("role", "presentation", None, false));
+    }
     base.push(Attribute::new("data-state", data_state, None, false));
-    base.push(Attribute::new("data-overlay", "true", None, false));
+    push_bool_data_attr(&mut base, "data-open", !is_closed_state);
+    push_bool_data_attr(&mut base, "data-closed", is_closed_state);
+    if is_overlay_compat {
+        base.push(Attribute::new("data-overlay", "true", None, false));
+    }
     base.push(Attribute::new("aria-hidden", "true", None, false));
     push_attr_opt(
         &mut base,
@@ -720,7 +714,181 @@ pub fn DialogOverlay(props: DialogOverlayProps) -> Element {
 }
 
 #[derive(Clone, PartialEq, Props)]
-pub struct DialogContentProps {
+pub struct DialogBackdropProps {
+    #[props(default, into)]
+    pub id: Option<String>,
+    #[props(default, into)]
+    pub class: Option<String>,
+    #[props(default, into)]
+    pub style: Option<String>,
+    #[props(default = false)]
+    pub force_mount: bool,
+    #[props(default = false)]
+    pub keep_mounted: bool,
+    #[props(default = false)]
+    pub force_render: bool,
+    #[props(default)]
+    pub child: Option<Callback<Vec<Attribute>, Element>>,
+    #[props(extends = GlobalAttributes)]
+    pub attributes: Vec<Attribute>,
+    #[props(default)]
+    pub children: Option<Element>,
+}
+
+#[component]
+pub fn DialogBackdrop(props: DialogBackdropProps) -> Element {
+    let DialogBackdropProps {
+        id,
+        class,
+        style,
+        force_mount,
+        keep_mounted,
+        force_render,
+        child,
+        attributes,
+        children,
+    } = props;
+    render_dialog_backdrop_surface(
+        id,
+        class,
+        style,
+        force_mount,
+        keep_mounted,
+        force_render,
+        child,
+        attributes,
+        children,
+        false,
+    )
+}
+
+#[derive(Clone, PartialEq, Props)]
+pub struct DialogViewportProps {
+    #[props(default, into)]
+    pub id: Option<String>,
+    #[props(default, into)]
+    pub class: Option<String>,
+    #[props(default, into)]
+    pub style: Option<String>,
+    #[props(default = false)]
+    pub force_mount: bool,
+    #[props(default = false)]
+    pub keep_mounted: bool,
+    #[props(default)]
+    pub child: Option<Callback<Vec<Attribute>, Element>>,
+    #[props(extends = GlobalAttributes)]
+    pub attributes: Vec<Attribute>,
+    #[props(default)]
+    pub children: Element,
+}
+
+#[component]
+pub fn DialogViewport(props: DialogViewportProps) -> Element {
+    let DialogViewportProps {
+        id,
+        class,
+        style,
+        force_mount,
+        keep_mounted,
+        child,
+        attributes,
+        children,
+    } = props;
+    let ctx = use_context::<DialogContext>();
+    let portal_ctx = try_use_dialog_portal_context();
+    let effective_keep = keep_mounted || portal_ctx.is_some_and(|p| *p.keep_mounted.read());
+    let runtime = ctx.runtime.read().clone();
+
+    let viewport = runtime.viewport();
+    let viewport_id = id.unwrap_or_else(|| viewport.id().to_string());
+    runtime.register_viewport_id(&viewport_id);
+
+    let should_render = force_mount || effective_keep || runtime.should_render_content();
+    if !should_render {
+        return rsx! {};
+    }
+
+    let is_open = (ctx.open)();
+    let open = ctx.open;
+    let open_ctl = ctx.open_ctl;
+    let is_alert = ctx.is_alert_dialog;
+    let data_state = viewport.data_state().as_str();
+    let is_closed_state = *viewport.data_state() == DataState::Closed;
+    let is_nested = runtime.is_nested_reactive();
+    let nested_open_count = runtime.nested_open_count_reactive();
+
+    let has_pointer_events = has_pointer_events_override(style.as_deref(), class.as_deref());
+    let base_pointer_style: Option<&'static str> = if !is_open || is_closed_state {
+        Some("pointer-events: none;")
+    } else if !has_pointer_events {
+        Some("pointer-events: auto;")
+    } else {
+        None
+    };
+
+    let runtime_for_click = runtime.clone();
+
+    let mut base = Vec::with_capacity(14);
+    base.push(Attribute::new("id", viewport_id, None, false));
+    base.push(Attribute::new("role", viewport.role(), None, false));
+    push_attr_opt(&mut base, "style", base_pointer_style);
+    base.push(Attribute::new("data-state", data_state, None, false));
+    push_bool_data_attr(&mut base, "data-open", !is_closed_state);
+    push_bool_data_attr(&mut base, "data-closed", is_closed_state);
+    push_bool_data_attr(&mut base, "data-nested", is_nested);
+    push_bool_data_attr(&mut base, "data-nested-dialog-open", nested_open_count > 0);
+    push_attr_opt(
+        &mut base,
+        "data-starting-style",
+        runtime.content_data_starting_style(),
+    );
+    push_attr_opt(
+        &mut base,
+        "data-ending-style",
+        runtime.content_data_ending_style(),
+    );
+    if !force_mount && runtime.is_content_hidden() {
+        base.push(Attribute::new("hidden", true, None, false));
+    }
+    push_event_handler(
+        &mut base,
+        "onclick",
+        Some(EventHandler::new(move |evt: MouseEvent| {
+            if !evt.default_action_enabled() || !*open.peek() {
+                return;
+            }
+            if runtime_for_click.is_topmost_dialog()
+                && runtime_for_click.should_dismiss_on_outside_pointer(is_alert)
+            {
+                runtime_for_click.mark_pointer_dismiss();
+                let outcome = open_ctl.set_with_context(
+                    false,
+                    ChangeContext::new(ChangeReason::OutsidePress, ChangeSource::Mouse),
+                );
+                if outcome.is_canceled() {
+                    runtime_for_click.clear_pointer_dismiss();
+                }
+            }
+        })),
+    );
+
+    let user = collect_user_attrs(class, style, attributes);
+    let merged = merge_props(base, user);
+
+    if let Some(child) = child {
+        return child.call(merged);
+    }
+
+    rsx! {
+        div {
+            ..merged,
+            {children}
+        }
+    }
+}
+
+#[derive(Clone, PartialEq, Props)]
+pub struct DialogPopupProps {
     #[props(default, into)]
     pub id: Option<String>,
     #[props(default, into)]
@@ -735,6 +903,12 @@ pub struct DialogContentProps {
     pub force_mount: bool,
     #[props(default = false)]
     pub keep_mounted: bool,
+    /// Base UI initial focus policy; takes precedence over compat `open_focus`.
+    #[props(default)]
+    pub initial_focus: Option<DialogOpenFocusPolicy>,
+    /// Base UI final focus policy; takes precedence over compat `close_focus`.
+    #[props(default)]
+    pub final_focus: Option<DialogCloseFocusPolicy>,
     #[props(default)]
     pub open_focus: Option<DialogOpenFocusPolicy>,
     #[props(default)]
@@ -767,8 +941,8 @@ pub struct DialogContentProps {
 }
 
 #[component]
-pub fn DialogContent(props: DialogContentProps) -> Element {
-    let DialogContentProps {
+pub fn DialogPopup(props: DialogPopupProps) -> Element {
+    let DialogPopupProps {
         id,
         class,
         style,
@@ -776,6 +950,8 @@ pub fn DialogContent(props: DialogContentProps) -> Element {
         aria_describedby,
         force_mount,
         keep_mounted,
+        initial_focus,
+        final_focus,
         open_focus,
         close_focus,
         scroll_lock,
@@ -792,10 +968,63 @@ pub fn DialogContent(props: DialogContentProps) -> Element {
         attributes,
         children,
     } = props;
+    render_dialog_popup_surface(
+        id,
+        class,
+        style,
+        aria_labelledby,
+        aria_describedby,
+        force_mount,
+        keep_mounted,
+        initial_focus.or(open_focus),
+        final_focus.or(close_focus),
+        scroll_lock,
+        outside_interaction,
+        prevent_body_pointer_events,
+        escape_key_down_behavior,
+        interact_outside_behavior,
+        on_open_auto_focus,
+        on_close_auto_focus,
+        on_escape_key_down,
+        on_pointer_down_outside,
+        on_interact_outside,
+        child,
+        attributes,
+        children,
+    )
+}
+
+#[allow(clippy::too_many_arguments)]
+fn render_dialog_popup_surface(
+    id: Option<String>,
+    class: Option<String>,
+    style: Option<String>,
+    aria_labelledby: Option<String>,
+    aria_describedby: Option<String>,
+    force_mount: bool,
+    keep_mounted: bool,
+    open_focus: Option<DialogOpenFocusPolicy>,
+    close_focus: Option<DialogCloseFocusPolicy>,
+    scroll_lock: Option<DialogScrollLockPolicy>,
+    outside_interaction: Option<DialogOutsideInteractionPolicy>,
+    prevent_body_pointer_events: Option<bool>,
+    escape_key_down_behavior: Option<DismissBehavior>,
+    interact_outside_behavior: Option<DismissBehavior>,
+    on_open_auto_focus: Option<EventHandler<OpenAutoFocusEvent>>,
+    on_close_auto_focus: Option<EventHandler<CloseAutoFocusEvent>>,
+    on_escape_key_down: Option<EventHandler<EscapeKeyDownEvent>>,
+    on_pointer_down_outside: Option<EventHandler<PointerDownOutsideEvent>>,
+    on_interact_outside: Option<EventHandler<InteractOutsideEvent>>,
+    child: Option<Callback<Vec<Attribute>, Element>>,
+    attributes: Vec<Attribute>,
+    children: Element,
+) -> Element {
     let ctx = use_context::<DialogContext>();
+    let portal_ctx = try_use_dialog_portal_context();
+    let effective_keep = keep_mounted || portal_ctx.is_some_and(|p| *p.keep_mounted.read());
     let runtime = ctx.runtime.read().clone();
 
-    runtime.set_content_keep_mounted(keep_mounted);
+    runtime.set_content_keep_mounted(effective_keep);
     runtime.set_content_policy_overrides(
         open_focus,
         close_focus,
@@ -813,7 +1042,7 @@ pub fn DialogContent(props: DialogContentProps) -> Element {
         on_interact_outside,
     );
 
-    let should_render = force_mount || runtime.should_render_content();
+    let should_render = force_mount || effective_keep || runtime.should_render_content();
 
     let content = if ctx.is_alert_dialog {
         runtime.dialog().content_with_role("alertdialog")
@@ -822,6 +1051,7 @@ pub fn DialogContent(props: DialogContentProps) -> Element {
     };
     let content_id = id.unwrap_or_else(|| content.id().to_string());
     let overlay_id = runtime.overlay_element_id_reactive();
+    let viewport_id = runtime.viewport_element_id_reactive();
     let portal_id = runtime.relationships().scope().qualify("portal");
 
     let latest_cid = use_hook(|| std::rc::Rc::new(std::cell::RefCell::new(content_id.clone())));
@@ -844,7 +1074,7 @@ pub fn DialogContent(props: DialogContentProps) -> Element {
     monoxus_dom_foundation::foundation::overlay::use_register_parent_overlay_branches(
         parent_branch.clone(),
         is_open,
-        vec![content_id.clone(), overlay_id, portal_id],
+        vec![content_id.clone(), overlay_id, viewport_id, portal_id],
     );
 
     let dismiss_details_handler = use_hook(move || {
@@ -885,27 +1115,14 @@ pub fn DialogContent(props: DialogContentProps) -> Element {
         runtime_for_drop.set_content_event_handlers(None, None, None, None, None);
     });
 
-    let runtime_for_branch = runtime.clone();
-    let parent_for_reg = parent_branch.clone();
-    let parent_for_unreg = parent_branch;
-    use_context_provider(|| {
-        let rt_reg = runtime_for_branch.clone();
-        let rt_unreg = runtime_for_branch.clone();
-        monoxus_dom_foundation::foundation::overlay::OverlayBranchContext::new(
-            move |branch: String| {
-                rt_reg.register_branch(branch.clone());
-                if let Some(ref pb) = parent_for_reg {
-                    pb.register_branch(branch);
-                }
-            },
-            move |branch: String| {
-                rt_unreg.unregister_branch(&branch);
-                if let Some(ref pb) = parent_for_unreg {
-                    pb.unregister_branch(branch);
-                }
-            },
-        )
-    });
+    let rt_reg_branch = runtime.clone();
+    let rt_unreg_branch = runtime.clone();
+    let branch_ctx = monoxus_dom_foundation::foundation::overlay::use_overlay_branch_provider();
+    monoxus_dom_foundation::foundation::overlay::bind_overlay_branch_callbacks(
+        &branch_ctx,
+        move |branch: String| rt_reg_branch.register_branch(branch),
+        move |branch: &str| rt_unreg_branch.unregister_branch(branch),
+    );
 
     let has_explicit_labelledby = aria_labelledby.is_some()
         || attributes.iter().any(|attr| attr.name == "aria-labelledby");
@@ -1018,9 +1235,7 @@ pub fn DialogContent(props: DialogContentProps) -> Element {
     let data_state = content.data_state().as_str();
     let is_closed_state = *content.data_state() == DataState::Closed;
 
-    let has_pointer_events = style
-        .as_deref()
-        .is_some_and(|s| s.contains("pointer-events:"));
+    let has_pointer_events = has_pointer_events_override(style.as_deref(), class.as_deref());
     let is_nested = runtime.is_nested_reactive();
     let nested_open_count = runtime.nested_open_count_reactive();
     let base_style = if !is_open || is_closed_state {
@@ -1035,7 +1250,7 @@ pub fn DialogContent(props: DialogContentProps) -> Element {
     let runtime_for_key = runtime.clone();
     let mut mount_cb = runtime.mount_content();
 
-    let mut base = Vec::with_capacity(19);
+    let mut base = Vec::with_capacity(21);
     base.push(Attribute::new("id", content_id, None, false));
     push_attr_opt(&mut base, "dir", active_dir);
     base.push(Attribute::new("style", base_style, None, false));
@@ -1044,6 +1259,8 @@ pub fn DialogContent(props: DialogContentProps) -> Element {
     push_attr_opt(&mut base, "aria-labelledby", labelledby);
     push_attr_opt(&mut base, "aria-describedby", describedby);
     base.push(Attribute::new("data-state", data_state, None, false));
+    push_bool_data_attr(&mut base, "data-open", !is_closed_state);
+    push_bool_data_attr(&mut base, "data-closed", is_closed_state);
     push_bool_data_attr(&mut base, "data-nested", is_nested);
     push_bool_data_attr(&mut base, "data-nested-dialog-open", nested_open_count > 0);
     push_attr_opt(
@@ -1075,7 +1292,25 @@ pub fn DialogContent(props: DialogContentProps) -> Element {
             if runtime_for_key.handle_tab_keydown(&evt) {
                 return;
             }
-            let _ = runtime_for_key.handle_escape_keydown(&evt);
+            if runtime_for_key.handle_escape_keydown(&evt) {
+                return;
+            }
+            let key = evt.key();
+            if matches!(
+                key,
+                Key::Named(
+                    dioxus::html::input_data::keyboard_types::NamedKey::ArrowUp
+                        | dioxus::html::input_data::keyboard_types::NamedKey::ArrowDown
+                        | dioxus::html::input_data::keyboard_types::NamedKey::ArrowLeft
+                        | dioxus::html::input_data::keyboard_types::NamedKey::ArrowRight
+                        | dioxus::html::input_data::keyboard_types::NamedKey::Home
+                        | dioxus::html::input_data::keyboard_types::NamedKey::End
+                        | dioxus::html::input_data::keyboard_types::NamedKey::Enter
+                )
+            ) || matches!(&key, Key::Character(ch) if ch == " ")
+            {
+                evt.stop_propagation();
+            }
         })),
     );
     push_event_handler(
@@ -1252,6 +1487,8 @@ pub struct DialogCloseProps {
     #[props(default)]
     pub on_mounted: Option<EventHandler<MountedEvent>>,
     #[props(default)]
+    pub agent: Option<AgentHints>,
+    #[props(default)]
     pub child: Option<Callback<Vec<Attribute>, Element>>,
     #[props(extends = GlobalAttributes)]
     pub attributes: Vec<Attribute>,
@@ -1269,6 +1506,7 @@ pub fn DialogClose(props: DialogCloseProps) -> Element {
         on_click,
         on_key_down,
         on_mounted,
+        agent,
         child,
         attributes,
         children,
@@ -1280,6 +1518,47 @@ pub fn DialogClose(props: DialogCloseProps) -> Element {
     let close_id = id.unwrap_or_else(|| format!("{stable_fallback}-close"));
     let open_ctl = ctx.open_ctl;
     let data_state = close.data_state().as_str();
+
+    let mut close_id_slot = use_hook(|| CopyValue::new(close_id.clone()));
+    close_id_slot.set(close_id.clone());
+    let mut disabled_slot = use_hook(|| CopyValue::new(disabled));
+    disabled_slot.set(disabled);
+    let aria_label = extract_aria_label(&attributes);
+    use_agent_surface(
+        agent.as_ref(),
+        SurfaceMetaDefaults::default(),
+        || {
+            let label = aria_label.unwrap_or_else(|| close_id.clone());
+            AgentSurface::new("button", label)
+                .with_disabled(disabled)
+                .with_snapshot(ComponentSnapshot::new())
+                .with_action(ActionDescriptor::new("press", "Close dialog", false))
+        },
+        || {
+            let dispatcher: ActionDispatcher = Rc::new(move |dispatch| {
+                if dispatch.action != "press" {
+                    return DispatchExecResult::ok()
+                        .with_host_error(format!("unsupported action `{}`", dispatch.action));
+                }
+                if disabled_slot.try_read().map(|g| *g).unwrap_or(false) {
+                    return DispatchExecResult::ok().with_canceled(true);
+                }
+                let dom_id = close_id_slot
+                    .try_read()
+                    .map(|g| g.clone())
+                    .unwrap_or_default();
+                if !dom_id.is_empty() && click_element_by_id(&dom_id) {
+                    return DispatchExecResult::ok();
+                }
+                let change_ctx = current_change_context()
+                    .unwrap_or_else(|| ChangeContext::agent(ChangeReason::Close));
+                let outcome = open_ctl.set_with_context(false, change_ctx);
+                DispatchExecResult::ok().with_canceled(outcome.is_canceled())
+            });
+            dispatcher
+        },
+        || Rc::new(ComponentSnapshot::new) as SnapshotReader,
+    );
 
     let runtime_for_ptr = runtime.clone();
     let runtime_for_key = runtime.clone();
@@ -1338,295 +1617,6 @@ pub fn DialogClose(props: DialogCloseProps) -> Element {
     if !disabled {
         push_event_handler(&mut user, "onclick", on_click);
     }
-    push_event_handler(&mut user, "onkeydown", on_key_down);
-
-    let merged = merge_props(base, user);
-
-    if let Some(child) = child {
-        return child.call(merged);
-    }
-
-    rsx! {
-        button {
-            ..merged,
-            {children}
-        }
-    }
-}
-
-#[derive(Clone, PartialEq, Props)]
-pub struct AlertDialogActionProps {
-    #[props(default, into)]
-    pub id: Option<String>,
-    #[props(default, into)]
-    pub class: Option<String>,
-    #[props(default, into)]
-    pub style: Option<String>,
-    #[props(default)]
-    pub on_click: Option<EventHandler<MouseEvent>>,
-    #[props(default)]
-    pub on_key_down: Option<EventHandler<KeyboardEvent>>,
-    #[props(default)]
-    pub on_mounted: Option<EventHandler<MountedEvent>>,
-    #[props(default)]
-    pub agent: Option<AgentHints>,
-    #[props(default)]
-    pub child: Option<Callback<Vec<Attribute>, Element>>,
-    #[props(extends = GlobalAttributes)]
-    pub attributes: Vec<Attribute>,
-    #[props(default)]
-    pub children: Element,
-}
-
-#[component]
-pub fn AlertDialogAction(props: AlertDialogActionProps) -> Element {
-    let AlertDialogActionProps {
-        id,
-        class,
-        style,
-        on_click,
-        on_key_down,
-        on_mounted,
-        agent,
-        child,
-        attributes,
-        children,
-    } = props;
-    let ctx = use_context::<DialogContext>();
-    let runtime = ctx.runtime.read().clone();
-    let default_id = runtime.relationships().scope().qualify("action");
-    let action_id = id.unwrap_or(default_id);
-    let open_ctl = ctx.open_ctl;
-    let data_state = runtime.data_state().as_str().to_owned();
-
-    let mut action_id_slot = use_hook(|| CopyValue::new(action_id.clone()));
-    action_id_slot.set(action_id.clone());
-    let aria_label = extract_aria_label(&attributes);
-    use_agent_surface(
-        agent.as_ref(),
-        SurfaceMetaDefaults::default(),
-        || {
-            let label = aria_label.unwrap_or_else(|| action_id.clone());
-            AgentSurface::new("button", label)
-                .with_snapshot(ComponentSnapshot::new())
-                .with_action(ActionDescriptor::new(
-                    "press",
-                    "Confirm alert dialog action",
-                    false,
-                ))
-        },
-        || {
-            let dispatcher: ActionDispatcher = Rc::new(move |dispatch| {
-                if dispatch.action != "press" {
-                    return DispatchExecResult::ok()
-                        .with_host_error(format!("unsupported action `{}`", dispatch.action));
-                }
-                let dom_id = action_id_slot
-                    .try_read()
-                    .map(|g| g.clone())
-                    .unwrap_or_default();
-                if !dom_id.is_empty() && click_element_by_id(&dom_id) {
-                    return DispatchExecResult::ok();
-                }
-                let change_ctx = current_change_context()
-                    .unwrap_or_else(|| ChangeContext::agent(ChangeReason::Close));
-                let outcome = open_ctl.set_with_context(false, change_ctx);
-                DispatchExecResult::ok().with_canceled(outcome.is_canceled())
-            });
-            dispatcher
-        },
-        || Rc::new(ComponentSnapshot::new) as SnapshotReader,
-    );
-
-    let runtime_for_ptr = runtime.clone();
-    let runtime_for_key = runtime.clone();
-    let mut mount_cb = runtime.mount_focus_target(action_id.clone());
-
-    let mut base = Vec::with_capacity(8);
-    base.push(Attribute::new("id", action_id, None, false));
-    base.push(Attribute::new("type", "button", None, false));
-    base.push(Attribute::new("data-state", data_state, None, false));
-    push_event_handler(
-        &mut base,
-        "onmounted",
-        Some(EventHandler::new(move |evt: MountedEvent| mount_cb(evt))),
-    );
-    push_event_handler(
-        &mut base,
-        "onpointerdown",
-        Some(EventHandler::new(move |_evt: PointerEvent| {
-            runtime_for_ptr.mark_pointer_dismiss();
-        })),
-    );
-    push_event_handler(
-        &mut base,
-        "onkeydown",
-        Some(EventHandler::new(move |evt: KeyboardEvent| {
-            if !is_ime_composing_key(&evt) && is_activation_key(&evt.key()) {
-                runtime_for_key.clear_pointer_dismiss();
-            }
-        })),
-    );
-    push_event_handler(
-        &mut base,
-        "onclick",
-        Some(EventHandler::new(move |evt: MouseEvent| {
-            if evt.default_action_enabled() {
-                open_ctl.set_with_context(
-                    false,
-                    ChangeContext::new(ChangeReason::Close, ChangeSource::Mouse),
-                );
-            }
-        })),
-    );
-
-    let mut user = collect_user_attrs(class, style, attributes);
-    push_event_handler(&mut user, "onmounted", on_mounted);
-    push_event_handler(&mut user, "onclick", on_click);
-    push_event_handler(&mut user, "onkeydown", on_key_down);
-
-    let merged = merge_props(base, user);
-
-    if let Some(child) = child {
-        return child.call(merged);
-    }
-
-    rsx! {
-        button {
-            ..merged,
-            {children}
-        }
-    }
-}
-
-#[derive(Clone, PartialEq, Props)]
-pub struct AlertDialogCancelProps {
-    #[props(default, into)]
-    pub id: Option<String>,
-    #[props(default, into)]
-    pub class: Option<String>,
-    #[props(default, into)]
-    pub style: Option<String>,
-    #[props(default)]
-    pub on_click: Option<EventHandler<MouseEvent>>,
-    #[props(default)]
-    pub on_key_down: Option<EventHandler<KeyboardEvent>>,
-    #[props(default)]
-    pub on_mounted: Option<EventHandler<MountedEvent>>,
-    #[props(default)]
-    pub agent: Option<AgentHints>,
-    #[props(default)]
-    pub child: Option<Callback<Vec<Attribute>, Element>>,
-    #[props(extends = GlobalAttributes)]
-    pub attributes: Vec<Attribute>,
-    #[props(default)]
-    pub children: Element,
-}
-
-#[component]
-pub fn AlertDialogCancel(props: AlertDialogCancelProps) -> Element {
-    let AlertDialogCancelProps {
-        id,
-        class,
-        style,
-        on_click,
-        on_key_down,
-        on_mounted,
-        agent,
-        child,
-        attributes,
-        children,
-    } = props;
-    let ctx = use_context::<DialogContext>();
-    let runtime = ctx.runtime.read().clone();
-    let default_id = runtime.relationships().scope().qualify("cancel");
-    let cancel_id = id.unwrap_or(default_id);
-    if ctx.is_alert_dialog {
-        runtime.set_open_focus_target(&cancel_id);
-    }
-    let open_ctl = ctx.open_ctl;
-    let data_state = runtime.data_state().as_str().to_owned();
-
-    let mut cancel_id_slot = use_hook(|| CopyValue::new(cancel_id.clone()));
-    cancel_id_slot.set(cancel_id.clone());
-    let aria_label = extract_aria_label(&attributes);
-    use_agent_surface(
-        agent.as_ref(),
-        SurfaceMetaDefaults::default(),
-        || {
-            let label = aria_label.unwrap_or_else(|| cancel_id.clone());
-            AgentSurface::new("button", label)
-                .with_snapshot(ComponentSnapshot::new())
-                .with_action(ActionDescriptor::new("press", "Cancel alert dialog", false))
-        },
-        || {
-            let dispatcher: ActionDispatcher = Rc::new(move |dispatch| {
-                if dispatch.action != "press" {
-                    return DispatchExecResult::ok()
-                        .with_host_error(format!("unsupported action `{}`", dispatch.action));
-                }
-                let dom_id = cancel_id_slot
-                    .try_read()
-                    .map(|g| g.clone())
-                    .unwrap_or_default();
-                if !dom_id.is_empty() && click_element_by_id(&dom_id) {
-                    return DispatchExecResult::ok();
-                }
-                let change_ctx = current_change_context()
-                    .unwrap_or_else(|| ChangeContext::agent(ChangeReason::Close));
-                let outcome = open_ctl.set_with_context(false, change_ctx);
-                DispatchExecResult::ok().with_canceled(outcome.is_canceled())
-            });
-            dispatcher
-        },
-        || Rc::new(ComponentSnapshot::new) as SnapshotReader,
-    );
-
-    let runtime_for_ptr = runtime.clone();
-    let runtime_for_key = runtime.clone();
-    let mut mount_cb = runtime.mount_focus_target(cancel_id.clone());
-
-    let mut base = Vec::with_capacity(8);
-    base.push(Attribute::new("id", cancel_id, None, false));
-    base.push(Attribute::new("type", "button", None, false));
-    base.push(Attribute::new("data-state", data_state, None, false));
-    push_event_handler(
-        &mut base,
-        "onmounted",
-        Some(EventHandler::new(move |evt: MountedEvent| mount_cb(evt))),
-    );
-    push_event_handler(
-        &mut base,
-        "onpointerdown",
-        Some(EventHandler::new(move |_evt: PointerEvent| {
-            runtime_for_ptr.mark_pointer_dismiss();
-        })),
-    );
-    push_event_handler(
-        &mut base,
-        "onkeydown",
-        Some(EventHandler::new(move |evt: KeyboardEvent| {
-            if !is_ime_composing_key(&evt) && is_activation_key(&evt.key()) {
-                runtime_for_key.clear_pointer_dismiss();
-            }
-        })),
-    );
-    push_event_handler(
-        &mut base,
-        "onclick",
-        Some(EventHandler::new(move |evt: MouseEvent| {
-            if evt.default_action_enabled() {
-                open_ctl.set_with_context(
-                    false,
-                    ChangeContext::new(ChangeReason::Close, ChangeSource::Mouse),
-                );
-            }
-        })),
-    );
-
-    let mut user = collect_user_attrs(class, style, attributes);
-    push_event_handler(&mut user, "onmounted", on_mounted);
-    push_event_handler(&mut user, "onclick", on_click);
     push_event_handler(&mut user, "onkeydown", on_key_down);
 
     let merged = merge_props(base, user);

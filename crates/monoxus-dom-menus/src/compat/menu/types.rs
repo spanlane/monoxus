@@ -4,19 +4,58 @@ use serde::{Deserialize, Serialize};
 pub use ui_sdk::menu::types::{
     CheckedState, DataState, Direction, DismissBehavior, MENU_CONTEXT_DEFAULT_SIDE_OFFSET,
     MENU_CONTEXT_LONG_PRESS_MS, MENU_DEFAULT_CLOSE_PARENT_ON_ESC, MENU_DEFAULT_COLLISION_PADDING,
-    MENU_DEFAULT_CSS_PREFIX, MENU_DEFAULT_HIGHLIGHT_ITEM_ON_HOVER, MENU_DEFAULT_LOOP_FOCUS,
-    MENU_DEFAULT_MODAL, MENU_DEFAULT_SIDE_OFFSET, MENU_DEFAULT_SUBMENU_CLOSE_DELAY_MS,
-    MENU_DEFAULT_SUBMENU_OPEN_DELAY_MS, MENU_POINTER_SCROLL_GUARD_PX,
-    MENU_SUBMENU_CORRIDOR_BUFFER_PX, MENU_SUBMENU_CORRIDOR_FALLBACK_MS,
-    MENU_SUBMENU_EDGE_BUFFER_PX, MENU_SUBMENU_GRACE_PADDING_PX, MENU_SUBMENU_MIN_PROGRESS_PX,
-    MENU_SUBMENU_RETURN_DISENGAGE_MS, MENU_SUBMENU_TRIGGER_INSET_PX, MENU_TYPEAHEAD_TIMEOUT_MS,
-    MenuHighlightReason, MenuInteractionOrigin, MenuItemEntry, MenuItemKind, MenuKey,
-    MenuNavigationStep, MenuOpenChangeReason, MenuOpenFocusTarget, MenuOpenRequest,
-    MenuOutsideAction, MenuOutsideEvent, MenuPreventableEvent, MenuSelectEvent, MenuVariant,
-    Orientation, PlacementAlign, PlacementSide, Point2D, PortalHost, PressedItemSnapshot, Rect2D,
-    StickyStrategy, SubmenuCorridorDirection, SubmenuHoverConfig, SubmenuIntentConfig,
-    SubmenuPointerEvaluation, TypeaheadConfig,
+    MENU_DEFAULT_CSS_PREFIX, MENU_DEFAULT_HIGHLIGHT_ITEM_ON_HOVER,
+    MENU_DEFAULT_HOVER_CLOSE_DELAY_MS, MENU_DEFAULT_HOVER_OPEN_DELAY_MS, MENU_DEFAULT_LOOP_FOCUS,
+    MENU_DEFAULT_MODAL, MENU_DEFAULT_OPEN_ON_HOVER, MENU_DEFAULT_SIDE_OFFSET,
+    MENU_DEFAULT_SUBMENU_CLOSE_DELAY_MS, MENU_DEFAULT_SUBMENU_OPEN_DELAY_MS,
+    MENU_GEOMETRY_NAMESPACE, MENU_POINTER_SCROLL_GUARD_PX, MENU_SUBMENU_CORRIDOR_BUFFER_PX,
+    MENU_SUBMENU_CORRIDOR_FALLBACK_MS, MENU_SUBMENU_EDGE_BUFFER_PX, MENU_SUBMENU_GRACE_PADDING_PX,
+    MENU_SUBMENU_MIN_PROGRESS_PX, MENU_SUBMENU_RETURN_DISENGAGE_MS, MENU_SUBMENU_TRIGGER_INSET_PX,
+    MENU_TYPEAHEAD_TIMEOUT_MS, MenuHighlightReason, MenuInteractionOrigin, MenuItemEntry,
+    MenuItemKind, MenuKey, MenuNavigationStep, MenuOpenChangeReason, MenuOpenFocusTarget,
+    MenuOpenRequest, MenuOutsideAction, MenuOutsideEvent, MenuPopupInstantReason,
+    MenuPreventableEvent, MenuSelectEvent,
+    MenuTriggerAction, MenuVariant, OptionalCheckedState, Orientation, PlacementAlign,
+    PlacementSide, Point2D,
+    PortalHost, PressedItemSnapshot, Rect2D, StickyStrategy, SubmenuCorridorDirection,
+    SubmenuHoverConfig, SubmenuIntentConfig, SubmenuPointerEvaluation, TypeaheadConfig,
 };
+
+pub const MENU_RADIX_COMPATIBILITY_PREFIX: &str = "radix-menu";
+pub const MENU_RADIX_ANCHOR_LABEL: &str = "trigger";
+
+pub const MENU_PARTS: [MenuPart; 30] = [
+    MenuPart::Root,
+    MenuPart::Trigger,
+    MenuPart::Portal,
+    MenuPart::Backdrop,
+    MenuPart::Positioner,
+    MenuPart::Popup,
+    MenuPart::Viewport,
+    MenuPart::Content,
+    MenuPart::ContentStatic,
+    MenuPart::Group,
+    MenuPart::GroupHeading,
+    MenuPart::GroupLabel,
+    MenuPart::Label,
+    MenuPart::Item,
+    MenuPart::LinkItem,
+    MenuPart::CheckboxItem,
+    MenuPart::CheckboxItemIndicator,
+    MenuPart::CheckboxGroup,
+    MenuPart::RadioGroup,
+    MenuPart::RadioItem,
+    MenuPart::RadioItemIndicator,
+    MenuPart::ItemIndicator,
+    MenuPart::Separator,
+    MenuPart::Arrow,
+    MenuPart::Sub,
+    MenuPart::SubTrigger,
+    MenuPart::SubContent,
+    MenuPart::SubContentStatic,
+    MenuPart::SubmenuRoot,
+    MenuPart::SubmenuTrigger,
+];
 
 /// Canonical parts exposed across `Menu` and its wrapper primitives, emitting `data-monoxus-*` markers.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
@@ -25,16 +64,24 @@ pub enum MenuPart {
     Trigger,
     Anchor,
     Portal,
+    Backdrop,
+    Positioner,
+    Popup,
+    Viewport,
     Content,
     ContentStatic,
     Group,
     GroupHeading,
+    GroupLabel,
     Label,
     Item,
+    LinkItem,
     CheckboxItem,
+    CheckboxItemIndicator,
     CheckboxGroup,
     RadioGroup,
     RadioItem,
+    RadioItemIndicator,
     ItemIndicator,
     Separator,
     Arrow,
@@ -42,6 +89,8 @@ pub enum MenuPart {
     SubTrigger,
     SubContent,
     SubContentStatic,
+    SubmenuRoot,
+    SubmenuTrigger,
 }
 
 impl MenuPart {
@@ -51,16 +100,24 @@ impl MenuPart {
             Self::Trigger => ui_sdk::menu::MenuPart::Trigger,
             Self::Anchor => ui_sdk::menu::MenuPart::Anchor,
             Self::Portal => ui_sdk::menu::MenuPart::Portal,
+            Self::Backdrop => ui_sdk::menu::MenuPart::Backdrop,
+            Self::Positioner => ui_sdk::menu::MenuPart::Positioner,
+            Self::Popup => ui_sdk::menu::MenuPart::Popup,
+            Self::Viewport => ui_sdk::menu::MenuPart::Viewport,
             Self::Content => ui_sdk::menu::MenuPart::Content,
             Self::ContentStatic => ui_sdk::menu::MenuPart::ContentStatic,
             Self::Group => ui_sdk::menu::MenuPart::Group,
             Self::GroupHeading => ui_sdk::menu::MenuPart::GroupHeading,
+            Self::GroupLabel => ui_sdk::menu::MenuPart::GroupLabel,
             Self::Label => ui_sdk::menu::MenuPart::Label,
             Self::Item => ui_sdk::menu::MenuPart::Item,
+            Self::LinkItem => ui_sdk::menu::MenuPart::LinkItem,
             Self::CheckboxItem => ui_sdk::menu::MenuPart::CheckboxItem,
+            Self::CheckboxItemIndicator => ui_sdk::menu::MenuPart::CheckboxItemIndicator,
             Self::CheckboxGroup => ui_sdk::menu::MenuPart::CheckboxGroup,
             Self::RadioGroup => ui_sdk::menu::MenuPart::RadioGroup,
             Self::RadioItem => ui_sdk::menu::MenuPart::RadioItem,
+            Self::RadioItemIndicator => ui_sdk::menu::MenuPart::RadioItemIndicator,
             Self::ItemIndicator => ui_sdk::menu::MenuPart::ItemIndicator,
             Self::Separator => ui_sdk::menu::MenuPart::Separator,
             Self::Arrow => ui_sdk::menu::MenuPart::Arrow,
@@ -68,6 +125,8 @@ impl MenuPart {
             Self::SubTrigger => ui_sdk::menu::MenuPart::SubTrigger,
             Self::SubContent => ui_sdk::menu::MenuPart::SubContent,
             Self::SubContentStatic => ui_sdk::menu::MenuPart::SubContentStatic,
+            Self::SubmenuRoot => ui_sdk::menu::MenuPart::SubmenuRoot,
+            Self::SubmenuTrigger => ui_sdk::menu::MenuPart::SubmenuTrigger,
         }
     }
 
@@ -77,16 +136,24 @@ impl MenuPart {
             ui_sdk::menu::MenuPart::Trigger => Self::Trigger,
             ui_sdk::menu::MenuPart::Anchor => Self::Anchor,
             ui_sdk::menu::MenuPart::Portal => Self::Portal,
+            ui_sdk::menu::MenuPart::Backdrop => Self::Backdrop,
+            ui_sdk::menu::MenuPart::Positioner => Self::Positioner,
+            ui_sdk::menu::MenuPart::Popup => Self::Popup,
+            ui_sdk::menu::MenuPart::Viewport => Self::Viewport,
             ui_sdk::menu::MenuPart::Content => Self::Content,
             ui_sdk::menu::MenuPart::ContentStatic => Self::ContentStatic,
             ui_sdk::menu::MenuPart::Group => Self::Group,
             ui_sdk::menu::MenuPart::GroupHeading => Self::GroupHeading,
+            ui_sdk::menu::MenuPart::GroupLabel => Self::GroupLabel,
             ui_sdk::menu::MenuPart::Label => Self::Label,
             ui_sdk::menu::MenuPart::Item => Self::Item,
+            ui_sdk::menu::MenuPart::LinkItem => Self::LinkItem,
             ui_sdk::menu::MenuPart::CheckboxItem => Self::CheckboxItem,
+            ui_sdk::menu::MenuPart::CheckboxItemIndicator => Self::CheckboxItemIndicator,
             ui_sdk::menu::MenuPart::CheckboxGroup => Self::CheckboxGroup,
             ui_sdk::menu::MenuPart::RadioGroup => Self::RadioGroup,
             ui_sdk::menu::MenuPart::RadioItem => Self::RadioItem,
+            ui_sdk::menu::MenuPart::RadioItemIndicator => Self::RadioItemIndicator,
             ui_sdk::menu::MenuPart::ItemIndicator => Self::ItemIndicator,
             ui_sdk::menu::MenuPart::Separator => Self::Separator,
             ui_sdk::menu::MenuPart::Arrow => Self::Arrow,
@@ -94,6 +161,8 @@ impl MenuPart {
             ui_sdk::menu::MenuPart::SubTrigger => Self::SubTrigger,
             ui_sdk::menu::MenuPart::SubContent => Self::SubContent,
             ui_sdk::menu::MenuPart::SubContentStatic => Self::SubContentStatic,
+            ui_sdk::menu::MenuPart::SubmenuRoot => Self::SubmenuRoot,
+            ui_sdk::menu::MenuPart::SubmenuTrigger => Self::SubmenuTrigger,
         }
     }
 
@@ -107,16 +176,28 @@ impl MenuPart {
             (MenuVariant::Menu, Self::Trigger) => "data-monoxus-menu-trigger",
             (MenuVariant::Menu, Self::Anchor) => "data-monoxus-menu-anchor",
             (MenuVariant::Menu, Self::Portal) => "data-monoxus-menu-portal",
+            (MenuVariant::Menu, Self::Backdrop) => "data-monoxus-menu-backdrop",
+            (MenuVariant::Menu, Self::Positioner) => "data-monoxus-menu-positioner",
+            (MenuVariant::Menu, Self::Popup) => "data-monoxus-menu-popup",
+            (MenuVariant::Menu, Self::Viewport) => "data-monoxus-menu-viewport",
             (MenuVariant::Menu, Self::Content) => "data-monoxus-menu-content",
             (MenuVariant::Menu, Self::ContentStatic) => "data-monoxus-menu-content-static",
             (MenuVariant::Menu, Self::Group) => "data-monoxus-menu-group",
             (MenuVariant::Menu, Self::GroupHeading) => "data-monoxus-menu-group-heading",
+            (MenuVariant::Menu, Self::GroupLabel) => "data-monoxus-menu-group-label",
             (MenuVariant::Menu, Self::Label) => "data-monoxus-menu-label",
             (MenuVariant::Menu, Self::Item) => "data-monoxus-menu-item",
+            (MenuVariant::Menu, Self::LinkItem) => "data-monoxus-menu-link-item",
             (MenuVariant::Menu, Self::CheckboxItem) => "data-monoxus-menu-checkbox-item",
+            (MenuVariant::Menu, Self::CheckboxItemIndicator) => {
+                "data-monoxus-menu-checkbox-item-indicator"
+            }
             (MenuVariant::Menu, Self::CheckboxGroup) => "data-monoxus-menu-checkbox-group",
             (MenuVariant::Menu, Self::RadioGroup) => "data-monoxus-menu-radio-group",
             (MenuVariant::Menu, Self::RadioItem) => "data-monoxus-menu-radio-item",
+            (MenuVariant::Menu, Self::RadioItemIndicator) => {
+                "data-monoxus-menu-radio-item-indicator"
+            }
             (MenuVariant::Menu, Self::ItemIndicator) => "data-monoxus-menu-item-indicator",
             (MenuVariant::Menu, Self::Separator) => "data-monoxus-menu-separator",
             (MenuVariant::Menu, Self::Arrow) => "data-monoxus-menu-arrow",
@@ -124,51 +205,17 @@ impl MenuPart {
             (MenuVariant::Menu, Self::SubTrigger) => "data-monoxus-menu-sub-trigger",
             (MenuVariant::Menu, Self::SubContent) => "data-monoxus-menu-sub-content",
             (MenuVariant::Menu, Self::SubContentStatic) => "data-monoxus-menu-sub-content-static",
-
-            (MenuVariant::DropdownMenu, Self::Root) => "data-monoxus-dropdown-menu-root",
-            (MenuVariant::DropdownMenu, Self::Trigger) => "data-monoxus-dropdown-menu-trigger",
-            (MenuVariant::DropdownMenu, Self::Anchor) => "data-monoxus-dropdown-menu-anchor",
-            (MenuVariant::DropdownMenu, Self::Portal) => "data-monoxus-dropdown-menu-portal",
-            (MenuVariant::DropdownMenu, Self::Content) => "data-monoxus-dropdown-menu-content",
-            (MenuVariant::DropdownMenu, Self::ContentStatic) => {
-                "data-monoxus-dropdown-menu-content-static"
-            }
-            (MenuVariant::DropdownMenu, Self::Group) => "data-monoxus-dropdown-menu-group",
-            (MenuVariant::DropdownMenu, Self::GroupHeading) => {
-                "data-monoxus-dropdown-menu-group-heading"
-            }
-            (MenuVariant::DropdownMenu, Self::Label) => "data-monoxus-dropdown-menu-label",
-            (MenuVariant::DropdownMenu, Self::Item) => "data-monoxus-dropdown-menu-item",
-            (MenuVariant::DropdownMenu, Self::CheckboxItem) => {
-                "data-monoxus-dropdown-menu-checkbox-item"
-            }
-            (MenuVariant::DropdownMenu, Self::CheckboxGroup) => {
-                "data-monoxus-dropdown-menu-checkbox-group"
-            }
-            (MenuVariant::DropdownMenu, Self::RadioGroup) => {
-                "data-monoxus-dropdown-menu-radio-group"
-            }
-            (MenuVariant::DropdownMenu, Self::RadioItem) => "data-monoxus-dropdown-menu-radio-item",
-            (MenuVariant::DropdownMenu, Self::ItemIndicator) => {
-                "data-monoxus-dropdown-menu-item-indicator"
-            }
-            (MenuVariant::DropdownMenu, Self::Separator) => "data-monoxus-dropdown-menu-separator",
-            (MenuVariant::DropdownMenu, Self::Arrow) => "data-monoxus-dropdown-menu-arrow",
-            (MenuVariant::DropdownMenu, Self::Sub) => "data-monoxus-dropdown-menu-sub",
-            (MenuVariant::DropdownMenu, Self::SubTrigger) => {
-                "data-monoxus-dropdown-menu-sub-trigger"
-            }
-            (MenuVariant::DropdownMenu, Self::SubContent) => {
-                "data-monoxus-dropdown-menu-sub-content"
-            }
-            (MenuVariant::DropdownMenu, Self::SubContentStatic) => {
-                "data-monoxus-dropdown-menu-sub-content-static"
-            }
+            (MenuVariant::Menu, Self::SubmenuRoot) => "data-monoxus-menu-submenu-root",
+            (MenuVariant::Menu, Self::SubmenuTrigger) => "data-monoxus-menu-submenu-trigger",
 
             (MenuVariant::ContextMenu, Self::Root) => "data-monoxus-context-menu-root",
             (MenuVariant::ContextMenu, Self::Trigger) => "data-monoxus-context-menu-trigger",
             (MenuVariant::ContextMenu, Self::Anchor) => "data-monoxus-context-menu-anchor",
             (MenuVariant::ContextMenu, Self::Portal) => "data-monoxus-context-menu-portal",
+            (MenuVariant::ContextMenu, Self::Backdrop) => "data-monoxus-context-menu-backdrop",
+            (MenuVariant::ContextMenu, Self::Positioner) => "data-monoxus-context-menu-positioner",
+            (MenuVariant::ContextMenu, Self::Popup) => "data-monoxus-context-menu-popup",
+            (MenuVariant::ContextMenu, Self::Viewport) => "data-monoxus-context-menu-viewport",
             (MenuVariant::ContextMenu, Self::Content) => "data-monoxus-context-menu-content",
             (MenuVariant::ContextMenu, Self::ContentStatic) => {
                 "data-monoxus-context-menu-content-static"
@@ -177,16 +224,24 @@ impl MenuPart {
             (MenuVariant::ContextMenu, Self::GroupHeading) => {
                 "data-monoxus-context-menu-group-heading"
             }
+            (MenuVariant::ContextMenu, Self::GroupLabel) => "data-monoxus-context-menu-group-label",
             (MenuVariant::ContextMenu, Self::Label) => "data-monoxus-context-menu-label",
             (MenuVariant::ContextMenu, Self::Item) => "data-monoxus-context-menu-item",
+            (MenuVariant::ContextMenu, Self::LinkItem) => "data-monoxus-context-menu-link-item",
             (MenuVariant::ContextMenu, Self::CheckboxItem) => {
                 "data-monoxus-context-menu-checkbox-item"
+            }
+            (MenuVariant::ContextMenu, Self::CheckboxItemIndicator) => {
+                "data-monoxus-context-menu-checkbox-item-indicator"
             }
             (MenuVariant::ContextMenu, Self::CheckboxGroup) => {
                 "data-monoxus-context-menu-checkbox-group"
             }
             (MenuVariant::ContextMenu, Self::RadioGroup) => "data-monoxus-context-menu-radio-group",
             (MenuVariant::ContextMenu, Self::RadioItem) => "data-monoxus-context-menu-radio-item",
+            (MenuVariant::ContextMenu, Self::RadioItemIndicator) => {
+                "data-monoxus-context-menu-radio-item-indicator"
+            }
             (MenuVariant::ContextMenu, Self::ItemIndicator) => {
                 "data-monoxus-context-menu-item-indicator"
             }
@@ -198,21 +253,39 @@ impl MenuPart {
             (MenuVariant::ContextMenu, Self::SubContentStatic) => {
                 "data-monoxus-context-menu-sub-content-static"
             }
+            (MenuVariant::ContextMenu, Self::SubmenuRoot) => {
+                "data-monoxus-context-menu-submenu-root"
+            }
+            (MenuVariant::ContextMenu, Self::SubmenuTrigger) => {
+                "data-monoxus-context-menu-submenu-trigger"
+            }
 
             (MenuVariant::Menubar, Self::Root) => "data-monoxus-menubar-root",
             (MenuVariant::Menubar, Self::Trigger) => "data-monoxus-menubar-trigger",
             (MenuVariant::Menubar, Self::Anchor) => "data-monoxus-menubar-anchor",
             (MenuVariant::Menubar, Self::Portal) => "data-monoxus-menubar-portal",
+            (MenuVariant::Menubar, Self::Backdrop) => "data-monoxus-menubar-backdrop",
+            (MenuVariant::Menubar, Self::Positioner) => "data-monoxus-menubar-positioner",
+            (MenuVariant::Menubar, Self::Popup) => "data-monoxus-menubar-popup",
+            (MenuVariant::Menubar, Self::Viewport) => "data-monoxus-menubar-viewport",
             (MenuVariant::Menubar, Self::Content) => "data-monoxus-menubar-content",
             (MenuVariant::Menubar, Self::ContentStatic) => "data-monoxus-menubar-content-static",
             (MenuVariant::Menubar, Self::Group) => "data-monoxus-menubar-group",
             (MenuVariant::Menubar, Self::GroupHeading) => "data-monoxus-menubar-group-heading",
+            (MenuVariant::Menubar, Self::GroupLabel) => "data-monoxus-menubar-group-label",
             (MenuVariant::Menubar, Self::Label) => "data-monoxus-menubar-label",
             (MenuVariant::Menubar, Self::Item) => "data-monoxus-menubar-item",
+            (MenuVariant::Menubar, Self::LinkItem) => "data-monoxus-menubar-link-item",
             (MenuVariant::Menubar, Self::CheckboxItem) => "data-monoxus-menubar-checkbox-item",
+            (MenuVariant::Menubar, Self::CheckboxItemIndicator) => {
+                "data-monoxus-menubar-checkbox-item-indicator"
+            }
             (MenuVariant::Menubar, Self::CheckboxGroup) => "data-monoxus-menubar-checkbox-group",
             (MenuVariant::Menubar, Self::RadioGroup) => "data-monoxus-menubar-radio-group",
             (MenuVariant::Menubar, Self::RadioItem) => "data-monoxus-menubar-radio-item",
+            (MenuVariant::Menubar, Self::RadioItemIndicator) => {
+                "data-monoxus-menubar-radio-item-indicator"
+            }
             (MenuVariant::Menubar, Self::ItemIndicator) => "data-monoxus-menubar-item-indicator",
             (MenuVariant::Menubar, Self::Separator) => "data-monoxus-menubar-separator",
             (MenuVariant::Menubar, Self::Arrow) => "data-monoxus-menubar-arrow",
@@ -222,6 +295,8 @@ impl MenuPart {
             (MenuVariant::Menubar, Self::SubContentStatic) => {
                 "data-monoxus-menubar-sub-content-static"
             }
+            (MenuVariant::Menubar, Self::SubmenuRoot) => "data-monoxus-menubar-submenu-root",
+            (MenuVariant::Menubar, Self::SubmenuTrigger) => "data-monoxus-menubar-submenu-trigger",
         }
     }
 
@@ -259,16 +334,24 @@ mod tests {
             MenuPart::Trigger,
             MenuPart::Anchor,
             MenuPart::Portal,
+            MenuPart::Backdrop,
+            MenuPart::Positioner,
+            MenuPart::Popup,
+            MenuPart::Viewport,
             MenuPart::Content,
             MenuPart::ContentStatic,
             MenuPart::Group,
             MenuPart::GroupHeading,
+            MenuPart::GroupLabel,
             MenuPart::Label,
             MenuPart::Item,
+            MenuPart::LinkItem,
             MenuPart::CheckboxItem,
+            MenuPart::CheckboxItemIndicator,
             MenuPart::CheckboxGroup,
             MenuPart::RadioGroup,
             MenuPart::RadioItem,
+            MenuPart::RadioItemIndicator,
             MenuPart::ItemIndicator,
             MenuPart::Separator,
             MenuPart::Arrow,
@@ -276,10 +359,11 @@ mod tests {
             MenuPart::SubTrigger,
             MenuPart::SubContent,
             MenuPart::SubContentStatic,
+            MenuPart::SubmenuRoot,
+            MenuPart::SubmenuTrigger,
         ];
         let all_variants = [
             MenuVariant::Menu,
-            MenuVariant::DropdownMenu,
             MenuVariant::ContextMenu,
             MenuVariant::Menubar,
         ];

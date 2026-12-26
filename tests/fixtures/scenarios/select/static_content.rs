@@ -1,6 +1,6 @@
 use dioxus::prelude::*;
-use monoxus::select::{
-    SelectContentStatic, SelectItem, SelectRoot, SelectTrigger, SelectValue, SelectViewport,
+use monoxus_dom_select::select::{
+    SelectItem, SelectList, SelectPopup, SelectRoot, SelectTrigger, SelectValue,
 };
 
 use super::shared::{BADGE_STYLE, ItemRow, MUTED_STYLE};
@@ -42,10 +42,10 @@ pub fn StaticContentSection() -> Element {
                         }
                         span { style: "color: #9333ea; font-size: 0.75rem;", "▼" }
                     }
-                    SelectContentStatic {
+                    SelectPopup {
                         class: "select-content-static".to_string(),
                         style: "margin-top: 0.5rem; background: white; border: 1px solid #d8b4fe; border-radius: 0.375rem; padding: 0.25rem; outline: none;".to_string(),
-                        SelectViewport {
+                        SelectList {
                             SelectItem {
                                 value: "fast".to_string(),
                                 text: "Fast".to_string(),

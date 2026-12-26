@@ -1,20 +1,19 @@
-use std::cell::{Cell, RefCell};
+use std::cell::Cell;
 use std::rc::Rc;
-use std::time::Duration;
 
 use dioxus::prelude::*;
-use futures_timer::Delay;
+use monoxus_core::foundation::overlay::grace::use_cancellable_delay_with_host;
 
 use crate::context_menu::{
-    CONTEXT_MENU_LONG_PRESS_DELAY_MS, CONTEXT_MENU_TOUCH_CALLOUT_STYLE,
-    ContextMenuTriggerAttributes,
-};
-use monoxus_dom_foundation::foundation::{
-    browser::spawn_root_task,
-    compose::{collect_user_attrs, merge_props, push_attr_opt, push_event_handler},
-    state::sync_signal,
+    CONTEXT_MENU_LONG_PRESS_DELAY_MS, CONTEXT_MENU_LONG_PRESS_MOVE_THRESHOLD_PX,
+    CONTEXT_MENU_TOUCH_CALLOUT_STYLE, ContextMenuTriggerAttributes, VirtualAnchorPoint,
 };
 use crate::menu::{MenuOpenFocusTarget, MenuPart, MenuRootContext, MenuVariant};
+use monoxus_dom_foundation::foundation::{
+    compose::{collect_user_attrs, merge_props, push_attr_opt, push_event_handler},
+    host::dom_host,
+    state::sync_signal,
+};
 
 #[derive(Props, Clone, PartialEq)]
 pub struct ContextMenuTriggerProps {
@@ -52,17 +51,14 @@ pub fn ContextMenuTrigger(props: ContextMenuTriggerProps) -> Element {
         sync_signal(&mut tid, id.clone());
     }
 
-    let lp_gen = use_hook(|| Rc::new(Cell::new(0u64)));
-    let lp_task = use_hook(|| Rc::new(RefCell::new(None::<dioxus::core::Task>)));
+    let lp_origin = use_hook(|| Rc::new(Cell::new(None::<VirtualAnchorPoint>)));
+    let lp_delay = use_cancellable_delay_with_host(dom_host());
 
     let cancel_lp = {
-        let lp_gen = lp_gen.clone();
-        let lp_task = lp_task.clone();
+        let lp_origin = lp_origin.clone();
         Rc::new(move || {
-            lp_gen.set(lp_gen.get().wrapping_add(1));
-            if let Some(t) = lp_task.borrow_mut().take() {
-                t.cancel();
-            }
+            lp_origin.set(None);
+            lp_delay.cancel();
         })
     };
 
@@ -71,17 +67,18 @@ pub fn ContextMenuTrigger(props: ContextMenuTriggerProps) -> Element {
         drop_cancel();
     });
 
-    if props.disabled {
+    let effective_disabled = props.disabled || root.is_disabled();
+    if effective_disabled {
         cancel_lp();
     }
 
     let is_open = root.is_open();
-    let attrs = ContextMenuTriggerAttributes::from_parts(id, is_open, props.disabled);
+    let attrs = ContextMenuTriggerAttributes::from_parts(id, is_open, effective_disabled);
 
     let cm_root = root.clone();
     let cm_cancel = cancel_lp.clone();
     let on_context_menu = EventHandler::new(move |evt: MouseEvent| {
-        if props.disabled {
+        if effective_disabled {
             return;
         }
         cm_cancel();
@@ -91,6 +88,8 @@ pub fn ContextMenuTrigger(props: ContextMenuTriggerProps) -> Element {
         {
             let mut va = cm_root.virtual_anchor;
             let _ = va.try_write().map(|mut w| *w = Some((coords.x, coords.y)));
+            let mut va_touch = cm_root.virtual_anchor_is_touch;
+            let _ = va_touch.try_write().map(|mut w| *w = false);
             let mut tgt = cm_root.root_surface.open_focus_target;
             let _ = tgt
                 .try_write()
@@ -100,41 +99,48 @@ pub fn ContextMenuTrigger(props: ContextMenuTriggerProps) -> Element {
     });
 
     let pd_root = root;
-    let pd_gen = lp_gen;
-    let pd_task = lp_task;
+    let pd_origin = lp_origin.clone();
     let pd_cancel = cancel_lp.clone();
     let on_pointer_down = EventHandler::new(move |evt: PointerEvent| {
-        if props.disabled || evt.pointer_type() == "mouse" {
+        if effective_disabled || evt.pointer_type() == "mouse" {
             return;
         }
         evt.stop_propagation();
         pd_cancel();
         let coords = evt.data().client_coordinates();
-        let next_gen = pd_gen.get().wrapping_add(1);
-        pd_gen.set(next_gen);
-        let gen_ref = pd_gen.clone();
+        pd_origin.set(Some(VirtualAnchorPoint::new(coords.x, coords.y)));
+        let origin_ref = pd_origin.clone();
         let timer_root = pd_root.clone();
-        let task = spawn_root_task(async move {
-            Delay::new(Duration::from_millis(CONTEXT_MENU_LONG_PRESS_DELAY_MS)).await;
-            if gen_ref.get() == next_gen {
-                {
-                    let mut va = timer_root.virtual_anchor;
-                    let _ = va.try_write().map(|mut w| *w = Some((coords.x, coords.y)));
-                    let mut tgt = timer_root.root_surface.open_focus_target;
-                    let _ = tgt
-                        .try_write()
-                        .map(|mut w| *w = MenuOpenFocusTarget::ContentContainer);
-                }
-                timer_root.request_open_change(true);
+        lp_delay.schedule(CONTEXT_MENU_LONG_PRESS_DELAY_MS, move || {
+            origin_ref.set(None);
+            {
+                let mut va = timer_root.virtual_anchor;
+                let _ = va.try_write().map(|mut w| *w = Some((coords.x, coords.y)));
+                let mut va_touch = timer_root.virtual_anchor_is_touch;
+                let _ = va_touch.try_write().map(|mut w| *w = true);
+                let mut tgt = timer_root.root_surface.open_focus_target;
+                let _ = tgt
+                    .try_write()
+                    .map(|mut w| *w = MenuOpenFocusTarget::ContentContainer);
             }
+            timer_root.request_open_change(true);
         });
-        *pd_task.borrow_mut() = Some(task);
     });
 
     let pm_cancel = cancel_lp.clone();
+    let pm_origin = lp_origin;
     let on_pointer_move = EventHandler::new(move |evt: PointerEvent| {
-        if evt.pointer_type() != "mouse" {
-            pm_cancel();
+        if evt.pointer_type() != "mouse"
+            && let Some(origin) = pm_origin.get()
+        {
+            let coords = evt.data().client_coordinates();
+            if origin.exceeded_long_press_slop(
+                coords.x,
+                coords.y,
+                CONTEXT_MENU_LONG_PRESS_MOVE_THRESHOLD_PX,
+            ) {
+                pm_cancel();
+            }
         }
     });
 
@@ -149,9 +155,11 @@ pub fn ContextMenuTrigger(props: ContextMenuTriggerProps) -> Element {
     });
 
     let data_state_str = attrs.data_state.as_str();
+    let data_popup_open = attrs.data_popup_open();
+    let data_pressed = attrs.data_pressed();
     let part_attr = MenuPart::Trigger.static_data_attr_name(MenuVariant::ContextMenu);
 
-    let mut base = Vec::with_capacity(11);
+    let mut base = Vec::with_capacity(13);
     base.push(Attribute::new("id", attrs.id, None, false));
     base.push(Attribute::new(
         "style",
@@ -160,6 +168,8 @@ pub fn ContextMenuTrigger(props: ContextMenuTriggerProps) -> Element {
         false,
     ));
     base.push(Attribute::new("data-state", data_state_str, None, false));
+    push_attr_opt(&mut base, "data-popup-open", data_popup_open);
+    push_attr_opt(&mut base, "data-pressed", data_pressed);
     push_attr_opt(&mut base, "data-disabled", attrs.data_disabled);
     base.push(Attribute::new(part_attr, "", None, false));
     push_event_handler::<MouseData>(&mut base, "oncontextmenu", Some(on_context_menu));

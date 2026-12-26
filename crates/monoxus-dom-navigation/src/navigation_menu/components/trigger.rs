@@ -1,12 +1,11 @@
-use std::time::Duration;
-
 use dioxus::prelude::*;
-use futures_timer::Delay;
 
+use monoxus_core::foundation::overlay::grace::use_cancellable_delay_with_host;
 use monoxus_dom_foundation::{
     foundation::{
-        browser::{get_element_client_rect, spawn_root_task},
+        browser::get_element_client_rect,
         compose::{collect_user_attrs, merge_props, push_attr_opt, push_event_handler},
+        host::dom_host,
         keyboard::is_ime_composing_key,
         overlay::{
             DEFAULT_GRACE_PADDING, GraceCorridorOutcome, GraceTransit, Point2D, is_on_opposite_side,
@@ -93,6 +92,7 @@ pub fn NavigationMenuTrigger(props: NavigationMenuTriggerProps) -> Element {
 
     let mut has_pointer_move_opened = use_signal(|| false);
     let pointer_move_guard_token = use_signal(|| 0u64);
+    let pointer_move_guard_delay = use_cancellable_delay_with_host(dom_host());
     let mut was_click_close = use_signal(|| false);
 
     let effective_open_on_hover =
@@ -143,22 +143,21 @@ pub fn NavigationMenuTrigger(props: NavigationMenuTriggerProps) -> Element {
                 has_pointer_move_opened.set(true);
                 let token = advance_guard_token(pointer_move_guard_token);
                 let ctx_alive = ctx.clone();
-                spawn_root_task(async move {
-                    Delay::new(Duration::from_millis(
-                        NAVIGATION_MENU_POINTER_CLICK_GUARD_MS,
-                    ))
-                    .await;
-                    if !ctx_alive.is_alive() {
-                        return;
-                    }
-                    if pointer_move_guard_token
-                        .try_peek()
-                        .is_ok_and(|cur| *cur == token)
-                        && let Ok(mut guard) = has_pointer_move_opened.try_write()
-                    {
-                        *guard = false;
-                    }
-                });
+                pointer_move_guard_delay.schedule(
+                    NAVIGATION_MENU_POINTER_CLICK_GUARD_MS,
+                    move || {
+                        if !ctx_alive.is_alive() {
+                            return;
+                        }
+                        if pointer_move_guard_token
+                            .try_peek()
+                            .is_ok_and(|cur| *cur == token)
+                            && let Ok(mut guard) = has_pointer_move_opened.try_write()
+                        {
+                            *guard = false;
+                        }
+                    },
+                );
             }
         })
     };
@@ -190,22 +189,21 @@ pub fn NavigationMenuTrigger(props: NavigationMenuTriggerProps) -> Element {
             has_pointer_move_opened.set(true);
             let token = advance_guard_token(pointer_move_guard_token);
             let ctx_alive = ctx.clone();
-            spawn_root_task(async move {
-                Delay::new(Duration::from_millis(
-                    NAVIGATION_MENU_POINTER_CLICK_GUARD_MS,
-                ))
-                .await;
-                if !ctx_alive.is_alive() {
-                    return;
-                }
-                if pointer_move_guard_token
-                    .try_peek()
-                    .is_ok_and(|cur| *cur == token)
-                    && let Ok(mut guard) = has_pointer_move_opened.try_write()
-                {
-                    *guard = false;
-                }
-            });
+            pointer_move_guard_delay.schedule(
+                NAVIGATION_MENU_POINTER_CLICK_GUARD_MS,
+                move || {
+                    if !ctx_alive.is_alive() {
+                        return;
+                    }
+                    if pointer_move_guard_token
+                        .try_peek()
+                        .is_ok_and(|cur| *cur == token)
+                        && let Ok(mut guard) = has_pointer_move_opened.try_write()
+                    {
+                        *guard = false;
+                    }
+                },
+            );
         })
     };
 
@@ -222,10 +220,19 @@ pub fn NavigationMenuTrigger(props: NavigationMenuTriggerProps) -> Element {
                 return;
             }
             let _ = advance_guard_token(pointer_move_guard_token);
+            pointer_move_guard_delay.cancel();
             if *has_pointer_move_opened.peek() {
                 has_pointer_move_opened.set(false);
             }
-            if !effective_open_on_hover {
+            if !effective_open_on_hover || ctx.is_click_promoted_open() {
+                return;
+            }
+            if ctx.is_inline_nested_peek() && !ctx.value.try_peek().is_ok_and(|v| v.is_empty()) {
+                ctx.on_trigger_leave(item_open_on_hover);
+                return;
+            }
+            if ctx.has_open_hover_child() {
+                ctx.on_trigger_leave(item_open_on_hover);
                 return;
             }
             if ctx
@@ -271,8 +278,11 @@ pub fn NavigationMenuTrigger(props: NavigationMenuTriggerProps) -> Element {
                 );
                 let ctx_gc = ctx.clone();
                 let leaving_value = item_value.clone();
-                ctx.grace_corridor
-                    .start(transit, Some(GRACE_STALL_TIMEOUT_MS), move |outcome| {
+                let _ = ctx.grace_corridor.start_with_exit_point(
+                    exit_point,
+                    transit,
+                    Some(GRACE_STALL_TIMEOUT_MS),
+                    move |outcome| {
                         if !ctx_gc.is_alive() {
                             return;
                         }
@@ -286,6 +296,10 @@ pub fn NavigationMenuTrigger(props: NavigationMenuTriggerProps) -> Element {
                                     .try_peek()
                                     .is_ok_and(|v| *v != leaving_value)
                                 {
+                                    return;
+                                }
+                                if ctx_gc.has_open_hover_child() {
+                                    ctx_gc.mark_pending_child_hover_close();
                                     return;
                                 }
                                 let over_any_trigger =
@@ -306,6 +320,10 @@ pub fn NavigationMenuTrigger(props: NavigationMenuTriggerProps) -> Element {
                                     .try_peek()
                                     .is_ok_and(|v| *v != leaving_value)
                                 {
+                                    return;
+                                }
+                                if ctx_gc.has_open_hover_child() {
+                                    ctx_gc.mark_pending_child_hover_close();
                                     return;
                                 }
                                 ctx_gc.on_trigger_leave(item_open_on_hover);
@@ -335,9 +353,15 @@ pub fn NavigationMenuTrigger(props: NavigationMenuTriggerProps) -> Element {
             if currently_open
                 && (*has_pointer_move_opened.peek() || !ctx.should_close_on_trigger_click(true))
             {
+                let _ = advance_guard_token(pointer_move_guard_token);
+                if *has_pointer_move_opened.peek() {
+                    has_pointer_move_opened.set(false);
+                }
+                ctx.promote_hover_open_to_click();
                 return;
             }
             let _ = advance_guard_token(pointer_move_guard_token);
+            pointer_move_guard_delay.cancel();
             if *has_pointer_move_opened.peek() {
                 has_pointer_move_opened.set(false);
             }
@@ -346,7 +370,8 @@ pub fn NavigationMenuTrigger(props: NavigationMenuTriggerProps) -> Element {
                 ctx.update_activation_direction_for_trigger(&trigger_id);
             }
 
-            let disable_toggle = ctx.disable_toggle.try_peek().map(|d| *d).unwrap_or(false);
+            let disable_toggle = ctx.disable_toggle.try_peek().map(|d| *d).unwrap_or(false)
+                || ctx.is_inline_nested_peek();
             let should_close = currently_open && !disable_toggle;
             ctx.on_item_select_with_reason(
                 &item_value,

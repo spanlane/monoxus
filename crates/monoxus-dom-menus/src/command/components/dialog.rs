@@ -10,8 +10,8 @@ use monoxus_dom_foundation::agent::{
     DispatchExecResult, SurfaceMetaDefaults, cancel_current_agent_action, use_agent_surface,
 };
 use monoxus_dom_overlays_core::dialog::{
-    DialogContent, DialogDescription, DialogOpenFocusPolicy, DialogOverlay, DialogPortal,
-    DialogRoot, DialogTitle,
+    CloseAutoFocusEvent, DialogBackdrop, DialogCloseFocusPolicy, DialogDescription,
+    DialogOpenFocusPolicy, DialogPopup, DialogPortal, DialogRoot, DialogTitle,
 };
 use monoxus_dom_foundation::foundation::browser::{FocusOptions, focus_element_sync_or_defer};
 use monoxus_dom_foundation::foundation::overlay::PortalHost;
@@ -61,6 +61,10 @@ pub struct CommandDialogProps {
     pub content_style: Option<String>,
     #[props(default = true)]
     pub auto_focus_input: bool,
+    #[props(default)]
+    pub close_focus: Option<DialogCloseFocusPolicy>,
+    #[props(default)]
+    pub on_close_auto_focus: Option<EventHandler<CloseAutoFocusEvent>>,
     #[props(default, into)]
     pub value: Option<String>,
     #[props(default, into)]
@@ -76,7 +80,7 @@ pub struct CommandDialogProps {
     #[props(default = true)]
     pub should_filter: bool,
     #[props(default)]
-    pub filter: Option<CommandFilterCallback>,
+    pub filter: Option<Callback<(String, String, Vec<String>), f64>>,
     #[props(default = false)]
     pub loop_focus: bool,
     #[props(default = true)]
@@ -364,7 +368,7 @@ pub fn CommandDialog(props: CommandDialogProps) -> Element {
             on_open_change: Some(stable_on_open_change),
             DialogPortal {
                 host: props.portal_host,
-                DialogOverlay {
+                DialogBackdrop {
                     class: props.overlay_class,
                     style: props.overlay_style,
                 }
@@ -372,11 +376,13 @@ pub fn CommandDialog(props: CommandDialogProps) -> Element {
                     "data-command-dialog-positioner": "",
                     class: props.positioner_class,
                     style: "{resolved_positioner_style}",
-                    DialogContent {
+                    DialogPopup {
                         id: props.content_id,
                         class: props.content_class,
                         style: resolved_content_style,
                         open_focus,
+                        close_focus: props.close_focus,
+                        on_close_auto_focus: props.on_close_auto_focus,
                         "data-command-dialog": "",
                         VisuallyHidden {
                             DialogTitle { "{props.title}" }

@@ -4,33 +4,27 @@ use dioxus::prelude::*;
 use ui_sdk::kernel::ChangeEvent;
 
 use monoxus_dom_foundation::foundation::{
-    compose::{
-        FloatingContentChildProps, collect_user_attrs, merge_props, push_attr_opt,
-        push_event_handler,
-    },
+    compose::{collect_user_attrs, merge_props, push_attr_opt, push_event_handler},
     keyboard::is_ime_composing_key,
-    overlay::{
-        DismissBehavior, PlacementAlign, PlacementSide, Point2D, StickyStrategy,
-        use_cancellable_delay,
-    },
-    shared::{Direction, use_stable_id},
+    overlay::{PlacementAlign, PlacementSide, Point2D, use_cancellable_delay},
+    shared::{Direction, Orientation, use_stable_id},
     state::{ControllableConfig, sync_signal, use_controllable_signal_config},
 };
 use crate::menu::{
-    ActiveCorridorSubmenu, MenuItemKind, MenuKey, MenuOpenFocusTarget, MenuPart,
-    MenuPreventableEvent, MenuRootContext, MenuSelectEvent, MenuSubContext, MenuSubRelationships,
+    ActiveCorridorSubmenu, MENU_DEFAULT_SUBMENU_CLOSE_DELAY_MS,
+    MENU_DEFAULT_SUBMENU_OPEN_DELAY_MS, MenuItemKind, MenuKey, MenuOpenFocusTarget, MenuPart,
+    MenuRootContext, MenuSelectEvent, MenuSubContext, MenuSubRelationships,
     MenuSubTriggerAttributes, MenuSurfaceContext, MenuSurfaceRuntime, translate_menu_key,
     use_menu_surface_lifecycle,
 };
 
 use super::{
-    content::{MenuSurfaceChild, MenuSurfaceViewSpec, render_menu_surface},
     item::{is_descendant_owning_focus, use_menu_item_registration},
     portal::MenuActivePortalSurface,
 };
 
 #[derive(Props, Clone, PartialEq)]
-pub struct MenuSubProps {
+pub struct MenuSubmenuRootProps {
     #[props(default)]
     pub open: Option<bool>,
     #[props(default = false)]
@@ -40,13 +34,25 @@ pub struct MenuSubProps {
     #[props(default)]
     pub on_open_change_details: Option<EventHandler<ChangeEvent<bool>>>,
     #[props(default)]
+    pub on_open_change_complete: Option<EventHandler<bool>>,
+    #[props(default = false)]
+    pub disabled: bool,
+    #[props(default)]
+    pub loop_focus: Option<bool>,
+    #[props(default)]
+    pub highlight_item_on_hover: Option<bool>,
+    #[props(default)]
+    pub orientation: Option<Orientation>,
+    #[props(default)]
+    pub dir: Option<Direction>,
+    #[props(default)]
     pub open_delay_ms: Option<u64>,
     pub children: Element,
 }
 
-/// Nested submenu state container supporting configurable hover delay, keyboard tree nav, and bidirectional corridors (`M-10`, `M-11`).
+/// Nested Base UI submenu root (`close_parent_on_esc` defaults to `false` unless overridden by `MenuRoot::close_parent_on_esc`).
 #[component]
-pub fn MenuSub(props: MenuSubProps) -> Element {
+pub fn MenuSubmenuRoot(props: MenuSubmenuRootProps) -> Element {
     let root = use_context::<MenuRootContext>();
     let parent_ctx = use_context::<MenuSurfaceContext>();
     let parent_surface = parent_ctx.surface;
@@ -58,16 +64,17 @@ pub fn MenuSub(props: MenuSubProps) -> Element {
             .with_explicit_default(props.default_open)
             .with_on_change(props.on_open_change)
             .with_on_change_details(props.on_open_change_details)
-            .with_component("MenuSub")
+            .with_component("MenuSubmenuRoot")
             .with_prop("open"),
     );
     let open_sig = open_state.signal();
 
-    let default_side = match root.direction() {
+    let effective_dir = props.dir.unwrap_or_else(|| root.direction());
+    let default_side = match effective_dir {
         Direction::Ltr => PlacementSide::Right,
         Direction::Rtl => PlacementSide::Left,
     };
-    let loop_focus = *root.loop_focus.read();
+    let loop_focus = props.loop_focus.unwrap_or_else(|| *root.loop_focus.read());
     let open_delay_ms = props
         .open_delay_ms
         .unwrap_or_else(|| *root.submenu_open_delay_ms.read());
@@ -85,6 +92,19 @@ pub fn MenuSub(props: MenuSubProps) -> Element {
         0.0,
         loop_focus,
     );
+
+    {
+        let mut cpe = surface.close_parent_on_esc;
+        sync_signal(&mut cpe, false);
+        let mut lf = surface.loop_focus;
+        sync_signal(&mut lf, loop_focus);
+        let mut dis = surface.disabled;
+        sync_signal(&mut dis, props.disabled || root.is_disabled());
+        let mut hioh = surface.highlight_item_on_hover;
+        sync_signal(&mut hioh, props.highlight_item_on_hover);
+        let mut orient = surface.orientation;
+        sync_signal(&mut orient, props.orientation);
+    }
 
     let hover_delay = use_cancellable_delay();
     let opened_by_pointer_move = use_signal(|| false);
@@ -105,7 +125,20 @@ pub fn MenuSub(props: MenuSubProps) -> Element {
 
     use_menu_surface_lifecycle(surface.clone(), root.clone());
 
-    // Wire `ArrowLeft`/`ArrowRight` submenu close-back-to-trigger into this surface's key handler
+    {
+        let on_complete = props.on_open_change_complete;
+        let mut prev_open = use_signal(|| open_sig.try_peek().map(|g| *g).unwrap_or(false));
+        use_effect(move || {
+            let now_open = open_sig();
+            if *prev_open.peek() != now_open {
+                prev_open.set(now_open);
+                if let Some(cb) = on_complete {
+                    cb.call(now_open);
+                }
+            }
+        });
+    }
+
     {
         let close_sub = sub_ctx.clone();
         let using_kb_sig = root.using_keyboard;
@@ -120,7 +153,6 @@ pub fn MenuSub(props: MenuSubProps) -> Element {
         }
     }
 
-    // Register with root close-tree handler and drop cleanly when unmounted
     {
         let root_reg = root.clone();
         let sub_reg = sub_ctx.clone();
@@ -136,7 +168,6 @@ pub fn MenuSub(props: MenuSubProps) -> Element {
         });
     }
 
-    // Close submenu automatically if parent surface closes
     let sync_sub = sub_ctx.clone();
     let sync_parent = parent_surface.clone();
     use_effect(move || {
@@ -167,19 +198,27 @@ pub fn MenuSub(props: MenuSubProps) -> Element {
 }
 
 #[derive(Props, Clone, PartialEq)]
-pub struct MenuSubTriggerProps {
+pub struct MenuSubmenuTriggerProps {
     #[props(default, into)]
     pub id: Option<String>,
     #[props(default, into)]
     pub class: Option<String>,
     #[props(default, into)]
     pub style: Option<String>,
-    #[props(default = false)]
-    pub disabled: bool,
+    #[props(default, into)]
+    pub label: Option<String>,
     #[props(default, into)]
     pub text_value: Option<String>,
+    #[props(default = false)]
+    pub disabled: bool,
+    #[props(default = true)]
+    pub open_on_hover: bool,
     #[props(default)]
-    pub open_delay_ms: Option<u64>,
+    pub delay: Option<u64>,
+    #[props(default)]
+    pub close_delay: Option<u64>,
+    #[props(default)]
+    pub on_click: Option<EventHandler<MouseEvent>>,
     #[props(default)]
     pub on_select: Option<EventHandler<MenuSelectEvent>>,
     #[props(default)]
@@ -189,12 +228,14 @@ pub struct MenuSubTriggerProps {
     pub children: Element,
 }
 
-/// Trigger item opening an enclosing [`MenuSub`] on hover (`100ms`), click, `Enter`/`Space`, or directional arrow (`M-10`, `3B D-1`, `3B D-6`).
+/// Base UI submenu trigger item opening an enclosing [`MenuSubmenuRoot`] on hover (`open_on_hover` default `true`), click, or arrow key.
 #[component]
-pub fn MenuSubTrigger(props: MenuSubTriggerProps) -> Element {
+pub fn MenuSubmenuTrigger(props: MenuSubmenuTriggerProps) -> Element {
     let root = use_context::<MenuRootContext>();
     let sub = use_context::<MenuSubContext>();
     let id = props.id.unwrap_or_else(|| sub.trigger_id.clone());
+    let effective_disabled = props.disabled || *sub.surface.disabled.read();
+    let effective_label = props.label.or(props.text_value);
 
     {
         let mut aid = sub.surface.anchor_id;
@@ -204,26 +245,24 @@ pub fn MenuSubTrigger(props: MenuSubTriggerProps) -> Element {
     use_menu_item_registration(
         &sub.parent_surface,
         &id,
-        props.text_value.clone(),
+        effective_label,
         &props.children,
-        props.disabled,
+        effective_disabled,
         MenuItemKind::SubTrigger,
     );
 
-    // Register trigger open hooks so parent surface can open via keyboard arrow or corridor exit
     {
         let hover_sub = sub.clone();
         let kb_sub = sub.clone();
-        let disabled = props.disabled;
         sub.parent_surface.register_sub_trigger_open(
             id.clone(),
             Rc::new(move || {
-                if !disabled {
+                if !effective_disabled {
                     hover_sub.request_open(true, MenuOpenFocusTarget::ContentContainer);
                 }
             }),
             Rc::new(move || {
-                if !disabled {
+                if !effective_disabled {
                     kb_sub.request_open(true, MenuOpenFocusTarget::FirstItem);
                 }
             }),
@@ -237,23 +276,31 @@ pub fn MenuSubTrigger(props: MenuSubTriggerProps) -> Element {
 
     let is_open = sub.is_open();
     let content_id = sub.surface.current_content_id();
-    let highlighted = !props.disabled
+    let highlighted = !effective_disabled
         && sub.parent_surface.current_highlighted_id().as_deref() == Some(id.as_str());
     let attrs = MenuSubTriggerAttributes::from_parts(
         id.clone(),
         &content_id,
         is_open,
-        props.disabled,
+        effective_disabled,
         highlighted,
         root.variant,
     );
 
-    let open_delay_ms = props.open_delay_ms.unwrap_or(sub.open_delay_ms);
+    let open_delay_ms = props
+        .delay
+        .unwrap_or(sub.open_delay_ms.max(0))
+        .min(u64::MAX);
+    let _close_delay_ms = props
+        .close_delay
+        .unwrap_or(MENU_DEFAULT_SUBMENU_CLOSE_DELAY_MS);
+    let _default_open_delay = MENU_DEFAULT_SUBMENU_OPEN_DELAY_MS;
+    let open_on_hover = props.open_on_hover;
 
     let pm_id = id.clone();
     let pm_sub = sub.clone();
     let on_pointer_move = EventHandler::new(move |evt: PointerEvent| {
-        if props.disabled || evt.pointer_type() == "touch" {
+        if effective_disabled || evt.pointer_type() == "touch" || !(pm_sub.parent_surface.open)() {
             return;
         }
         let coords = evt.data().client_coordinates();
@@ -274,7 +321,7 @@ pub fn MenuSubTrigger(props: MenuSubTriggerProps) -> Element {
             .parent_surface
             .close_other_child_submenus(Some(&pm_sub.sub_id));
 
-        if pm_sub.is_open() {
+        if !open_on_hover || pm_sub.is_open() {
             return;
         }
 
@@ -299,7 +346,7 @@ pub fn MenuSubTrigger(props: MenuSubTriggerProps) -> Element {
     let pl_id = id.clone();
     let pl_sub = sub.clone();
     let on_pointer_leave = EventHandler::new(move |evt: PointerEvent| {
-        if props.disabled || evt.pointer_type() == "touch" {
+        if effective_disabled || evt.pointer_type() == "touch" || !(pl_sub.parent_surface.open)() {
             return;
         }
         pl_sub.cancel_hover_timer();
@@ -328,7 +375,7 @@ pub fn MenuSubTrigger(props: MenuSubTriggerProps) -> Element {
     let clk_sub = sub.clone();
     let clk_on_select = props.on_select;
     let on_click = EventHandler::new(move |_evt: MouseEvent| {
-        if props.disabled {
+        if effective_disabled {
             return;
         }
         let select_evt = MenuSelectEvent::empty();
@@ -345,7 +392,7 @@ pub fn MenuSubTrigger(props: MenuSubTriggerProps) -> Element {
     let kd_root = root.clone();
     let kd_on_select = props.on_select;
     let on_key_down = EventHandler::new(move |evt: KeyboardEvent| {
-        if props.disabled || is_ime_composing_key(&evt) || is_descendant_owning_focus(&kd_id) {
+        if effective_disabled || is_ime_composing_key(&evt) || is_descendant_owning_focus(&kd_id) {
             return;
         }
         let Some(key) = translate_menu_key(&evt.key()) else {
@@ -372,9 +419,11 @@ pub fn MenuSubTrigger(props: MenuSubTriggerProps) -> Element {
     });
 
     let data_state_str = attrs.data_state.as_str();
-    let part_attr = MenuPart::SubTrigger.static_data_attr_name(root.variant);
+    let part_attr = MenuPart::SubmenuTrigger.static_data_attr_name(root.variant);
 
-    let mut base = Vec::with_capacity(18);
+    let data_popup_open = attrs.data_popup_open();
+
+    let mut base = Vec::with_capacity(19);
     base.push(Attribute::new("id", attrs.id, None, false));
     base.push(Attribute::new("role", attrs.role, None, false));
     base.push(Attribute::new("tabindex", attrs.tabindex, None, false));
@@ -393,6 +442,7 @@ pub fn MenuSubTrigger(props: MenuSubTriggerProps) -> Element {
     push_attr_opt(&mut base, "aria-controls", attrs.aria_controls);
     push_attr_opt(&mut base, "aria-disabled", attrs.aria_disabled);
     base.push(Attribute::new("data-state", data_state_str, None, false));
+    push_attr_opt(&mut base, "data-popup-open", data_popup_open);
     push_attr_opt(&mut base, "data-disabled", attrs.data_disabled);
     push_attr_opt(&mut base, "data-highlighted", attrs.data_highlighted);
     base.push(Attribute::new(
@@ -407,7 +457,10 @@ pub fn MenuSubTrigger(props: MenuSubTriggerProps) -> Element {
     push_event_handler::<PointerData>(&mut base, "onpointerleave", Some(on_pointer_leave));
     push_event_handler::<KeyboardData>(&mut base, "onkeydown", Some(on_key_down));
 
-    let user = collect_user_attrs(props.class, props.style, props.attributes);
+    let mut user = collect_user_attrs(props.class, props.style, props.attributes);
+    if !effective_disabled {
+        push_event_handler::<MouseData>(&mut user, "onclick", props.on_click);
+    }
     let merged = merge_props(base, user);
 
     if let Some(child) = props.child {
@@ -420,294 +473,4 @@ pub fn MenuSubTrigger(props: MenuSubTriggerProps) -> Element {
             {props.children}
         }
     }
-}
-
-#[derive(Props, Clone, PartialEq)]
-pub struct MenuSubContentProps {
-    #[props(default, into)]
-    pub id: Option<String>,
-    #[props(default, into)]
-    pub class: Option<String>,
-    #[props(default, into)]
-    pub style: Option<String>,
-    #[props(default, into)]
-    pub custom_anchor: Option<String>,
-    #[props(default)]
-    pub side: Option<PlacementSide>,
-    #[props(default)]
-    pub align: Option<PlacementAlign>,
-    #[props(default)]
-    pub side_offset: Option<f32>,
-    #[props(default)]
-    pub align_offset: Option<f32>,
-    #[props(default = true)]
-    pub avoid_collisions: bool,
-    #[props(default = 0.0)]
-    pub collision_padding: f32,
-    #[props(default = 0.0)]
-    pub arrow_padding: f32,
-    #[props(default = StickyStrategy::Partial)]
-    pub sticky: StickyStrategy,
-    #[props(default = false)]
-    pub hide_when_detached: bool,
-    #[props(default = false)]
-    pub force_mount: bool,
-    #[props(default = false)]
-    pub keep_mounted: bool,
-    #[props(default)]
-    pub escape_key_down_behavior: DismissBehavior,
-    #[props(default)]
-    pub loop_focus: Option<bool>,
-    #[props(default)]
-    pub on_escape_key_down: Option<EventHandler<MenuPreventableEvent>>,
-    #[props(default)]
-    pub on_key_down: Option<EventHandler<KeyboardEvent>>,
-    #[props(default)]
-    pub child: Option<Callback<FloatingContentChildProps, Element>>,
-    #[props(extends = GlobalAttributes)]
-    pub attributes: Vec<Attribute>,
-    pub children: Element,
-}
-
-/// Floating submenu content panel anchored to [`MenuSubTrigger`] with bidirectional grace-corridor protection.
-#[component]
-pub fn MenuSubContent(props: MenuSubContentProps) -> Element {
-    let root = use_context::<MenuRootContext>();
-    let sub = use_context::<MenuSubContext>();
-    let surface = sub.surface.clone();
-
-    {
-        let resolved_id = props.id.clone().unwrap_or_else(|| sub.content_id.clone());
-        let prev_cid = surface.content_id.try_peek().ok().map(|g| g.clone());
-        let mut cid = surface.content_id;
-        sync_signal(&mut cid, resolved_id.clone());
-        if let Some(prev) = prev_cid
-            && prev != resolved_id
-        {
-            sub.parent_surface.unregister_child_subcontent(&prev);
-        }
-
-        if sub.is_open()
-            && !sub
-                .parent_surface
-                .child_subcontents
-                .try_peek()
-                .is_ok_and(|list| list.contains(&resolved_id))
-        {
-            sub.parent_surface.register_child_subcontent(resolved_id);
-        }
-
-        let mut ca_sig = surface.custom_anchor;
-        sync_signal(&mut ca_sig, props.custom_anchor.clone());
-
-        let default_side = match root.direction() {
-            Direction::Ltr => PlacementSide::Right,
-            Direction::Rtl => PlacementSide::Left,
-        };
-        let next_side = props.side.unwrap_or(default_side);
-        let next_align = props.align.unwrap_or(PlacementAlign::Start);
-        let next_side_offset = props.side_offset.unwrap_or(0.0);
-        let next_align_offset = props.align_offset.unwrap_or(0.0);
-
-        let mut side_sig = surface.side;
-        sync_signal(&mut side_sig, next_side);
-        let mut align_sig = surface.align;
-        sync_signal(&mut align_sig, next_align);
-        let mut so_sig = surface.side_offset;
-        sync_signal(&mut so_sig, next_side_offset);
-        let mut ao_sig = surface.align_offset;
-        sync_signal(&mut ao_sig, next_align_offset);
-        let mut ac_sig = surface.avoid_collisions;
-        sync_signal(&mut ac_sig, props.avoid_collisions);
-        let mut cp_sig = surface.collision_padding;
-        sync_signal(&mut cp_sig, props.collision_padding);
-        let mut ap_sig = surface.arrow_padding;
-        sync_signal(&mut ap_sig, props.arrow_padding);
-        let mut st_sig = surface.sticky;
-        sync_signal(&mut st_sig, props.sticky);
-        let mut hwd_sig = surface.hide_when_detached;
-        sync_signal(&mut hwd_sig, props.hide_when_detached);
-        let effective_loop = props.loop_focus.unwrap_or_else(|| *root.loop_focus.read());
-        let mut fm_sig = surface.force_mount;
-        sync_signal(&mut fm_sig, props.force_mount);
-        let mut km_sig = surface.keep_mounted;
-        sync_signal(&mut km_sig, props.keep_mounted);
-        let mut eb_sig = surface.escape_key_down_behavior;
-        sync_signal(&mut eb_sig, props.escape_key_down_behavior);
-        let mut lf_sig = surface.loop_focus;
-        sync_signal(&mut lf_sig, effective_loop);
-
-        let mut esc = surface.on_escape_key_down;
-        esc.set(props.on_escape_key_down);
-    }
-
-    let is_open = sub.is_open();
-    let content_id = surface.current_content_id();
-    let labelledby = Some(surface.anchor_id.read().clone());
-
-    let close_fn_sub = sub.clone();
-    let root_kb = root.using_keyboard;
-    let close_this_submenu: Rc<dyn Fn(bool)> = Rc::new(move |focus_trigger| {
-        let kb = root_kb.try_read().map(|g| *g).unwrap_or(true);
-        close_fn_sub.close_and_focus_trigger(focus_trigger, kb);
-    });
-
-    let pe_parent = sub.parent_surface.clone();
-    let on_pointer_enter = EventHandler::new(move |evt: PointerEvent| {
-        let coords = evt.data().client_coordinates();
-        pe_parent.record_pointer(coords.x, coords.y);
-        pe_parent.clear_corridor();
-    });
-
-    let pm_parent = sub.parent_surface.clone();
-    let on_pointer_move = EventHandler::new(move |evt: PointerEvent| {
-        let coords = evt.data().client_coordinates();
-        pm_parent.record_pointer(coords.x, coords.y);
-        pm_parent.clear_corridor();
-    });
-
-    let pl_sub = sub.clone();
-    let pl_content_id = content_id;
-    let on_pointer_leave = EventHandler::new(move |evt: PointerEvent| {
-        if evt.pointer_type() == "touch" || !pl_sub.is_open() {
-            return;
-        }
-        let coords = evt.data().client_coordinates();
-        let close_ctx = pl_sub.clone();
-        pl_sub.parent_surface.start_corridor(
-            ActiveCorridorSubmenu {
-                sub_id: pl_sub.sub_id.clone(),
-                trigger_id: pl_sub.surface.anchor_id.read().clone(),
-                content_id: pl_content_id.clone(),
-                side: pl_sub.surface.resolved_side(),
-                close_sub: Rc::new(move || {
-                    close_ctx.request_open(false, MenuOpenFocusTarget::None);
-                }),
-            },
-            Point2D::new(coords.x, coords.y),
-            true,
-        );
-    });
-
-    render_menu_surface(MenuSurfaceViewSpec {
-        root,
-        surface,
-        parent_surface: Some(sub.parent_surface),
-        close_this_submenu: Some(close_this_submenu),
-        is_floating: true,
-        is_open,
-        part: MenuPart::SubContent,
-        labelledby,
-        default_static_side: PlacementSide::Right,
-        hide_when_detached: props.hide_when_detached,
-        class: props.class,
-        style: props.style,
-        on_key_down: props.on_key_down,
-        on_pointer_enter: Some(on_pointer_enter),
-        on_pointer_move: Some(on_pointer_move),
-        on_pointer_leave: Some(on_pointer_leave),
-        child: MenuSurfaceChild::Floating(props.child),
-        attributes: props.attributes,
-        children: props.children,
-    })
-}
-
-#[derive(Props, Clone, PartialEq)]
-pub struct MenuSubContentStaticProps {
-    #[props(default, into)]
-    pub id: Option<String>,
-    #[props(default, into)]
-    pub class: Option<String>,
-    #[props(default, into)]
-    pub style: Option<String>,
-    #[props(default = false)]
-    pub force_mount: bool,
-    #[props(default = false)]
-    pub keep_mounted: bool,
-    #[props(default)]
-    pub escape_key_down_behavior: DismissBehavior,
-    #[props(default)]
-    pub loop_focus: Option<bool>,
-    #[props(default)]
-    pub on_escape_key_down: Option<EventHandler<MenuPreventableEvent>>,
-    #[props(default)]
-    pub on_key_down: Option<EventHandler<KeyboardEvent>>,
-    #[props(default)]
-    pub child: Option<Callback<Vec<Attribute>, Element>>,
-    #[props(extends = GlobalAttributes)]
-    pub attributes: Vec<Attribute>,
-    pub children: Element,
-}
-
-/// Inline static submenu surface retaining keyboard navigation and `role="menu"` (`3B D-6`).
-#[component]
-pub fn MenuSubContentStatic(props: MenuSubContentStaticProps) -> Element {
-    let root = use_context::<MenuRootContext>();
-    let sub = use_context::<MenuSubContext>();
-    let surface = sub.surface.clone();
-
-    {
-        let resolved_id = props.id.clone().unwrap_or_else(|| sub.content_id.clone());
-        let prev_cid = surface.content_id.try_peek().ok().map(|g| g.clone());
-        let mut cid = surface.content_id;
-        sync_signal(&mut cid, resolved_id.clone());
-        if let Some(prev) = prev_cid
-            && prev != resolved_id
-        {
-            sub.parent_surface.unregister_child_subcontent(&prev);
-        }
-
-        if sub.is_open()
-            && !sub
-                .parent_surface
-                .child_subcontents
-                .try_peek()
-                .is_ok_and(|list| list.contains(&resolved_id))
-        {
-            sub.parent_surface.register_child_subcontent(resolved_id);
-        }
-        let mut fm = surface.force_mount;
-        sync_signal(&mut fm, props.force_mount);
-        let mut km = surface.keep_mounted;
-        sync_signal(&mut km, props.keep_mounted);
-        let mut eb = surface.escape_key_down_behavior;
-        sync_signal(&mut eb, props.escape_key_down_behavior);
-        let effective_loop = props.loop_focus.unwrap_or_else(|| *root.loop_focus.read());
-        let mut lf = surface.loop_focus;
-        sync_signal(&mut lf, effective_loop);
-        let mut esc = surface.on_escape_key_down;
-        esc.set(props.on_escape_key_down);
-    }
-
-    let is_open = sub.is_open();
-    let labelledby = Some(surface.anchor_id.read().clone());
-
-    let close_fn_sub = sub.clone();
-    let root_kb = root.using_keyboard;
-    let close_this_submenu: Rc<dyn Fn(bool)> = Rc::new(move |focus_trigger| {
-        let kb = root_kb.try_read().map(|g| *g).unwrap_or(true);
-        close_fn_sub.close_and_focus_trigger(focus_trigger, kb);
-    });
-
-    render_menu_surface(MenuSurfaceViewSpec {
-        root,
-        surface,
-        parent_surface: Some(sub.parent_surface),
-        close_this_submenu: Some(close_this_submenu),
-        is_floating: false,
-        is_open,
-        part: MenuPart::SubContentStatic,
-        labelledby,
-        default_static_side: PlacementSide::Right,
-        hide_when_detached: false,
-        class: props.class,
-        style: props.style,
-        on_key_down: props.on_key_down,
-        on_pointer_enter: None,
-        on_pointer_move: None,
-        on_pointer_leave: None,
-        child: MenuSurfaceChild::Static(props.child),
-        attributes: props.attributes,
-        children: props.children,
-    })
 }

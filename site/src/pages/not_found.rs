@@ -16,7 +16,7 @@ pub fn NotFound(segments: Vec<String>) -> Element {
         PageHead {
             title: "404 — Page Not Found — Monoxus".to_string(),
             description: format!("No documentation or component route exists at {path}."),
-            robots: Some("noindex, follow".to_string()),
+            robots: "noindex, follow".to_string(),
         }
         div {
             class: "min-h-screen bg-background text-foreground",
@@ -52,7 +52,7 @@ pub fn NotFound(segments: Vec<String>) -> Element {
                 }
             }
             // Workaround for dioxus 0.8.0-alpha.3 markerless hydration anchor bug.
-            {()}
+            {}
         }
     }
 }

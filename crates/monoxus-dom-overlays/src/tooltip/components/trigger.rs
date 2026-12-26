@@ -13,7 +13,10 @@ use monoxus_dom_foundation::foundation::{
     overlay::{AnyTooltipHandle, OverlayPayload, TooltipHandleProp, use_overlay_handle_version},
     shared::use_stable_id,
 };
-use crate::tooltip::{components::TooltipRootContext, runtime::FloatingTooltipRootContext};
+use crate::tooltip::{
+    components::TooltipRootContext,
+    runtime::{FloatingTooltipRootContext, lookup_detached_tooltip_runtime},
+};
 
 #[derive(Props, Clone, PartialEq)]
 pub struct TooltipTriggerProps {
@@ -25,6 +28,12 @@ pub struct TooltipTriggerProps {
     pub style: Option<String>,
     #[props(default = false)]
     pub disabled: bool,
+    #[props(default)]
+    pub delay: Option<u64>,
+    #[props(default)]
+    pub close_delay: Option<u64>,
+    #[props(default)]
+    pub close_on_click: Option<bool>,
     #[props(default, into)]
     pub handle: TooltipHandleProp,
     #[props(default)]
@@ -63,29 +72,39 @@ pub fn TooltipTrigger(props: TooltipTriggerProps) -> Element {
     if props.handle.is_none() {
         let fctx = floating_ctx
             .expect("TooltipTrigger must be rendered inside TooltipRoot or given a `handle` prop");
-        if let Some(ref custom_id) = props.id {
-            if registered_id_cell.borrow().as_deref() != Some(custom_id.as_str()) {
-                if let Some(prev) = registered_id_cell.borrow().as_deref() {
-                    fctx.unregister_trigger_id(prev);
-                }
-                fctx.register_trigger_id(custom_id.clone());
-                *registered_id_cell.borrow_mut() = Some(custom_id.clone());
+        let rt = runtime
+            .as_ref()
+            .expect("TooltipTrigger must be rendered inside TooltipRoot or given a `handle` prop");
+        if registered_id_cell.borrow().as_deref() != Some(trigger_id.as_str()) {
+            if let Some(prev) = registered_id_cell.borrow().as_deref() {
+                rt.unregister_inline_trigger(prev);
+                fctx.unregister_trigger_id(prev);
             }
-        } else if let Some(prev) = registered_id_cell.borrow_mut().take() {
+            rt.register_inline_trigger(trigger_id.clone());
+            if props.id.is_some() {
+                fctx.register_trigger_id(trigger_id.clone());
+            }
+            *registered_id_cell.borrow_mut() = Some(trigger_id.clone());
+        }
+    } else if let Some(prev) = registered_id_cell.borrow_mut().take() {
+        if let Some(ref rt) = runtime {
+            rt.unregister_inline_trigger(&prev);
+        }
+        if let Some(fctx) = floating_ctx {
             fctx.unregister_trigger_id(&prev);
         }
-    } else if let Some(prev) = registered_id_cell.borrow_mut().take()
-        && let Some(fctx) = floating_ctx
-    {
-        fctx.unregister_trigger_id(&prev);
     }
 
     let cleanup_id_cell = Rc::clone(&registered_id_cell);
+    let cleanup_runtime = runtime.clone();
     use_drop(move || {
-        if let Some(id) = cleanup_id_cell.borrow_mut().take()
-            && let Some(fctx) = floating_ctx
-        {
-            fctx.unregister_trigger_id(&id);
+        if let Some(id) = cleanup_id_cell.borrow_mut().take() {
+            if let Some(rt) = cleanup_runtime {
+                rt.unregister_inline_trigger(&id);
+            }
+            if let Some(fctx) = floating_ctx {
+                fctx.unregister_trigger_id(&id);
+            }
         }
     });
 
@@ -138,107 +157,147 @@ pub fn TooltipTrigger(props: TooltipTriggerProps) -> Element {
         }
     }));
 
-    let (aria_describedby, data_state) = if let Some(any_handle) = props.handle.as_any() {
-        let opened_by_this = any_handle.is_opened_by_trigger(&trigger_id);
-        let describedby = if opened_by_this {
-            inline_trigger
-                .as_ref()
-                .and_then(|t| t.aria_describedby().map(str::to_owned))
+    let (aria_describedby, is_trigger_open, root_disabled) =
+        if let Some(any_handle) = props.handle.as_any() {
+            let detached_rt = lookup_detached_tooltip_runtime(any_handle);
+            let opened_by_this = any_handle.is_opened_by_trigger(&trigger_id);
+            let describedby = if opened_by_this {
+                detached_rt
+                    .as_ref()
+                    .filter(|rt| !rt.is_content_hidden())
+                    .map(|rt| rt.effective_content_id())
+                    .or_else(|| {
+                        inline_trigger
+                            .as_ref()
+                            .and_then(|t| t.aria_describedby().map(str::to_owned))
+                    })
+            } else {
+                None
+            };
+            let rt_disabled = detached_rt.as_ref().is_some_and(|rt| rt.is_disabled());
+            (describedby, opened_by_this, rt_disabled)
         } else {
-            None
+            let rt = runtime
+                .as_ref()
+                .expect("TooltipTrigger requires TooltipRootContext when `handle` is not provided");
+            let active = rt.is_trigger_active(&trigger_id);
+            let describedby = if active {
+                inline_trigger
+                    .as_ref()
+                    .and_then(|t| t.aria_describedby().map(str::to_owned))
+            } else {
+                None
+            };
+            (describedby, active, rt.is_disabled())
         };
-        (describedby, if opened_by_this { "open" } else { "closed" })
-    } else {
-        let trigger = inline_trigger
-            .as_ref()
-            .expect("TooltipTrigger requires TooltipRootContext when `handle` is not provided");
-        (
-            trigger.aria_describedby().map(str::to_owned),
-            trigger.data_state().as_str(),
-        )
-    };
+    let data_state = if is_trigger_open { "open" } else { "closed" };
 
     let disabled = props.disabled;
+    let trigger_disabled = props.disabled || root_disabled;
+    let delay = props.delay;
+    let close_delay = props.close_delay;
+    let close_on_click = props.close_on_click;
+
     let handle_for_mount = props.handle.as_any().cloned();
     let tid_for_mount = trigger_id.clone();
     let mounted_slot_cb = Rc::clone(&mounted_slot);
-    let mut inline_mount = if props.handle.is_none() {
-        runtime.as_ref().map(|rt| rt.mount_trigger())
+    let inline_rt_mount = if props.handle.is_none() {
+        runtime.clone()
     } else {
         None
     };
 
     let handle_for_pd = props.handle.as_any().cloned();
     let tid_for_pd = trigger_id.clone();
-    let mut inline_pointer_down = if props.handle.is_none() {
-        runtime.as_ref().map(|rt| rt.trigger_pointer_down())
+    let inline_rt_pd = if props.handle.is_none() {
+        runtime.clone()
     } else {
         None
     };
 
-    let mut inline_pointer_cancel = if props.handle.is_none() {
-        runtime.as_ref().map(|rt| rt.trigger_pointer_cancel())
+    let handle_for_pc = props.handle.as_any().cloned();
+    let inline_rt_pc = if props.handle.is_none() {
+        runtime.clone()
     } else {
         None
     };
 
     let handle_for_enter = props.handle.as_any().cloned();
     let tid_for_enter = trigger_id.clone();
-    let mut inline_mouse_enter = if props.handle.is_none() {
-        runtime.as_ref().map(|rt| rt.trigger_pointer_enter())
+    let inline_rt_enter = if props.handle.is_none() {
+        runtime.clone()
     } else {
         None
     };
 
     let handle_for_leave = props.handle.as_any().cloned();
     let tid_for_leave = trigger_id.clone();
-    let mut inline_mouse_leave = if props.handle.is_none() {
-        runtime.as_ref().map(|rt| rt.trigger_pointer_leave())
+    let inline_rt_leave = if props.handle.is_none() {
+        runtime.clone()
+    } else {
+        None
+    };
+
+    let handle_for_move = props.handle.as_any().cloned();
+    let inline_rt_move = if props.handle.is_none() {
+        runtime.clone()
     } else {
         None
     };
 
     let handle_for_focus = props.handle.as_any().cloned();
     let tid_for_focus = trigger_id.clone();
-    let mut inline_focus = if props.handle.is_none() {
-        runtime.as_ref().map(|rt| rt.trigger_focus())
+    let inline_rt_focus = if props.handle.is_none() {
+        runtime.clone()
     } else {
         None
     };
 
     let handle_for_blur = props.handle.as_any().cloned();
     let tid_for_blur = trigger_id.clone();
-    let mut inline_blur = if props.handle.is_none() {
-        runtime.as_ref().map(|rt| rt.trigger_blur())
+    let inline_rt_blur = if props.handle.is_none() {
+        runtime.clone()
     } else {
         None
     };
 
     let handle_for_click = props.handle.as_any().cloned();
     let tid_for_click = trigger_id.clone();
-    let mut inline_click = if props.handle.is_none() {
-        runtime.as_ref().map(|rt| rt.trigger_click())
+    let inline_rt_click = if props.handle.is_none() {
+        runtime.clone()
     } else {
         None
     };
 
     let handle_for_keydown = props.handle.as_any().cloned();
     let tid_for_keydown = trigger_id.clone();
-    let mut inline_key_down = if props.handle.is_none() {
-        runtime.as_ref().map(|rt| rt.escape_keydown())
+    let inline_rt_keydown = if props.handle.is_none() {
+        runtime.clone()
     } else {
         None
     };
 
-    let mut base = Vec::with_capacity(15);
+    let mut base = Vec::with_capacity(22);
     base.push(Attribute::new("id", trigger_id, None, false));
     base.push(Attribute::new("type", "button", None, false));
+    // HTML `disabled` and `data-disabled` are keyed strictly on `props.disabled`
+    // so toggling `TooltipRoot.disabled` never disables the trigger button itself.
     if props.disabled {
         base.push(Attribute::new("disabled", true, None, false));
     }
     push_attr_opt(&mut base, "aria-describedby", aria_describedby);
     base.push(Attribute::new("data-state", data_state, None, false));
+    push_bool_data_attr(&mut base, "data-open", is_trigger_open);
+    push_bool_data_attr(&mut base, "data-closed", !is_trigger_open);
+    push_bool_data_attr(&mut base, "data-popup-open", is_trigger_open);
     push_bool_data_attr(&mut base, "data-disabled", props.disabled);
+    push_bool_data_attr(&mut base, "data-trigger-disabled", trigger_disabled);
+    base.push(Attribute::new(
+        "data-monoxus-tooltip-trigger",
+        "",
+        None,
+        false,
+    ));
     base.push(Attribute::new(
         "onmounted",
         AttributeValue::Listener(
@@ -248,8 +307,8 @@ pub fn TooltipTrigger(props: TooltipTriggerProps) -> Element {
                 *mounted_slot_cb.borrow_mut() = Some(data.clone());
                 if let Some(ref h) = handle_for_mount {
                     h.update_trigger_mounted(&tid_for_mount, Some(data));
-                } else if let Some(ref mut cb) = inline_mount {
-                    cb(mounted_evt);
+                } else if let Some(ref rt) = inline_rt_mount {
+                    rt.capture_inline_trigger(&tid_for_mount, data);
                 }
             })
             .erase(),
@@ -261,12 +320,16 @@ pub fn TooltipTrigger(props: TooltipTriggerProps) -> Element {
         "onpointerdown",
         AttributeValue::Listener(
             ListenerCallback::<PlatformEventData>::new(move |evt: Event<PlatformEventData>| {
+                let ptr_evt = evt.map(|d| PointerData::from(d));
                 if let Some(ref h) = handle_for_pd {
-                    if h.is_opened_by_trigger(&tid_for_pd) {
+                    if let Some(rt) = lookup_detached_tooltip_runtime(h) {
+                        rt.handle_trigger_pointer_down(close_on_click, &ptr_evt);
+                    } else if close_on_click.unwrap_or(true) && h.is_opened_by_trigger(&tid_for_pd)
+                    {
                         h.close();
                     }
-                } else if let Some(ref mut cb) = inline_pointer_down {
-                    cb(evt.map(|d| PointerData::from(d)));
+                } else if let Some(ref rt) = inline_rt_pd {
+                    rt.handle_trigger_pointer_down(close_on_click, &ptr_evt);
                 }
             })
             .erase(),
@@ -277,9 +340,13 @@ pub fn TooltipTrigger(props: TooltipTriggerProps) -> Element {
     base.push(Attribute::new(
         "onpointercancel",
         AttributeValue::Listener(
-            ListenerCallback::<PlatformEventData>::new(move |evt: Event<PlatformEventData>| {
-                if let Some(ref mut cb) = inline_pointer_cancel {
-                    cb(evt.map(|d| PointerData::from(d)));
+            ListenerCallback::<PlatformEventData>::new(move |_evt: Event<PlatformEventData>| {
+                if let Some(ref h) = handle_for_pc {
+                    if let Some(rt) = lookup_detached_tooltip_runtime(h) {
+                        rt.handle_trigger_pointer_cancel();
+                    }
+                } else if let Some(ref rt) = inline_rt_pc {
+                    rt.handle_trigger_pointer_cancel();
                 }
             })
             .erase(),
@@ -288,16 +355,32 @@ pub fn TooltipTrigger(props: TooltipTriggerProps) -> Element {
         false,
     ));
     base.push(Attribute::new(
-        "onmouseenter",
+        "onpointerenter",
         AttributeValue::Listener(
             ListenerCallback::<PlatformEventData>::new(move |evt: Event<PlatformEventData>| {
-                if disabled {
-                    return;
-                }
+                let ptr_evt = evt.map(|d| PointerData::from(d));
                 if let Some(ref h) = handle_for_enter {
-                    h.activate_trigger(&tid_for_enter, true);
-                } else if let Some(ref mut cb) = inline_mouse_enter {
-                    cb(evt.map(|d| MouseData::from(d)));
+                    if let Some(rt) = lookup_detached_tooltip_runtime(h) {
+                        rt.handle_trigger_pointer_enter(
+                            Some(&tid_for_enter),
+                            Some(h),
+                            disabled,
+                            delay,
+                            close_delay,
+                            &ptr_evt,
+                        );
+                    } else if !disabled && ptr_evt.pointer_type() != "touch" {
+                        h.activate_trigger(&tid_for_enter, true);
+                    }
+                } else if let Some(ref rt) = inline_rt_enter {
+                    rt.handle_trigger_pointer_enter(
+                        Some(&tid_for_enter),
+                        None,
+                        disabled,
+                        delay,
+                        close_delay,
+                        &ptr_evt,
+                    );
                 }
             })
             .erase(),
@@ -306,15 +389,39 @@ pub fn TooltipTrigger(props: TooltipTriggerProps) -> Element {
         false,
     ));
     base.push(Attribute::new(
-        "onmouseleave",
+        "onpointerleave",
         AttributeValue::Listener(
             ListenerCallback::<PlatformEventData>::new(move |evt: Event<PlatformEventData>| {
+                let ptr_evt = evt.map(|d| PointerData::from(d));
                 if let Some(ref h) = handle_for_leave {
-                    if h.is_opened_by_trigger(&tid_for_leave) {
+                    if let Some(rt) = lookup_detached_tooltip_runtime(h) {
+                        rt.handle_trigger_pointer_leave(disabled, close_delay, &ptr_evt);
+                    } else if !disabled
+                        && ptr_evt.pointer_type() != "touch"
+                        && h.is_opened_by_trigger(&tid_for_leave)
+                    {
                         h.close();
                     }
-                } else if let Some(ref mut cb) = inline_mouse_leave {
-                    cb(evt.map(|d| MouseData::from(d)));
+                } else if let Some(ref rt) = inline_rt_leave {
+                    rt.handle_trigger_pointer_leave(disabled, close_delay, &ptr_evt);
+                }
+            })
+            .erase(),
+        ),
+        None,
+        false,
+    ));
+    base.push(Attribute::new(
+        "onpointermove",
+        AttributeValue::Listener(
+            ListenerCallback::<PlatformEventData>::new(move |evt: Event<PlatformEventData>| {
+                let ptr_evt = evt.map(|d| PointerData::from(d));
+                if let Some(ref h) = handle_for_move {
+                    if let Some(rt) = lookup_detached_tooltip_runtime(h) {
+                        rt.handle_trigger_pointer_move(&ptr_evt);
+                    }
+                } else if let Some(ref rt) = inline_rt_move {
+                    rt.handle_trigger_pointer_move(&ptr_evt);
                 }
             })
             .erase(),
@@ -325,14 +432,27 @@ pub fn TooltipTrigger(props: TooltipTriggerProps) -> Element {
     base.push(Attribute::new(
         "onfocus",
         AttributeValue::Listener(
-            ListenerCallback::<PlatformEventData>::new(move |evt: Event<PlatformEventData>| {
-                if disabled {
-                    return;
-                }
+            ListenerCallback::<PlatformEventData>::new(move |_evt: Event<PlatformEventData>| {
                 if let Some(ref h) = handle_for_focus {
-                    h.activate_trigger(&tid_for_focus, true);
-                } else if let Some(ref mut cb) = inline_focus {
-                    cb(evt.map(|d| FocusData::from(d)));
+                    if let Some(rt) = lookup_detached_tooltip_runtime(h) {
+                        rt.handle_trigger_focus(
+                            Some(&tid_for_focus),
+                            Some(h),
+                            disabled,
+                            delay,
+                            close_delay,
+                        );
+                    } else if !disabled {
+                        h.activate_trigger(&tid_for_focus, true);
+                    }
+                } else if let Some(ref rt) = inline_rt_focus {
+                    rt.handle_trigger_focus(
+                        Some(&tid_for_focus),
+                        None,
+                        disabled,
+                        delay,
+                        close_delay,
+                    );
                 }
             })
             .erase(),
@@ -343,13 +463,15 @@ pub fn TooltipTrigger(props: TooltipTriggerProps) -> Element {
     base.push(Attribute::new(
         "onblur",
         AttributeValue::Listener(
-            ListenerCallback::<PlatformEventData>::new(move |evt: Event<PlatformEventData>| {
+            ListenerCallback::<PlatformEventData>::new(move |_evt: Event<PlatformEventData>| {
                 if let Some(ref h) = handle_for_blur {
-                    if h.is_opened_by_trigger(&tid_for_blur) {
+                    if let Some(rt) = lookup_detached_tooltip_runtime(h) {
+                        rt.handle_trigger_blur(close_delay);
+                    } else if h.is_opened_by_trigger(&tid_for_blur) {
                         h.close();
                     }
-                } else if let Some(ref mut cb) = inline_blur {
-                    cb(evt.map(|d| FocusData::from(d)));
+                } else if let Some(ref rt) = inline_rt_blur {
+                    rt.handle_trigger_blur(close_delay);
                 }
             })
             .erase(),
@@ -360,13 +482,17 @@ pub fn TooltipTrigger(props: TooltipTriggerProps) -> Element {
     base.push(Attribute::new(
         "onclick",
         AttributeValue::Listener(
-            ListenerCallback::<PlatformEventData>::new(move |evt: Event<PlatformEventData>| {
+            ListenerCallback::<PlatformEventData>::new(move |_evt: Event<PlatformEventData>| {
                 if let Some(ref h) = handle_for_click {
-                    if h.is_opened_by_trigger(&tid_for_click) {
+                    if let Some(rt) = lookup_detached_tooltip_runtime(h) {
+                        rt.handle_trigger_click(close_on_click);
+                    } else if close_on_click.unwrap_or(true)
+                        && h.is_opened_by_trigger(&tid_for_click)
+                    {
                         h.close();
                     }
-                } else if let Some(ref mut cb) = inline_click {
-                    cb(evt.map(|d| MouseData::from(d)));
+                } else if let Some(ref rt) = inline_rt_click {
+                    rt.handle_trigger_click(close_on_click);
                 }
             })
             .erase(),
@@ -380,11 +506,15 @@ pub fn TooltipTrigger(props: TooltipTriggerProps) -> Element {
             ListenerCallback::<PlatformEventData>::new(move |evt: Event<PlatformEventData>| {
                 let kb_evt = evt.map(|d| KeyboardData::from(d));
                 if let Some(ref h) = handle_for_keydown {
-                    if is_escape_key(&kb_evt.key()) && h.is_opened_by_trigger(&tid_for_keydown) {
+                    if let Some(rt) = lookup_detached_tooltip_runtime(h) {
+                        rt.handle_escape_keydown(&kb_evt);
+                    } else if is_escape_key(&kb_evt.key())
+                        && h.is_opened_by_trigger(&tid_for_keydown)
+                    {
                         h.close();
                     }
-                } else if let Some(ref mut cb) = inline_key_down {
-                    cb(kb_evt);
+                } else if let Some(ref rt) = inline_rt_keydown {
+                    rt.handle_escape_keydown(&kb_evt);
                 }
             })
             .erase(),

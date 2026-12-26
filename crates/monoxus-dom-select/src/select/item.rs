@@ -1,15 +1,18 @@
 use dioxus::html::input_data::MouseButton;
 use dioxus::prelude::*;
+use monoxus_core::field::try_use_field_context;
 
 use monoxus_dom_foundation::foundation::{
+    browser::focus_element_by_id,
     compose::{
         collect_user_attrs, merge_props, push_attr_opt, push_bool_data_attr, push_event_handler,
     },
-    shared::use_stable_id,
+    shared::{Orientation, use_stable_id},
     state::sync_signal,
 };
 
 use super::{
+    attrs::{SelectGroupLabelAttributes, SelectTriggerLabelAttributes},
     registry::SelectItemRegistration,
     types::{SelectContext, SelectGroupContext, SelectItemContext},
 };
@@ -76,7 +79,7 @@ pub fn SelectGroup(props: SelectGroupProps) -> Element {
 }
 
 #[derive(Clone, PartialEq, Props)]
-pub struct SelectLabelProps {
+pub struct SelectGroupLabelProps {
     #[props(default, into)]
     pub id: Option<String>,
     #[props(default, into)]
@@ -90,9 +93,10 @@ pub struct SelectLabelProps {
     pub children: Element,
 }
 
+/// Accessible label for an option group inside [`SelectGroup`].
 #[component]
-pub fn SelectLabel(props: SelectLabelProps) -> Element {
-    let SelectLabelProps {
+pub fn SelectGroupLabel(props: SelectGroupLabelProps) -> Element {
+    let SelectGroupLabelProps {
         id,
         class,
         style,
@@ -103,12 +107,14 @@ pub fn SelectLabel(props: SelectLabelProps) -> Element {
     let group = try_use_context::<SelectGroupContext>();
     let fallback_id = use_stable_id(None);
 
-    let resolved_id = id.unwrap_or_else(|| {
-        group
-            .as_ref()
-            .map(|g| g.default_label_id.clone())
-            .unwrap_or_else(|| fallback_id.into_owned())
-    });
+    let resolved_id = id
+        .filter(|s| !s.trim().is_empty())
+        .unwrap_or_else(|| {
+            group
+                .as_ref()
+                .map(|g| g.default_label_id.clone())
+                .unwrap_or_else(|| fallback_id.into_owned())
+        });
 
     if let Some(group_ctx) = group.as_ref() {
         let mut lid = group_ctx.label_id;
@@ -134,7 +140,152 @@ pub fn SelectLabel(props: SelectLabelProps) -> Element {
         }
     });
 
-    let base = vec![Attribute::new("id", resolved_id, None, false)];
+    let attrs = SelectGroupLabelAttributes::new(resolved_id);
+    let base = vec![
+        Attribute::new("id", attrs.id().to_owned(), None, false),
+        Attribute::new("role", attrs.role(), None, false),
+        Attribute::new("aria-hidden", attrs.aria_hidden(), None, false),
+    ];
+    let user = collect_user_attrs(class, style, attributes);
+    let merged = merge_props(base, user);
+
+    if let Some(child) = child {
+        return child.call(merged);
+    }
+
+    rsx! {
+        div {
+            ..merged,
+            {children}
+        }
+    }
+}
+
+#[derive(Clone, PartialEq, Props)]
+pub struct SelectLabelProps {
+    #[props(default, into)]
+    pub id: Option<String>,
+    #[props(default, into)]
+    pub class: Option<String>,
+    #[props(default, into)]
+    pub style: Option<String>,
+    #[props(default)]
+    pub child: Option<Callback<Vec<Attribute>, Element>>,
+    #[props(extends = GlobalAttributes)]
+    pub attributes: Vec<Attribute>,
+    pub children: Element,
+}
+
+#[component]
+pub fn SelectLabel(props: SelectLabelProps) -> Element {
+    let SelectLabelProps {
+        id,
+        class,
+        style,
+        child,
+        attributes,
+        children,
+    } = props;
+    let group = try_use_context::<SelectGroupContext>();
+    let select_ctx = try_use_context::<SelectContext>();
+    let field_ctx = try_use_field_context();
+    let fallback_id = use_stable_id(None);
+
+    let resolved_id = id
+        .filter(|s| !s.trim().is_empty())
+        .unwrap_or_else(|| {
+            if let Some(ref g) = group {
+                g.default_label_id.clone()
+            } else if let Some(ref s) = select_ctx {
+                s.runtime.relationships().trigger_label_id()
+            } else {
+                fallback_id.into_owned()
+            }
+        });
+
+    if let Some(group_ctx) = group.as_ref() {
+        let mut lid = group_ctx.label_id;
+        if lid
+            .try_peek()
+            .is_ok_and(|cur| cur.as_deref() != Some(resolved_id.as_str()))
+        {
+            let _ = lid.try_write().map(|mut w| *w = Some(resolved_id.clone()));
+        }
+    } else if let Some(ref s_ctx) = select_ctx {
+        s_ctx.runtime.register_trigger_label(resolved_id.clone());
+    }
+
+    let cleanup_group = group.clone();
+    let cleanup_select = select_ctx.clone();
+    let cleanup_id = resolved_id.clone();
+    dioxus::core::use_drop(move || {
+        if let Some(g) = cleanup_group {
+            let mut lid = g.label_id;
+            if lid
+                .try_peek()
+                .is_ok_and(|cur| cur.as_deref() == Some(cleanup_id.as_str()))
+            {
+                let _ = lid.try_write().map(|mut w| *w = None);
+            }
+        } else if let Some(s_ctx) = cleanup_select {
+            s_ctx.runtime.unregister_trigger_label(&cleanup_id);
+        }
+    });
+
+    if group.is_some() {
+        let base = vec![Attribute::new("id", resolved_id, None, false)];
+        let user = collect_user_attrs(class, style, attributes);
+        let merged = merge_props(base, user);
+
+        if let Some(child) = child {
+            return child.call(merged);
+        }
+
+        return rsx! {
+            div {
+                ..merged,
+                {children}
+            }
+        };
+    }
+
+    let is_disabled = select_ctx
+        .as_ref()
+        .is_some_and(|s| s.runtime.is_disabled())
+        || field_ctx.is_some_and(|f| f.is_disabled());
+    let is_invalid = select_ctx
+        .as_ref()
+        .is_some_and(|s| s.runtime.is_invalid())
+        || field_ctx.is_some_and(|f| f.is_invalid());
+    let is_required = select_ctx
+        .as_ref()
+        .is_some_and(|s| s.runtime.select().is_required())
+        || field_ctx.is_some_and(|f| f.is_required());
+    let is_read_only = select_ctx
+        .as_ref()
+        .is_some_and(|s| s.runtime.is_read_only())
+        || field_ctx.is_some_and(|f| f.is_read_only());
+
+    let attrs = SelectTriggerLabelAttributes::new(resolved_id, is_disabled);
+    let mut base = Vec::with_capacity(6);
+    base.push(Attribute::new("id", attrs.id().to_owned(), None, false));
+    push_attr_opt(&mut base, "data-disabled", attrs.data_disabled());
+    push_bool_data_attr(&mut base, "data-invalid", is_invalid);
+    push_bool_data_attr(&mut base, "data-required", is_required);
+    push_bool_data_attr(&mut base, "data-readonly", is_read_only);
+    if let Some(s_ctx) = select_ctx {
+        push_event_handler(
+            &mut base,
+            "onclick",
+            Some(EventHandler::new(move |_evt: MouseEvent| {
+                if !s_ctx.runtime.is_disabled() {
+                    let trigger_id = s_ctx.runtime.current_trigger_id();
+                    focus_element_by_id(&trigger_id);
+                }
+            })),
+        );
+    }
+
     let user = collect_user_attrs(class, style, attributes);
     let merged = merge_props(base, user);
 
@@ -156,6 +307,8 @@ pub struct SelectItemProps {
     pub id: Option<String>,
     #[props(into)]
     pub value: String,
+    #[props(default, into)]
+    pub label: Option<String>,
     #[props(default, into)]
     pub text: Option<String>,
     #[props(default = false)]
@@ -180,6 +333,7 @@ pub fn SelectItem(props: SelectItemProps) -> Element {
     let SelectItemProps {
         id,
         value,
+        label,
         text,
         disabled,
         class,
@@ -191,7 +345,8 @@ pub fn SelectItem(props: SelectItemProps) -> Element {
         children,
     } = props;
     let ctx = use_context::<SelectContext>();
-    let text_val = text.clone().unwrap_or_else(|| value.clone());
+    let resolved_label = label.or(text);
+    let text_val = resolved_label.clone().unwrap_or_else(|| value.clone());
     let item_id = id.unwrap_or_else(|| ctx.runtime.relationships().item_id(&value));
 
     // Register item
@@ -253,10 +408,12 @@ pub fn SelectItem(props: SelectItemProps) -> Element {
         }
     }));
 
-    let label_str = text.unwrap_or_else(|| value.clone());
+    let label_str = resolved_label.unwrap_or_else(|| value.clone());
     let role_str = attrs.role();
     let aria_disabled = attrs.aria_disabled();
     let data_disabled = attrs.data_disabled();
+    let data_highlighted = attrs.data_highlighted();
+    let data_selected = attrs.data_selected_attr();
 
     let mut base = Vec::with_capacity(14);
     base.push(Attribute::new("id", item_id, None, false));
@@ -274,21 +431,11 @@ pub fn SelectItem(props: SelectItemProps) -> Element {
         None,
         false,
     ));
-    base.push(Attribute::new(
-        "data-highlighted",
-        if is_hl { "true" } else { "false" },
-        None,
-        false,
-    ));
+    push_attr_opt(&mut base, "data-highlighted", data_highlighted);
     push_attr_opt(&mut base, "data-disabled", data_disabled);
     base.push(Attribute::new("data-value", value.clone(), None, false));
     base.push(Attribute::new("data-label", label_str, None, false));
-    base.push(Attribute::new(
-        "data-selected",
-        if is_sel { "true" } else { "false" },
-        None,
-        false,
-    ));
+    push_attr_opt(&mut base, "data-selected", data_selected);
 
     let mut item_pointer_type = use_hook(|| CopyValue::new(String::from("touch")));
     if !ctx.runtime.is_open()
@@ -442,6 +589,9 @@ pub fn SelectItem(props: SelectItemProps) -> Element {
             let v = value.clone();
             let mut pointer_type_slot = item_pointer_type;
             move |evt: PointerEvent| {
+                if !runtime.is_open() {
+                    return;
+                }
                 let pt = evt.pointer_type();
                 let is_touch = pt == "touch";
                 let _ = pointer_type_slot.try_write().map(|mut w| *w = pt);
@@ -451,7 +601,7 @@ pub fn SelectItem(props: SelectItemProps) -> Element {
                 let coords = evt.client_coordinates();
                 runtime.record_trigger_drag_pos(coords.x, coords.y);
                 runtime.clear_initial_highlight_pending();
-                if is_dis {
+                if is_dis || !runtime.highlight_item_on_hover() {
                     return;
                 }
                 runtime.set_highlighted_with_scroll(Some(v.clone()), false);
@@ -535,6 +685,8 @@ pub struct SelectItemIndicatorProps {
     pub style: Option<String>,
     #[props(default = false)]
     pub force_mount: bool,
+    #[props(default = false)]
+    pub keep_mounted: bool,
     #[props(default)]
     pub child: Option<Callback<Vec<Attribute>, Element>>,
     #[props(extends = GlobalAttributes)]
@@ -550,20 +702,23 @@ pub fn SelectItemIndicator(props: SelectItemIndicatorProps) -> Element {
         class,
         style,
         force_mount,
+        keep_mounted,
         child,
         attributes,
         children,
     } = props;
+    let select_ctx = try_use_context::<SelectContext>();
     let item_ctx = try_use_context::<SelectItemContext>();
     let (is_selected, is_disabled) = item_ctx
         .map(|ctx| (*ctx.selected.read(), *ctx.disabled.read()))
         .unwrap_or((false, false));
 
-    if !is_selected && !force_mount {
+    if !is_selected && !force_mount && !keep_mounted {
         return rsx! {};
     }
 
-    let mut base = Vec::with_capacity(4);
+    let is_hidden = !is_selected && !force_mount && keep_mounted;
+    let mut base = Vec::with_capacity(8);
     push_attr_opt(&mut base, "id", id);
     base.push(Attribute::new("aria-hidden", "true", None, false));
     base.push(Attribute::new(
@@ -572,7 +727,21 @@ pub fn SelectItemIndicator(props: SelectItemIndicatorProps) -> Element {
         None,
         false,
     ));
+    push_attr_opt(&mut base, "data-selected", is_selected.then_some("true"));
     push_bool_data_attr(&mut base, "data-disabled", is_disabled);
+    push_attr_opt(
+        &mut base,
+        "data-starting-style",
+        select_ctx.as_ref().and_then(|c| c.runtime.data_starting_style()),
+    );
+    push_attr_opt(
+        &mut base,
+        "data-ending-style",
+        select_ctx.as_ref().and_then(|c| c.runtime.data_ending_style()),
+    );
+    if is_hidden {
+        base.push(Attribute::new("hidden", true, None, false));
+    }
 
     let user = collect_user_attrs(class, style, attributes);
     let merged = merge_props(base, user);
@@ -602,6 +771,8 @@ pub fn SelectItemIndicator(props: SelectItemIndicatorProps) -> Element {
 pub struct SelectSeparatorProps {
     #[props(default, into)]
     pub id: Option<String>,
+    #[props(default)]
+    pub orientation: Option<Orientation>,
     #[props(default, into)]
     pub class: Option<String>,
     #[props(default, into)]
@@ -616,17 +787,28 @@ pub struct SelectSeparatorProps {
 pub fn SelectSeparator(props: SelectSeparatorProps) -> Element {
     let SelectSeparatorProps {
         id,
+        orientation,
         class,
         style,
         child,
         attributes,
     } = props;
-    let mut base = Vec::with_capacity(4);
+    let orientation_str = match orientation.unwrap_or(Orientation::Horizontal) {
+        Orientation::Vertical => "vertical",
+        Orientation::Horizontal | Orientation::Both => "horizontal",
+    };
+    let mut base = Vec::with_capacity(5);
     push_attr_opt(&mut base, "id", id);
     base.push(Attribute::new("role", "separator", None, false));
     base.push(Attribute::new(
         "aria-orientation",
-        "horizontal",
+        orientation_str,
+        None,
+        false,
+    ));
+    base.push(Attribute::new(
+        "data-orientation",
+        orientation_str,
         None,
         false,
     ));

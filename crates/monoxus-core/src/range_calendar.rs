@@ -1,23 +1,42 @@
-use std::ops::{Deref, DerefMut};
+use std::{
+    borrow::Cow,
+    ops::{Deref, DerefMut},
+};
 
 use dioxus::prelude::*;
 use ui_sdk::kernel::{ChangeContext, ChangeEvent, ChangeReason, ChangeSource};
 
 use crate::{
-    calendar::CalendarBaseRuntime,
+    calendar::{
+        CalendarBaseRuntime, CalendarSharedContext, use_calendar_base_runtime_with_host,
+        use_today_context,
+    },
     foundation::{
         agent_dispatch::{cancel_current_agent_action, current_change_context},
-        state::ControllableSignal,
+        config::use_locale_context,
+        shared::{Direction, ScopeHandle, use_direction_context, use_stable_id},
+        state::{
+            ControllableConfig, ControllableSignal, sync_signal,
+            use_controllable_signal_config_with_host,
+        },
     },
+    host::HostHandle,
+};
+pub use ui_sdk::foundation::date_time::{
+    fast_are_intermediate_days_valid, fast_has_disabled_dates_in_range,
 };
 use ui_sdk::{
-    calendar::{attrs::CalendarRootAttrs, types::CalendarSelectOption},
+    calendar::{
+        attrs::CalendarRootAttrs,
+        types::{CalendarKind, CalendarSelectOption},
+    },
     foundation::date_time::{
-        CalendarConfig, CalendarDate, CalendarMonth, CalendarNavKey, DateRange, MonthFormat,
-        YearFormat,
+        CalendarDate, CalendarLocale, CalendarMonth, CalendarNavKey, DateRange, MonthFormat,
+        Weekday, WeekdayFormat, YearFormat, compute_highlighted_range,
     },
     range_calendar::{
         attrs::{RangeCalendarCellAttrs, RangeCalendarDayAttrs},
+        relationships::RangeCalendarRelationships,
         state::{
             RangeCalendarDefinition, RangeCalendarState, RangeCalendarUpdate, apply_range_click,
             apply_range_escape, is_date_selected_in_range, is_range_selection_invalid,
@@ -26,49 +45,6 @@ use ui_sdk::{
         types::{RangeCalendarCellSnapshot, RangeCalendarSnapshot},
     },
 };
-
-/// O(1) validity check for strictly intermediate days `(lo + 1 ..= hi - 1)` when no custom
-/// `is_date_disabled` or `is_date_unavailable` callback is provided.
-///
-/// Exact parity with `are_all_days_between_valid(start, end, |d| cfg.is_date_disabled_with(d, false), |_| false)`.
-pub fn fast_are_intermediate_days_valid(
-    cfg: &CalendarConfig,
-    start: CalendarDate,
-    end: CalendarDate,
-) -> bool {
-    let (lo, hi) = if start <= end {
-        (start, end)
-    } else {
-        (end, start)
-    };
-    if hi.days_since_epoch() - lo.days_since_epoch() <= 1 {
-        return true;
-    }
-    let first_mid = lo.add_days(1);
-    let last_mid = hi.add_days(-1);
-    !cfg.disabled
-        && cfg.min_value.is_none_or(|min| first_mid >= min)
-        && cfg.max_value.is_none_or(|max| last_mid <= max)
-}
-
-/// O(1) check for whether any day in the inclusive range `[lo ..= hi]` is disabled when no
-/// custom `is_date_disabled` callback is provided.
-///
-/// Exact parity with `has_disabled_dates_in_range(start, end, |d| cfg.is_date_disabled_with(d, false))`.
-pub fn fast_has_disabled_dates_in_range(
-    cfg: &CalendarConfig,
-    start: CalendarDate,
-    end: CalendarDate,
-) -> bool {
-    let (lo, hi) = if start <= end {
-        (start, end)
-    } else {
-        (end, start)
-    };
-    cfg.disabled
-        || cfg.min_value.is_some_and(|min| lo < min)
-        || cfg.max_value.is_some_and(|max| hi > max)
-}
 
 /// Reactive runtime for `RangeCalendar`.
 #[derive(Clone)]
@@ -569,10 +545,334 @@ pub fn try_use_range_calendar_context() -> Option<RangeCalendarContext> {
     try_consume_context::<RangeCalendarContext>()
 }
 
+/// Host-neutral initialization specification for [`use_range_calendar_runtime_with_host`].
+pub struct RangeCalendarRuntimeInit {
+    pub id: Option<String>,
+    pub value: Option<DateRange>,
+    pub default_value: Option<DateRange>,
+    pub on_value_change: Option<EventHandler<DateRange>>,
+    pub on_value_change_details: Option<EventHandler<ChangeEvent<DateRange>>>,
+    pub start_value: Option<Option<CalendarDate>>,
+    pub on_start_value_change: Option<EventHandler<Option<CalendarDate>>>,
+    pub on_start_value_change_details: Option<EventHandler<ChangeEvent<Option<CalendarDate>>>>,
+    pub end_value: Option<Option<CalendarDate>>,
+    pub on_end_value_change: Option<EventHandler<Option<CalendarDate>>>,
+    pub on_end_value_change_details: Option<EventHandler<ChangeEvent<Option<CalendarDate>>>>,
+    pub on_range_select: Option<EventHandler<DateRange>>,
+    pub min_days: Option<usize>,
+    pub max_days: Option<usize>,
+    pub exclude_disabled: bool,
+    pub placeholder: Option<CalendarDate>,
+    pub default_placeholder: Option<CalendarDate>,
+    pub today: Option<CalendarDate>,
+    pub on_placeholder_change: Option<EventHandler<CalendarDate>>,
+    pub on_placeholder_change_details: Option<EventHandler<ChangeEvent<CalendarDate>>>,
+    pub min_value: Option<CalendarDate>,
+    pub max_value: Option<CalendarDate>,
+    pub disabled: bool,
+    pub read_only: bool,
+    pub prevent_deselect: bool,
+    pub paged_navigation: bool,
+    pub fixed_weeks: bool,
+    pub number_of_months: usize,
+    pub week_starts_on: Option<Weekday>,
+    pub weekday_format: WeekdayFormat,
+    pub month_format: MonthFormat,
+    pub year_format: YearFormat,
+    pub locale: Option<CalendarLocale>,
+    pub calendar_label: String,
+    pub dir: Option<Direction>,
+    pub disable_days_outside_month: bool,
+    pub initial_focus: bool,
+    pub is_date_disabled: Option<Callback<CalendarDate, bool>>,
+    pub is_date_unavailable: Option<Callback<CalendarDate, bool>>,
+}
+
+/// Initializes a [`RangeCalendarRuntime`], wires controllable aggregate/endpoint signals,
+/// highlighted-range memo, `exclude_disabled` reconciliation, and provides
+/// [`RangeCalendarContext`] + [`CalendarSharedContext`].
+pub fn use_range_calendar_runtime_with_host(
+    init: RangeCalendarRuntimeInit,
+    host: HostHandle,
+) -> RangeCalendarRuntime {
+    let RangeCalendarRuntimeInit {
+        id,
+        value,
+        default_value,
+        on_value_change,
+        on_value_change_details,
+        start_value,
+        on_start_value_change,
+        on_start_value_change_details,
+        end_value,
+        on_end_value_change,
+        on_end_value_change_details,
+        on_range_select,
+        min_days,
+        max_days,
+        exclude_disabled,
+        placeholder,
+        default_placeholder,
+        today,
+        on_placeholder_change,
+        on_placeholder_change_details,
+        min_value,
+        max_value,
+        disabled,
+        read_only,
+        prevent_deselect,
+        paged_navigation,
+        fixed_weeks,
+        number_of_months,
+        week_starts_on,
+        weekday_format,
+        month_format,
+        year_format,
+        locale,
+        calendar_label,
+        dir,
+        disable_days_outside_month,
+        initial_focus,
+        is_date_disabled,
+        is_date_unavailable,
+    } = init;
+
+    let resolved_dir = use_direction_context(dir);
+    let resolved_locale = use_locale_context(locale);
+    let pinned_today = use_today_context(today);
+    let stable_id = use_stable_id(id.clone().map(Cow::Owned)).into_owned();
+    let scope = use_hook(|| ScopeHandle::root("range-calendar").child(stable_id.clone()));
+    let rels = use_hook(|| RangeCalendarRelationships::new(scope.clone()));
+    let dom_root_id = id.unwrap_or_else(|| rels.root_id().to_string());
+
+    let default_range = default_value.unwrap_or_default();
+    let initial_start =
+        start_value.unwrap_or_else(|| value.map_or(default_range.start, |v| v.start));
+    let initial_end = end_value.unwrap_or_else(|| value.map_or(default_range.end, |v| v.end));
+    let initial_range = DateRange {
+        start: initial_start,
+        end: initial_end,
+    };
+
+    let value_ctl = use_controllable_signal_config_with_host(
+        ControllableConfig::new(value, initial_range)
+            .with_explicit_default(default_value.is_some())
+            .with_on_change(on_value_change)
+            .with_on_change_details(on_value_change_details)
+            .with_component("RangeCalendarRoot")
+            .with_prop("value"),
+        host,
+    );
+    let mut value_sig = value_ctl.signal();
+
+    let start_ctl = use_controllable_signal_config_with_host(
+        ControllableConfig::new(start_value, initial_start)
+            .with_on_change(on_start_value_change)
+            .with_on_change_details(on_start_value_change_details)
+            .with_component("RangeCalendarRoot")
+            .with_prop("start_value"),
+        host,
+    );
+    let mut start_sig = start_ctl.signal();
+
+    let end_ctl = use_controllable_signal_config_with_host(
+        ControllableConfig::new(end_value, initial_end)
+            .with_on_change(on_end_value_change)
+            .with_on_change_details(on_end_value_change_details)
+            .with_component("RangeCalendarRoot")
+            .with_prop("end_value"),
+        host,
+    );
+    let mut end_sig = end_ctl.signal();
+
+    if let Some(ext_val) = value {
+        if !start_ctl.is_controlled() {
+            sync_signal(&mut start_sig, ext_val.start);
+        }
+        if !end_ctl.is_controlled() {
+            sync_signal(&mut end_sig, ext_val.end);
+        }
+    } else if start_ctl.is_controlled() || end_ctl.is_controlled() {
+        let merged_range = DateRange {
+            start: *start_sig.peek(),
+            end: *end_sig.peek(),
+        };
+        sync_signal(&mut value_sig, merged_range);
+    }
+
+    let def = RangeCalendarDefinition::new(scope)
+        .with_min_value(min_value)
+        .with_max_value(max_value)
+        .with_disabled(disabled)
+        .with_read_only(read_only)
+        .with_prevent_deselect(prevent_deselect)
+        .with_paged_navigation(paged_navigation)
+        .with_fixed_weeks(fixed_weeks)
+        .with_number_of_months(number_of_months)
+        .with_week_starts_on(week_starts_on)
+        .with_weekday_format(weekday_format)
+        .with_month_format(month_format)
+        .with_year_format(year_format)
+        .with_locale(resolved_locale)
+        .with_calendar_label(calendar_label)
+        .with_direction(resolved_dir)
+        .with_disable_days_outside_month(disable_days_outside_month)
+        .with_min_days(min_days)
+        .with_max_days(max_days)
+        .with_exclude_disabled(exclude_disabled);
+
+    let base = use_calendar_base_runtime_with_host(
+        CalendarKind::RangeCalendar,
+        rels,
+        dom_root_id,
+        def.config.clone(),
+        placeholder,
+        default_placeholder,
+        initial_start,
+        pinned_today,
+        initial_focus,
+        is_date_disabled,
+        is_date_unavailable,
+        on_placeholder_change,
+        on_placeholder_change_details,
+        host,
+    );
+
+    let mut def_sig = use_signal(|| def.clone());
+    let last_pressed_sig = use_signal(|| None::<CalendarDate>);
+    let focused_value_sig = use_signal(|| None::<CalendarDate>);
+
+    let mut on_value_change_slot = use_hook(|| CopyValue::new(on_value_change));
+    let mut on_value_change_details_slot = use_hook(|| CopyValue::new(on_value_change_details));
+    let mut on_start_value_change_slot = use_hook(|| CopyValue::new(on_start_value_change));
+    let mut on_start_value_change_details_slot =
+        use_hook(|| CopyValue::new(on_start_value_change_details));
+    let mut on_end_value_change_slot = use_hook(|| CopyValue::new(on_end_value_change));
+    let mut on_end_value_change_details_slot =
+        use_hook(|| CopyValue::new(on_end_value_change_details));
+    let mut on_range_select_slot = use_hook(|| CopyValue::new(on_range_select));
+    on_value_change_slot.set(on_value_change);
+    on_value_change_details_slot.set(on_value_change_details);
+    on_start_value_change_slot.set(on_start_value_change);
+    on_start_value_change_details_slot.set(on_start_value_change_details);
+    on_end_value_change_slot.set(on_end_value_change);
+    on_end_value_change_details_slot.set(on_end_value_change_details);
+    on_range_select_slot.set(on_range_select);
+
+    use_effect(use_reactive(&def, move |next_def| {
+        sync_signal(&mut def_sig, next_def);
+    }));
+
+    let highlighted_range = {
+        let base_for_memo = base.clone();
+        use_memo(move || {
+            let start = *start_sig.read();
+            let end = *end_sig.read();
+            if start.is_none() || end.is_some() {
+                return None;
+            }
+            let start = start?;
+            let focused = (*focused_value_sig.read())?;
+            let (lo, hi) = if start <= focused {
+                (start, focused)
+            } else {
+                (focused, start)
+            };
+            if hi.days_since_epoch() - lo.days_since_epoch() <= 1 {
+                return Some((lo, hi));
+            }
+            let _ = base_for_memo.predicate_rev();
+            let cfg = base_for_memo.config.read().clone();
+            let disabled_cb = base_for_memo
+                .is_date_disabled_cb
+                .try_read()
+                .ok()
+                .and_then(|slot| *slot);
+            let unavailable_cb = base_for_memo
+                .is_date_unavailable_cb
+                .try_read()
+                .ok()
+                .and_then(|slot| *slot);
+            if disabled_cb.is_none() && unavailable_cb.is_none() {
+                fast_are_intermediate_days_valid(&cfg, lo, hi).then_some((lo, hi))
+            } else {
+                compute_highlighted_range(
+                    Some(start),
+                    None,
+                    Some(focused),
+                    |d| cfg.is_date_disabled_with(d, disabled_cb.is_some_and(|cb| cb.call(d))),
+                    |d| unavailable_cb.is_some_and(|cb| cb.call(d)),
+                )
+            }
+        })
+    };
+
+    let runtime = RangeCalendarRuntime {
+        base: base.clone(),
+        def: def_sig,
+        value: value_sig,
+        value_ctl,
+        start_value: start_sig,
+        start_ctl,
+        end_value: end_sig,
+        end_ctl,
+        last_pressed: last_pressed_sig,
+        focused_value: focused_value_sig,
+        highlighted_range,
+        on_value_change: on_value_change_slot,
+        on_value_change_details: on_value_change_details_slot,
+        on_start_value_change: on_start_value_change_slot,
+        on_start_value_change_details: on_start_value_change_details_slot,
+        on_end_value_change: on_end_value_change_slot,
+        on_end_value_change_details: on_end_value_change_details_slot,
+        on_range_select: on_range_select_slot,
+    };
+
+    let mut last_value_seen = use_hook(|| CopyValue::new(initial_range));
+    {
+        let mut rt = runtime.clone();
+        use_effect(move || {
+            let _ = rt.predicate_rev();
+            let current = *rt.value.read();
+            if *last_value_seen.read() != current {
+                last_value_seen.set(current);
+                if !rt.start_ctl.is_controlled() && *rt.start_value.peek() != current.start {
+                    rt.start_value.set(current.start);
+                }
+                if !rt.end_ctl.is_controlled() && *rt.end_value.peek() != current.end {
+                    rt.end_value.set(current.end);
+                }
+                if let Some(start) = current.start
+                    && *rt.placeholder.peek() != start
+                {
+                    rt.set_placeholder(start);
+                }
+            }
+
+            rt.reconcile_disabled_in_range();
+
+            let ph = *rt.placeholder.read();
+            let in_view = rt.months.peek().iter().any(|m| m.value.is_same_month(ph));
+            if !in_view {
+                rt.rebuild_months_from(ph);
+            }
+        });
+    }
+
+    use_context_provider(|| RangeCalendarContext {
+        runtime: runtime.clone(),
+    });
+    use_context_provider(|| CalendarSharedContext { runtime: base });
+
+    runtime
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
-    use ui_sdk::foundation::date_time::{are_all_days_between_valid, has_disabled_dates_in_range};
+    use ui_sdk::foundation::date_time::{
+        CalendarConfig, are_all_days_between_valid, has_disabled_dates_in_range,
+    };
 
     fn d(y: i32, m: u8, day: u8) -> CalendarDate {
         CalendarDate::new(y, m, day).expect("valid date")

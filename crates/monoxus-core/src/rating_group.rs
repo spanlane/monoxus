@@ -1,6 +1,8 @@
 use std::cell::{Cell, RefCell};
+use std::fmt;
 use std::rc::Rc;
 
+use dioxus::core::SuperFrom;
 use dioxus::prelude::keyboard_types::Key;
 use dioxus::prelude::*;
 use ui_sdk::kernel::{ChangeContext, ChangeEvent, ChangeReason, ChangeSource};
@@ -21,11 +23,65 @@ use crate::foundation::{
 };
 use crate::host::{FocusRequest, HostHandle, HostTimerGuard, NOOP_HOST, use_monoxus_host_or};
 
+/// Runtime-free, zero-leak closure wrapper backing [`RatingGroupAriaValuetext::FormatterFn`].
+#[doc(hidden)]
+#[derive(Clone)]
+pub struct RatingGroupAriaValuetextClosure(Rc<RefCell<dyn FnMut(f64, usize) -> String>>);
+
+impl PartialEq for RatingGroupAriaValuetextClosure {
+    fn eq(&self, other: &Self) -> bool {
+        Rc::ptr_eq(&self.0, &other.0)
+    }
+}
+
+impl fmt::Debug for RatingGroupAriaValuetextClosure {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str("<closure>")
+    }
+}
+
+/// Marker type for 2-arg `FnMut(f64, usize) -> String` formatter conversions.
+pub struct RatingValuetextBinaryClosureMarker;
+
+/// Marker type for 1-arg tuple `FnMut((f64, usize)) -> String` formatter conversions.
+pub struct RatingValuetextTupleClosureMarker;
+
 /// Custom `aria-valuetext` specification for `RatingGroupRoot`.
 #[derive(Clone, PartialEq)]
 pub enum RatingGroupAriaValuetext {
     Static(String),
     Formatter(Callback<(f64, usize), String>),
+    #[doc(hidden)]
+    FormatterFn(RatingGroupAriaValuetextClosure),
+}
+
+impl fmt::Debug for RatingGroupAriaValuetext {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::Static(text) => f.debug_tuple("Static").field(text).finish(),
+            Self::Formatter(_) => f.write_str("RatingGroupAriaValuetext::Formatter(<callback>)"),
+            Self::FormatterFn(_) => f.write_str("RatingGroupAriaValuetext::FormatterFn(<closure>)"),
+        }
+    }
+}
+
+impl RatingGroupAriaValuetext {
+    /// Constructs a runtime-free dynamic formatter without allocating a Dioxus `Callback`.
+    pub fn formatter<F>(f: F) -> Self
+    where
+        F: FnMut(f64, usize) -> String + 'static,
+    {
+        Self::FormatterFn(RatingGroupAriaValuetextClosure(Rc::new(RefCell::new(f))))
+    }
+
+    /// Evaluates the formatted `aria-valuetext` string for `(value, max)`.
+    pub fn format_aria_valuetext(&self, value: f64, max: usize) -> String {
+        match self {
+            Self::Static(text) => text.clone(),
+            Self::Formatter(cb) => cb.call((value, max)),
+            Self::FormatterFn(closure) => (closure.0.borrow_mut())(value, max),
+        }
+    }
 }
 
 impl From<String> for RatingGroupAriaValuetext {
@@ -37,6 +93,93 @@ impl From<String> for RatingGroupAriaValuetext {
 impl From<&str> for RatingGroupAriaValuetext {
     fn from(value: &str) -> Self {
         Self::Static(value.to_string())
+    }
+}
+
+impl From<Callback<(f64, usize), String>> for RatingGroupAriaValuetext {
+    fn from(cb: Callback<(f64, usize), String>) -> Self {
+        Self::Formatter(cb)
+    }
+}
+
+impl<F> SuperFrom<F, RatingValuetextBinaryClosureMarker> for RatingGroupAriaValuetext
+where
+    F: FnMut(f64, usize) -> String + 'static,
+{
+    fn super_from(input: F) -> Self {
+        Self::formatter(input)
+    }
+}
+
+impl<F> SuperFrom<F, RatingValuetextTupleClosureMarker> for RatingGroupAriaValuetext
+where
+    F: FnMut((f64, usize)) -> String + 'static,
+{
+    fn super_from(mut input: F) -> Self {
+        Self::formatter(move |value, max| input((value, max)))
+    }
+}
+
+/// Ergonomic wrapper for `Option<RatingGroupAriaValuetext>` props so callers may pass
+/// `&str`, `String`, `Callback<(f64, usize), String>`, bare 2-arg `|v, max| ...` or
+/// tuple `|(v, max)| ...` closures, `RatingGroupAriaValuetext`,
+/// `Option<RatingGroupAriaValuetext>`, or bare `None` seamlessly via `SuperInto`.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct OptionalRatingGroupAriaValuetext(pub Option<RatingGroupAriaValuetext>);
+
+impl OptionalRatingGroupAriaValuetext {
+    pub fn into_option(self) -> Option<RatingGroupAriaValuetext> {
+        self.0
+    }
+}
+
+impl From<String> for OptionalRatingGroupAriaValuetext {
+    fn from(value: String) -> Self {
+        Self(Some(RatingGroupAriaValuetext::from(value)))
+    }
+}
+
+impl From<&str> for OptionalRatingGroupAriaValuetext {
+    fn from(value: &str) -> Self {
+        Self(Some(RatingGroupAriaValuetext::from(value)))
+    }
+}
+
+impl From<Callback<(f64, usize), String>> for OptionalRatingGroupAriaValuetext {
+    fn from(cb: Callback<(f64, usize), String>) -> Self {
+        Self(Some(RatingGroupAriaValuetext::Formatter(cb)))
+    }
+}
+
+impl From<RatingGroupAriaValuetext> for OptionalRatingGroupAriaValuetext {
+    fn from(value: RatingGroupAriaValuetext) -> Self {
+        Self(Some(value))
+    }
+}
+
+impl From<Option<RatingGroupAriaValuetext>> for OptionalRatingGroupAriaValuetext {
+    fn from(value: Option<RatingGroupAriaValuetext>) -> Self {
+        Self(value)
+    }
+}
+
+impl<F> SuperFrom<F, RatingValuetextBinaryClosureMarker> for OptionalRatingGroupAriaValuetext
+where
+    F: FnMut(f64, usize) -> String + 'static,
+{
+    fn super_from(input: F) -> Self {
+        Self(Some(RatingGroupAriaValuetext::formatter(input)))
+    }
+}
+
+impl<F> SuperFrom<F, RatingValuetextTupleClosureMarker> for OptionalRatingGroupAriaValuetext
+where
+    F: FnMut((f64, usize)) -> String + 'static,
+{
+    fn super_from(mut input: F) -> Self {
+        Self(Some(RatingGroupAriaValuetext::formatter(move |value, max| {
+            input((value, max))
+        })))
     }
 }
 
@@ -129,11 +272,11 @@ impl RatingGroupRuntime {
         let def = self.def.read();
         let committed = self.current_value();
         let dom_id = (self.root_dom_id)();
-        let custom_valuetext = match self.aria_valuetext.borrow().as_ref() {
-            Some(RatingGroupAriaValuetext::Static(text)) => Some(text.clone()),
-            Some(RatingGroupAriaValuetext::Formatter(cb)) => Some(cb.call((committed, def.max))),
-            None => None,
-        };
+        let custom_valuetext = self
+            .aria_valuetext
+            .borrow()
+            .as_ref()
+            .map(|vt| vt.format_aria_valuetext(committed, def.max));
 
         RatingGroupRootAttributes::new(
             dom_id,
@@ -535,4 +678,70 @@ pub fn use_rating_group_item_context() -> RatingGroupItemContext {
 /// Optional variant of [`use_rating_group_item_context`].
 pub fn try_use_rating_group_item_context() -> Option<RatingGroupItemContext> {
     try_consume_context::<RatingGroupItemContext>()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use dioxus::core::SuperInto;
+
+    fn into_optional_valuetext<M>(
+        val: impl SuperInto<OptionalRatingGroupAriaValuetext, M>,
+    ) -> OptionalRatingGroupAriaValuetext {
+        val.super_into()
+    }
+
+    fn into_valuetext<M>(
+        val: impl SuperInto<RatingGroupAriaValuetext, M>,
+    ) -> RatingGroupAriaValuetext {
+        val.super_into()
+    }
+
+    #[test]
+    fn optional_rating_group_aria_valuetext_conversions_are_runtime_free() {
+        assert_eq!(
+            OptionalRatingGroupAriaValuetext::default().into_option(),
+            None
+        );
+        assert_eq!(into_optional_valuetext(None).into_option(), None);
+
+        let from_str = into_optional_valuetext("3 of 5 stars")
+            .into_option()
+            .expect("static str");
+        assert_eq!(from_str.format_aria_valuetext(3.0, 5), "3 of 5 stars");
+
+        let from_string = into_optional_valuetext(String::from("4 stars"))
+            .into_option()
+            .expect("static string");
+        assert_eq!(from_string.format_aria_valuetext(4.0, 5), "4 stars");
+
+        let from_binary = into_optional_valuetext(|val: f64, max: usize| format!("{val} / {max}"))
+            .into_option()
+            .expect("binary closure");
+        assert_eq!(from_binary.format_aria_valuetext(3.5, 5), "3.5 / 5");
+        assert_eq!(from_binary, from_binary.clone());
+        assert_eq!(
+            format!("{from_binary:?}"),
+            "RatingGroupAriaValuetext::FormatterFn(<closure>)"
+        );
+
+        let from_tuple =
+            into_optional_valuetext(|(val, max): (f64, usize)| format!("{val} out of {max}"))
+                .into_option()
+                .expect("tuple closure");
+        assert_eq!(from_tuple.format_aria_valuetext(2.0, 5), "2 out of 5");
+        assert_ne!(from_binary, from_tuple);
+
+        let direct_formatter = RatingGroupAriaValuetext::formatter(|v, m| format!("{v}/{m}"));
+        let from_direct = into_optional_valuetext(direct_formatter.clone())
+            .into_option()
+            .expect("direct");
+        assert_eq!(from_direct, direct_formatter);
+
+        let direct_bin = into_valuetext(|v: f64, m: usize| format!("{v}:{m}"));
+        assert_eq!(direct_bin.format_aria_valuetext(1.0, 5), "1:5");
+
+        let direct_tup = into_valuetext(|(v, m): (f64, usize)| format!("{v}-{m}"));
+        assert_eq!(direct_tup.format_aria_valuetext(4.0, 5), "4-5");
+    }
 }

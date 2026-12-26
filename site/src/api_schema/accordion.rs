@@ -5,35 +5,57 @@ pub(super) const ACCORDION_DOC: ComponentDoc = ComponentDoc {
     title: "Accordion",
     description: "Vertically or horizontally stacked set of interactive headings that each reveal an associated section of content.",
     keywords: "accordion disclosure collapse expand heading roving focus",
-    anatomy: "use monoxus::Accordion;\nuse monoxus::accordion::AccordionMode;\n\nrsx! {\n    Accordion::Root { mode: AccordionMode::Single { collapsible: true },\n        Accordion::Item { value: \"item-1\",\n            Accordion::Header {\n                Accordion::Trigger { \"Section 1\" }\n            }\n            Accordion::Content { \"Content 1\" }\n        }\n    }\n}",
+    anatomy: "use monoxus::Accordion;\n\nrsx! {\n    Accordion {\n        Accordion::Item {\n            Accordion::Header {\n                Accordion::Trigger {}\n            }\n            Accordion::Panel {}\n        }\n    }\n}",
     source_path: "crates/monoxus-dom-navigation/src/accordion/mod.rs",
-    aria_url: "https://www.w3.org/WAI/ARIA/apg/patterns/accordion/",
-    aria_label: "WAI-ARIA Accordion Pattern",
     parts: &[
         PartDoc {
             name: "AccordionRoot",
-            description: "Top-level accordion container managing expanded items, roving focus, and direction (also aliased as Accordion).",
+            description: "Top-level accordion container managing expanded items, roving focus, and direction.",
             props: &[
                 PropDoc {
                     name: "mode",
-                    type_simple: "AccordionMode",
-                    type_full: "monoxus::accordion::AccordionMode (Single { collapsible } | Multiple)",
-                    default: Some("AccordionMode::Single { collapsible: false }"),
+                    type_simple: "Accordion::Mode",
+                    type_full: "monoxus::Accordion::Mode (Single { collapsible } | Multiple)",
+                    default: Some("Accordion::Mode::Single { collapsible: true }"),
                     required: false,
                     description: "Determines whether one or multiple items can be expanded simultaneously.",
                 },
                 PropDoc {
+                    name: "multiple",
+                    type_simple: "bool",
+                    type_full: "Option<bool>",
+                    default: Some("false"),
+                    required: false,
+                    description: "Convenience prop: Some(true) enables multiple open panels, Some(false) enables single collapsible mode, and None defers to mode.",
+                },
+                PropDoc {
+                    name: "keep_mounted",
+                    type_simple: "bool",
+                    type_full: "bool",
+                    default: Some("false"),
+                    required: false,
+                    description: "Keeps closed panels mounted in the DOM with hidden=\"true\" across all items unless overridden on Accordion::Panel.",
+                },
+                PropDoc {
+                    name: "hidden_until_found",
+                    type_simple: "bool",
+                    type_full: "bool",
+                    default: Some("false"),
+                    required: false,
+                    description: "Uses hidden=\"until-found\" on closed panels across all items so browser find-in-page reveals matching panels automatically.",
+                },
+                PropDoc {
                     name: "orientation",
-                    type_simple: "AccordionOrientation",
-                    type_full: "monoxus::accordion::AccordionOrientation (Vertical | Horizontal)",
-                    default: Some("AccordionOrientation::Vertical"),
+                    type_simple: "Accordion::Orientation",
+                    type_full: "monoxus::Accordion::Orientation (Vertical | Horizontal)",
+                    default: Some("Accordion::Orientation::Vertical"),
                     required: false,
                     description: "Layout orientation governing arrow key navigation and data-orientation.",
                 },
                 PropDoc {
                     name: "dir",
-                    type_simple: "AccordionDirection",
-                    type_full: "Option<monoxus::accordion::AccordionDirection>",
+                    type_simple: "Accordion::Direction",
+                    type_full: "Option<monoxus::Accordion::Direction>",
                     default: None,
                     required: false,
                     description: "Reading direction override (falls back to DirectionProvider or Ltr).",
@@ -135,15 +157,15 @@ pub(super) const ACCORDION_DOC: ComponentDoc = ComponentDoc {
         },
         PartDoc {
             name: "AccordionItem",
-            description: "Container grouping a single AccordionHeader and AccordionContent pair.",
+            description: "Container grouping a single Accordion::Header and Accordion::Panel pair.",
             props: &[
                 PropDoc {
                     name: "value",
                     type_simple: "String",
-                    type_full: "String",
+                    type_full: "Option<String>",
                     default: None,
-                    required: true,
-                    description: "Unique identifier for this accordion item.",
+                    required: false,
+                    description: "Optional unique identifier for this accordion item (auto-generated when omitted).",
                 },
                 PropDoc {
                     name: "disabled",
@@ -153,12 +175,30 @@ pub(super) const ACCORDION_DOC: ComponentDoc = ComponentDoc {
                     required: false,
                     description: "Disables this specific item.",
                 },
+                PropDoc {
+                    name: "on_open_change",
+                    type_simple: "EventHandler<bool>",
+                    type_full: "Option<EventHandler<bool>>",
+                    default: None,
+                    required: false,
+                    description: "Invoked when this item's open state transitions after mount.",
+                },
             ],
             data_attrs: &[
                 DataAttrDoc {
                     name: "data-state",
                     values: "\"open\" | \"closed\"",
                     description: "Expansion state of the item.",
+                },
+                DataAttrDoc {
+                    name: "data-open",
+                    values: "\"\"",
+                    description: "Present when the item is expanded.",
+                },
+                DataAttrDoc {
+                    name: "data-closed",
+                    values: "\"\"",
+                    description: "Present when the item is collapsed.",
                 },
                 DataAttrDoc {
                     name: "data-orientation",
@@ -171,6 +211,11 @@ pub(super) const ACCORDION_DOC: ComponentDoc = ComponentDoc {
                     description: "Item value identifier.",
                 },
                 DataAttrDoc {
+                    name: "data-index",
+                    values: "<0..N-1>",
+                    description: "Zero-based item index within the accordion.",
+                },
+                DataAttrDoc {
                     name: "data-disabled",
                     values: "\"\"",
                     description: "Present when the item or root is disabled.",
@@ -180,7 +225,7 @@ pub(super) const ACCORDION_DOC: ComponentDoc = ComponentDoc {
         },
         PartDoc {
             name: "AccordionHeader",
-            description: "Semantic heading element (`h1`–`h6`) wrapping an AccordionTrigger.",
+            description: "Semantic heading element (`h1`–`h6`) wrapping an Accordion::Trigger.",
             props: &[PropDoc {
                 name: "level",
                 type_simple: "u8",
@@ -201,6 +246,16 @@ pub(super) const ACCORDION_DOC: ComponentDoc = ComponentDoc {
                     description: "Expansion state of the owning item.",
                 },
                 DataAttrDoc {
+                    name: "data-open",
+                    values: "\"\"",
+                    description: "Present when the owning item is expanded.",
+                },
+                DataAttrDoc {
+                    name: "data-closed",
+                    values: "\"\"",
+                    description: "Present when the owning item is collapsed.",
+                },
+                DataAttrDoc {
                     name: "data-orientation",
                     values: "\"vertical\" | \"horizontal\"",
                     description: "Inherited accordion orientation.",
@@ -209,6 +264,11 @@ pub(super) const ACCORDION_DOC: ComponentDoc = ComponentDoc {
                     name: "data-value",
                     values: "<value>",
                     description: "Owning item value.",
+                },
+                DataAttrDoc {
+                    name: "data-index",
+                    values: "<0..N-1>",
+                    description: "Zero-based item index within the accordion.",
                 },
                 DataAttrDoc {
                     name: "data-disabled",
@@ -220,42 +280,14 @@ pub(super) const ACCORDION_DOC: ComponentDoc = ComponentDoc {
         },
         PartDoc {
             name: "AccordionTrigger",
-            description: "Button inside AccordionHeader that toggles the item's AccordionContent.",
-            props: &[],
-            data_attrs: &[
-                DataAttrDoc {
-                    name: "data-state",
-                    values: "\"open\" | \"closed\"",
-                    description: "Expansion state of the owning item.",
-                },
-                DataAttrDoc {
-                    name: "data-orientation",
-                    values: "\"vertical\" | \"horizontal\"",
-                    description: "Inherited accordion orientation.",
-                },
-                DataAttrDoc {
-                    name: "data-value",
-                    values: "<value>",
-                    description: "Owning item value.",
-                },
-                DataAttrDoc {
-                    name: "data-disabled",
-                    values: "\"\"",
-                    description: "Present when the item or root is disabled.",
-                },
-            ],
-            css_vars: &[],
-        },
-        PartDoc {
-            name: "AccordionContent",
-            description: "Collapsible region containing the item's panel content with measured CSS dimension variables.",
+            description: "Button inside Accordion::Header that toggles the item's Accordion::Panel.",
             props: &[PropDoc {
-                name: "force_mount",
+                name: "disabled",
                 type_simple: "bool",
                 type_full: "bool",
                 default: Some("false"),
                 required: false,
-                description: "Keeps children mounted even when closed (for external animation or SSR).",
+                description: "Disables this trigger independently of Accordion::Item and Accordion.",
             }],
             data_attrs: &[
                 DataAttrDoc {
@@ -264,6 +296,11 @@ pub(super) const ACCORDION_DOC: ComponentDoc = ComponentDoc {
                     description: "Expansion state of the owning item.",
                 },
                 DataAttrDoc {
+                    name: "data-panel-open",
+                    values: "\"\"",
+                    description: "Present when the owning item's panel is expanded.",
+                },
+                DataAttrDoc {
                     name: "data-orientation",
                     values: "\"vertical\" | \"horizontal\"",
                     description: "Inherited accordion orientation.",
@@ -274,12 +311,103 @@ pub(super) const ACCORDION_DOC: ComponentDoc = ComponentDoc {
                     description: "Owning item value.",
                 },
                 DataAttrDoc {
+                    name: "data-index",
+                    values: "<0..N-1>",
+                    description: "Zero-based item index within the accordion.",
+                },
+                DataAttrDoc {
+                    name: "data-disabled",
+                    values: "\"\"",
+                    description: "Present when the trigger, item, or root is disabled.",
+                },
+            ],
+            css_vars: &[],
+        },
+        PartDoc {
+            name: "AccordionPanel",
+            description: "Canonical collapsible region containing the item's panel content with measured CSS dimension variables.",
+            props: &[
+                PropDoc {
+                    name: "force_mount",
+                    type_simple: "bool",
+                    type_full: "bool",
+                    default: Some("false"),
+                    required: false,
+                    description: "Keeps children mounted even when closed (for external animation or SSR).",
+                },
+                PropDoc {
+                    name: "keep_mounted",
+                    type_simple: "bool",
+                    type_full: "Option<bool>",
+                    default: None,
+                    required: false,
+                    description: "Overrides Accordion's keep_mounted setting for this panel.",
+                },
+                PropDoc {
+                    name: "hidden_until_found",
+                    type_simple: "bool",
+                    type_full: "Option<bool>",
+                    default: None,
+                    required: false,
+                    description: "Overrides Accordion's hidden_until_found setting for this panel.",
+                },
+            ],
+            data_attrs: &[
+                DataAttrDoc {
+                    name: "data-state",
+                    values: "\"open\" | \"closed\"",
+                    description: "Expansion state of the owning item.",
+                },
+                DataAttrDoc {
+                    name: "data-open",
+                    values: "\"\"",
+                    description: "Present when the panel is expanded.",
+                },
+                DataAttrDoc {
+                    name: "data-closed",
+                    values: "\"\"",
+                    description: "Present when the panel is collapsed.",
+                },
+                DataAttrDoc {
+                    name: "data-orientation",
+                    values: "\"vertical\" | \"horizontal\"",
+                    description: "Inherited accordion orientation.",
+                },
+                DataAttrDoc {
+                    name: "data-value",
+                    values: "<value>",
+                    description: "Owning item value.",
+                },
+                DataAttrDoc {
+                    name: "data-index",
+                    values: "<0..N-1>",
+                    description: "Zero-based item index within the accordion.",
+                },
+                DataAttrDoc {
                     name: "data-disabled",
                     values: "\"\"",
                     description: "Present when the item or root is disabled.",
                 },
+                DataAttrDoc {
+                    name: "data-starting-style",
+                    values: "\"\"",
+                    description: "Present on the initial open frame to seed 2-rAF height transitions from 0.",
+                },
+                DataAttrDoc {
+                    name: "data-ending-style",
+                    values: "\"\"",
+                    description: "Present while closing exit transitions are active.",
+                },
             ],
             css_vars: &[
+                CssVarDoc {
+                    name: "--accordion-panel-height",
+                    description: "Measured height of the accordion panel.",
+                },
+                CssVarDoc {
+                    name: "--accordion-panel-width",
+                    description: "Measured width of the accordion panel.",
+                },
                 CssVarDoc {
                     name: "--monoxus-accordion-content-height",
                     description: "Measured height of the content panel for smooth expand/collapse animations.",
@@ -290,11 +418,11 @@ pub(super) const ACCORDION_DOC: ComponentDoc = ComponentDoc {
                 },
                 CssVarDoc {
                     name: "--radix-accordion-content-height",
-                    description: "Radix compatibility alias for measured content height.",
+                    description: "Compatibility alias for measured content height.",
                 },
                 CssVarDoc {
                     name: "--radix-accordion-content-width",
-                    description: "Radix compatibility alias for measured content width.",
+                    description: "Compatibility alias for measured content width.",
                 },
             ],
         },

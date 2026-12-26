@@ -3,13 +3,15 @@ use std::{cell::RefCell, rc::Rc};
 use dioxus::prelude::*;
 
 use monoxus_dom_foundation::foundation::{
-    compose::{collect_user_attrs, merge_props},
+    compose::{collect_user_attrs, merge_props, push_attr_opt, push_bool_data_attr},
     overlay::{
         FloatingArrowSpec, PlacementAlign, PlacementSide, compute_arrow_inline_style,
         render_floating_arrow,
     },
 };
-use crate::tooltip::components::TooltipRootContext;
+use crate::tooltip::components::{
+    TooltipRootContext, positioner::TooltipPositionerContext,
+};
 
 #[derive(Props, Clone, PartialEq)]
 pub struct TooltipArrowProps {
@@ -34,6 +36,7 @@ pub struct TooltipArrowProps {
 #[component]
 pub fn TooltipArrow(props: TooltipArrowProps) -> Element {
     let ctx = use_context::<TooltipRootContext>();
+    let positioner_ctx = try_consume_context::<TooltipPositionerContext>();
     let runtime = ctx.runtime.read().clone();
     let arrow = runtime.arrow();
     let arrow_id = props.id.unwrap_or_else(|| arrow.id().to_string());
@@ -54,6 +57,66 @@ pub fn TooltipArrow(props: TooltipArrowProps) -> Element {
         rt_for_drop.unregister_arrow_id(&current);
     });
 
+    let data_state = match arrow.data_state().as_str() {
+        "delayed-open" => "delayed-open",
+        "instant-open" => "instant-open",
+        "open" => "open",
+        _ => "closed",
+    };
+    let is_open = arrow.data_open();
+    let is_closed = arrow.data_closed();
+
+    // Canonical Base UI path: inside `TooltipPositioner`, render a single `<div aria-hidden="true">`
+    // directly with `position: absolute; left/top`, `data-open`/`data-closed`/`data-side`/`data-align`/
+    // `data-uncentered`/`data-instant`, and `{children}`.
+    if let Some(pos_ctx) = positioner_ctx {
+        let side = *pos_ctx.side.read();
+        let align = *pos_ctx.align.read();
+        let arrow_x = *pos_ctx.arrow_x.read();
+        let arrow_y = *pos_ctx.arrow_y.read();
+        let uncentered = *pos_ctx.arrow_uncentered.read();
+
+        let mut pos_style = String::from("position: absolute;");
+        if let Some(x) = arrow_x {
+            pos_style.push_str(&format!(" left: {x}px;"));
+        }
+        if let Some(y) = arrow_y {
+            pos_style.push_str(&format!(" top: {y}px;"));
+        }
+
+        let mut base = Vec::with_capacity(12);
+        base.push(Attribute::new("id", arrow_id, None, false));
+        base.push(Attribute::new("aria-hidden", "true", None, false));
+        base.push(Attribute::new("style", pos_style, None, false));
+        base.push(Attribute::new("data-state", data_state, None, false));
+        push_bool_data_attr(&mut base, "data-open", is_open);
+        push_bool_data_attr(&mut base, "data-closed", is_closed);
+        base.push(Attribute::new("data-side", side.as_str(), None, false));
+        base.push(Attribute::new("data-align", align.as_str(), None, false));
+        push_bool_data_attr(&mut base, "data-uncentered", uncentered);
+        push_attr_opt(&mut base, "data-instant", runtime.data_instant());
+        base.push(Attribute::new(
+            "data-monoxus-tooltip-arrow",
+            "",
+            None,
+            false,
+        ));
+
+        let user = collect_user_attrs(props.class, props.style, props.attributes);
+        let merged = merge_props(base, user);
+
+        if let Some(child) = props.child {
+            return child.call(merged);
+        }
+
+        return rsx! {
+            div {
+                ..merged,
+                {props.children}
+            }
+        };
+    }
+
     let placement = runtime.placement();
     let side = placement
         .as_ref()
@@ -72,12 +135,6 @@ pub fn TooltipArrow(props: TooltipArrowProps) -> Element {
             "end" => PlacementAlign::End,
             _ => PlacementAlign::Center,
         });
-    let data_state = match arrow.data_state().as_str() {
-        "delayed-open" => "delayed-open",
-        "instant-open" => "instant-open",
-        "open" => "open",
-        _ => "closed",
-    };
     let arrow_pos = placement.as_ref().map(|p| *p.arrow());
     let arrow_padding = runtime.effective_arrow_padding();
 

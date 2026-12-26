@@ -7,8 +7,7 @@ pub use ui_sdk::resizable::{attrs::*, layout::*, relationships::*, state::*, sto
 pub use self::{components::*, runtime::*};
 
 pub use self::{
-    ResizableHandle as Handle, ResizableHandle as Separator, ResizableHandleProps as HandleProps,
-    ResizableHandleProps as SeparatorProps, ResizablePanel as Panel,
+    ResizableHandle as Handle, ResizableHandleProps as HandleProps, ResizablePanel as Panel,
     ResizablePanelGroup as Group, ResizablePanelGroup as PanelGroup, ResizablePanelGroup as Root,
     ResizablePanelGroupProps as GroupProps, ResizablePanelGroupProps as PanelGroupProps,
     ResizablePanelGroupProps as RootProps, ResizablePanelProps as PanelProps,

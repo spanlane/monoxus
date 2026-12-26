@@ -1,13 +1,9 @@
 use dioxus::prelude::*;
-use dioxus_icons::lucide::{Menu, Moon, Search, Sun, X};
-use monoxus::button::Button;
-use monoxus::dialog::{
-    DialogClose, DialogContent, DialogDescription, DialogOverlay, DialogPortal, DialogRoot,
-    DialogTitle, DialogTrigger,
-};
-use monoxus::foundation::overlay::PlacementSide;
-use monoxus::toggle::Toggle;
-use monoxus::tooltip::{TooltipContent, TooltipPortal, TooltipRoot, TooltipTrigger};
+use iconoxus::lucide::{Menu, Moon, Search, Sun, X};
+use monoxus::Button;
+use monoxus::Dialog;
+use monoxus::Toggle;
+use monoxus::Tooltip;
 
 use crate::components::icons::{GithubIcon, MonoxusMark};
 use crate::components::search_dialog::SearchDialog;
@@ -44,17 +40,19 @@ pub fn SiteHeader() -> Element {
                                 "Monoxus"
                             }
                         }
-                        TooltipRoot {
-                            TooltipTrigger {
+                        Tooltip {
+                            Tooltip::Trigger {
                                 class: "inline-flex items-center rounded-full border border-border-card bg-muted/80 px-2 py-0.5 font-mono text-[11px] font-medium text-foreground-alt transition-colors hover:border-border-input-hover hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-foreground focus-visible:ring-offset-2 focus-visible:ring-offset-background",
                                 "{MONOXUS_VERSION_TAG}"
                             }
-                            TooltipPortal {
-                                TooltipContent {
-                                    side: PlacementSide::Bottom,
+                            Tooltip::Portal {
+                                Tooltip::Positioner {
+                                    side: Tooltip::Side::Bottom,
                                     side_offset: 8.0,
-                                    class: "relative z-50 rounded-button border border-border-card bg-background px-2.5 py-1.5 text-xs font-medium text-foreground shadow-popover",
-                                    "Dioxus 0.8 · Web + Blitz Native"
+                                    Tooltip::Popup {
+                                        class: "relative z-50 rounded-button border border-border-card bg-background px-2.5 py-1.5 text-xs font-medium text-foreground shadow-popover",
+                                        "Dioxus 0.8 · Web + Blitz Native"
+                                    }
                                 }
                             }
                         }
@@ -72,6 +70,11 @@ pub fn SiteHeader() -> Element {
                             to: Route::ComponentDocPage { slug: "button".to_string() },
                             class: "rounded-sm text-foreground-alt transition-colors hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-foreground focus-visible:ring-offset-2 focus-visible:ring-offset-background",
                             "Components"
+                        }
+                        Link {
+                            to: Route::StorybooxusIndex {},
+                            class: "rounded-sm text-foreground-alt transition-colors hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-foreground focus-visible:ring-offset-2 focus-visible:ring-offset-background",
+                            "Storybooxus"
                         }
                     }
                 }
@@ -102,7 +105,7 @@ pub fn SiteHeader() -> Element {
                     }
 
                     Toggle {
-                        pressed: Some(is_dark),
+                        pressed: is_dark,
                         on_pressed_change: move |_| theme.toggle(),
                         aria_label: if is_dark { "Switch to light mode" } else { "Switch to dark mode" },
                         title: if is_dark { "Switch to light mode" } else { "Switch to dark mode" },
@@ -123,28 +126,28 @@ pub fn SiteHeader() -> Element {
                     // Mobile navigation drawer
                     div {
                         class: "lg:hidden",
-                        DialogRoot {
-                            open: Some(mobile_open()),
+                        Dialog {
+                            open: mobile_open(),
                             on_open_change: move |next| mobile_open.set(next),
-                            DialogTrigger {
+                            Dialog::Trigger {
                                 class: "inline-flex h-9 w-9 items-center justify-center rounded-input border border-border-input bg-background-alt text-foreground-alt shadow-mini transition-colors hover:border-border-input-hover hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-foreground focus-visible:ring-offset-2 focus-visible:ring-offset-background",
                                 span { class: "sr-only", "Open navigation menu" }
                                 Menu { class: "h-4 w-4", "aria-hidden": "true" }
                             }
-                            DialogPortal {
-                                DialogOverlay {
+                            Dialog::Portal {
+                                Dialog::Backdrop {
                                     class: "fixed inset-0 z-50 bg-black/50 backdrop-blur-[2px] animate-fade-in",
                                 }
-                                DialogContent {
+                                Dialog::Popup {
                                     class: "fixed inset-y-0 left-0 z-50 flex w-[min(85vw,20rem)] flex-col border-r border-border-card bg-background p-5 shadow-popover outline-hidden",
                                     div {
                                         class: "mb-5 flex items-center justify-between border-b border-border-card pb-4 pr-10",
-                                        DialogTitle {
+                                        Dialog::Title {
                                             class: "flex items-center gap-2 text-sm font-semibold text-foreground",
                                             MonoxusMark { class: "h-5 w-5" }
                                             "Monoxus Docs"
                                         }
-                                        DialogDescription {
+                                        Dialog::Description {
                                             class: "sr-only",
                                             "Navigate Monoxus documentation sections and components."
                                         }
@@ -164,6 +167,12 @@ pub fn SiteHeader() -> Element {
                                             class: "rounded-button border border-border-card px-2.5 py-1.5 text-foreground hover:bg-muted focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-foreground focus-visible:ring-offset-2 focus-visible:ring-offset-background",
                                             "Components"
                                         }
+                                        Link {
+                                            to: Route::StorybooxusIndex {},
+                                            onclick: move |_| mobile_open.set(false),
+                                            class: "rounded-button border border-border-card px-2.5 py-1.5 text-foreground hover:bg-muted focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-foreground focus-visible:ring-offset-2 focus-visible:ring-offset-background",
+                                            "Storybooxus"
+                                        }
                                     }
 
                                     div {
@@ -173,7 +182,7 @@ pub fn SiteHeader() -> Element {
                                         }
                                     }
 
-                                    DialogClose {
+                                    Dialog::Close {
                                         class: "absolute top-4 right-4 inline-flex h-8 w-8 items-center justify-center rounded-button text-foreground-alt hover:bg-muted hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-foreground focus-visible:ring-offset-2 focus-visible:ring-offset-background",
                                         span { class: "sr-only", "Close" }
                                         X { class: "h-4 w-4", "aria-hidden": "true" }

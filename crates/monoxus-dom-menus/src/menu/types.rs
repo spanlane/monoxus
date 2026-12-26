@@ -2,6 +2,9 @@ use dioxus::prelude::keyboard_types::{Key, NamedKey};
 
 pub use crate::compat::menu::types::*;
 pub use monoxus_dom_foundation::foundation::compose::{extract_vnode_text, merge_attributes_with_part};
+pub use monoxus_dom_foundation::foundation::overlay::{
+    AnyMenuHandle, MenuHandle, MenuHandleProp, MenuKind, OverlayPayload, use_menu_handle,
+};
 pub use monoxus_dom_foundation::foundation::shared::PreventableEvent;
 
 /// Select event passed to `Item`, `CheckboxItem`, `RadioItem`, and `SubTrigger` `on_select` handlers (`M-10`, `3B D-6`).

@@ -1,15 +1,13 @@
 use dioxus::prelude::*;
-use monoxus::{
-    foundation::{
+use monoxus::foundation::{
         overlay::{
             FloatingLayer, FloatingPlacement, FloatingReadiness, PlacementAlign, PlacementSide,
             PortalHost,
         },
         shared::ScopeHandle,
         state::DataState,
-    },
-    tooltip::{Tooltip, TooltipProvider, use_tooltip_provider_runtime, use_tooltip_runtime},
-};
+    };
+use monoxus_dom_overlays::tooltip::{Tooltip, TooltipProvider, use_tooltip_provider_runtime, use_tooltip_runtime};
 
 const CARD_STYLE: &str = "display: grid; gap: 1rem; padding: 1.25rem; border-radius: 0.75rem; border: 1px solid #a5f3fc; background-color: white; box-shadow: 0 10px 30px rgba(8, 145, 178, 0.08);";
 const MUTED_STYLE: &str = "margin: 0; color: #0f766e;";

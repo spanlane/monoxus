@@ -23,7 +23,7 @@ pub struct ToastDescriptionProps {
 
 /// Semantic `<p>` container for toast description details.
 ///
-/// Consumes [`ToastRootContext`] to fall back to `toast.description` when `children` is empty,
+/// Consumes `ToastRootContext` to fall back to `toast.description` when `children` is empty,
 /// suppresses DOM rendering and clears `aria-describedby` when no renderable content exists,
 /// and publishes `data-type`.
 #[component]

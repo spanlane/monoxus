@@ -4,11 +4,16 @@ use std::rc::Rc;
 use dioxus::prelude::*;
 
 use crate::combobox::{
+    attrs::ComboboxItemIndicatorAttrs,
     runtime::use_combobox_context,
-    types::{ComboboxGroupContext, ComboboxItemRenderState},
+    types::{
+        ComboboxGroupContext, ComboboxHighlightReason, ComboboxItemContext,
+        ComboboxItemRenderState, ComboboxRowContext,
+    },
 };
-use monoxus_dom_foundation::foundation::compose::{
-    collect_user_attrs, merge_props, push_attr_opt, push_event_handler,
+use monoxus_dom_foundation::foundation::{
+    compose::{collect_user_attrs, merge_props, push_attr_opt, push_event_handler},
+    state::sync_signal,
 };
 
 const DRAG_THRESHOLD_PX: f64 = 4.0;
@@ -24,9 +29,13 @@ pub struct ComboboxItemProps {
     #[props(default = false)]
     pub disabled: bool,
     #[props(default)]
+    pub index: Option<usize>,
+    #[props(default)]
     pub on_highlight: Option<EventHandler<()>>,
     #[props(default)]
     pub on_unhighlight: Option<EventHandler<()>>,
+    #[props(default)]
+    pub on_click: Option<EventHandler<MouseEvent>>,
     #[props(default, into)]
     pub class: Option<String>,
     #[props(default, into)]
@@ -50,10 +59,12 @@ pub fn ComboboxItem(props: ComboboxItemProps) -> Element {
         .clone()
         .unwrap_or_else(|| ctx.runtime.relationships().item_id(&props.value));
     let group_id = try_consume_context::<ComboboxGroupContext>().map(|g| g.group_id);
+    let in_row = try_consume_context::<ComboboxRowContext>().is_some();
 
     // DEF-CBX-12: Track latest dynamic `item_id` so prop ID changes unregister the stale ID
     // and `use_drop` always unregisters the current ID.
     let tracked_dom_id: Rc<RefCell<Option<String>>> = use_hook(|| Rc::new(RefCell::new(None)));
+    let tracked_value: Rc<RefCell<Option<String>>> = use_hook(|| Rc::new(RefCell::new(None)));
 
     {
         let rt = ctx.runtime.clone();
@@ -62,17 +73,39 @@ pub fn ComboboxItem(props: ComboboxItemProps) -> Element {
         let dom_id = item_id.clone();
         let dis = props.disabled;
         let gid = group_id.clone();
+        let idx = props.index;
         let tracked = Rc::clone(&tracked_dom_id);
+        let tracked_v = Rc::clone(&tracked_value);
         use_effect(use_reactive(
-            (&v, &l, &dom_id, &dis, &gid),
-            move |(val, lbl, id, disabled, grp)| {
+            (&v, &l, &dom_id, &dis, &gid, &idx),
+            move |(val, lbl, id, disabled, grp, explicit_index)| {
+                if rt.is_virtualized_seeded_untracked() {
+                    if let Some(prev_id) = tracked.borrow_mut().take() {
+                        rt.unregister_item(&prev_id);
+                    }
+                    if let Some(prev_v) = tracked_v.borrow_mut().take() {
+                        rt.unregister_item_index(&prev_v);
+                    }
+                    return;
+                }
                 let prev = tracked.borrow().clone();
                 if let Some(prev_id) = prev
                     && prev_id != id
                 {
                     rt.unregister_item(&prev_id);
                 }
+                if let Some(prev_v) = tracked_v.borrow().clone()
+                    && prev_v != val
+                {
+                    rt.unregister_item_index(&prev_v);
+                }
                 *tracked.borrow_mut() = Some(id.clone());
+                *tracked_v.borrow_mut() = Some(val.clone());
+                if let Some(i) = explicit_index {
+                    rt.register_item_index(val.clone(), i);
+                } else {
+                    rt.unregister_item_index(&val);
+                }
                 rt.register_item_with_group(val, lbl, id, disabled, grp);
             },
         ));
@@ -81,9 +114,13 @@ pub fn ComboboxItem(props: ComboboxItemProps) -> Element {
     {
         let rt = ctx.runtime.clone();
         let tracked = Rc::clone(&tracked_dom_id);
+        let tracked_v = Rc::clone(&tracked_value);
         use_drop(move || {
             if let Some(dom_id) = tracked.borrow_mut().take() {
                 rt.unregister_item(&dom_id);
+            }
+            if let Some(val) = tracked_v.borrow_mut().take() {
+                rt.unregister_item_index(&val);
             }
         });
     }
@@ -92,7 +129,8 @@ pub fn ComboboxItem(props: ComboboxItemProps) -> Element {
 
     let attrs = ctx
         .runtime
-        .item_attributes(item_id, &props.value, &label_str, props.disabled);
+        .item_attributes(item_id, &props.value, &label_str, props.disabled)
+        .with_grid_cell(in_row);
     let is_hl = is_visible && attrs.is_highlighted();
     let is_sel = attrs.is_selected();
     let is_dis = attrs.is_disabled();
@@ -100,6 +138,20 @@ pub fn ComboboxItem(props: ComboboxItemProps) -> Element {
         selected: is_sel,
         highlighted: is_hl,
     };
+
+    let mut sel_sig = use_signal(|| is_sel);
+    let mut hl_sig = use_signal(|| is_hl);
+    let mut dis_sig = use_signal(|| is_dis);
+    sync_signal(&mut sel_sig, is_sel);
+    sync_signal(&mut hl_sig, is_hl);
+    sync_signal(&mut dis_sig, is_dis);
+
+    use_context_provider(|| ComboboxItemContext {
+        value: props.value.clone(),
+        selected: sel_sig,
+        highlighted: hl_sig,
+        disabled: dis_sig,
+    });
 
     let mut prev_hl = use_signal(|| false);
     use_effect(use_reactive((&is_hl,), {
@@ -168,7 +220,11 @@ pub fn ComboboxItem(props: ComboboxItemProps) -> Element {
 
     let clk_rt = ctx.runtime.clone();
     let clk_val = props.value.clone();
+    let user_on_click = props.on_click;
     let on_click = EventHandler::new(move |evt: MouseEvent| {
+        if let Some(ref cb) = user_on_click {
+            cb.call(evt.clone());
+        }
         if is_dis {
             return;
         }
@@ -181,11 +237,21 @@ pub fn ComboboxItem(props: ComboboxItemProps) -> Element {
 
     let pm_rt = ctx.runtime.clone();
     let pm_val = props.value.clone();
+    let pm_idx = props.index;
     let on_pointer_move = EventHandler::new(move |evt: PointerEvent| {
-        if is_dis || evt.pointer_type() == "touch" || !pm_rt.highlight_item_on_hover_untracked() {
+        if is_dis
+            || evt.pointer_type() == "touch"
+            || !pm_rt.is_open()
+            || !pm_rt.highlight_item_on_hover_untracked()
+        {
             return;
         }
-        pm_rt.set_highlighted(Some(pm_val.clone()), false);
+        pm_rt.set_highlighted_with_reason_and_index(
+            Some(pm_val.clone()),
+            false,
+            ComboboxHighlightReason::Pointer,
+            pm_idx,
+        );
     });
 
     let id_str = attrs.id().to_owned();
@@ -232,6 +298,64 @@ pub fn ComboboxItem(props: ComboboxItemProps) -> Element {
         div {
             ..merged,
             {body}
+        }
+    }
+}
+
+#[derive(Props, Clone, PartialEq)]
+pub struct ComboboxItemIndicatorProps {
+    #[props(default, into)]
+    pub id: Option<String>,
+    #[props(default = false)]
+    pub keep_mounted: bool,
+    #[props(default, into)]
+    pub class: Option<String>,
+    #[props(default, into)]
+    pub style: Option<String>,
+    #[props(default)]
+    pub child: Option<Callback<Vec<Attribute>, Element>>,
+    #[props(extends = GlobalAttributes)]
+    pub attributes: Vec<Attribute>,
+    #[props(default)]
+    pub children: Element,
+}
+
+#[component]
+pub fn ComboboxItemIndicator(props: ComboboxItemIndicatorProps) -> Element {
+    let ctx = use_combobox_context();
+    let item_ctx = try_consume_context::<ComboboxItemContext>();
+    let is_selected = item_ctx.map(|c| *c.selected.read()).unwrap_or(false);
+
+    if !is_selected && !props.keep_mounted {
+        return rsx! {};
+    }
+
+    let attrs = ComboboxItemIndicatorAttrs::new(is_selected)
+        .with_starting_style(ctx.runtime.data_starting_style().is_some())
+        .with_ending_style(ctx.runtime.data_ending_style().is_some());
+
+    let mut base = Vec::with_capacity(8);
+    push_attr_opt(&mut base, "id", props.id);
+    base.push(Attribute::new("aria-hidden", attrs.aria_hidden(), None, false));
+    base.push(Attribute::new("data-combobox-item-indicator", "", None, false));
+    push_attr_opt(&mut base, "data-selected", attrs.data_selected());
+    push_attr_opt(&mut base, "data-starting-style", attrs.data_starting_style());
+    push_attr_opt(&mut base, "data-ending-style", attrs.data_ending_style());
+    if !is_selected {
+        base.push(Attribute::new("hidden", true, None, false));
+    }
+
+    let user = collect_user_attrs(props.class, props.style, props.attributes);
+    let merged = merge_props(base, user);
+
+    if let Some(child) = props.child {
+        return child.call(merged);
+    }
+
+    rsx! {
+        span {
+            ..merged,
+            {props.children}
         }
     }
 }

@@ -2,7 +2,9 @@ use std::borrow::Cow;
 use std::rc::Rc;
 
 use dioxus::prelude::*;
-use monoxus_core::field::{try_use_field_context, try_use_field_control_context};
+use monoxus_core::field::{
+    try_use_field_context, try_use_field_control_context, try_use_field_item_context,
+};
 use ui_sdk::button::ButtonType;
 use ui_sdk::kernel::{ChangeContext, ChangeEvent, ChangeReason, ChangeSource};
 
@@ -18,8 +20,8 @@ use monoxus_dom_foundation::foundation::{
         resolve_invalid_and_describedby,
     },
     form::{HiddenFormInput, HiddenInputKind, use_form_control_sync_with_epoch},
-    keyboard::is_enter_key,
-    overlay::use_presence,
+    keyboard::{NavKey, is_enter_key, translate_nav_key},
+    overlay::use_presence_with_keep_mounted,
     shared::{ScopeHandle, use_stable_id},
     state::{ControllableConfig, sync_signal, use_controllable_signal_config},
 };
@@ -34,7 +36,7 @@ use super::{
         CheckboxContext, CheckboxGroupContext, try_use_checkbox_group_context,
         use_checkbox_context, use_checkbox_group_context,
     },
-    types::CheckedState,
+    types::{CheckedState, OptionalCheckedState},
 };
 
 /// Props for [`CheckboxRoot`].
@@ -46,8 +48,8 @@ pub struct CheckboxRootProps {
     pub class: Option<String>,
     #[props(default, into)]
     pub style: Option<String>,
-    #[props(default)]
-    pub checked: Option<CheckedState>,
+    #[props(default, into)]
+    pub checked: OptionalCheckedState,
     #[props(default, into)]
     pub default_checked: CheckedState,
     #[props(default)]
@@ -56,6 +58,14 @@ pub struct CheckboxRootProps {
     pub on_checked_change_details: Option<EventHandler<ChangeEvent<CheckedState>>>,
     #[props(default)]
     pub agent: Option<AgentHints>,
+    #[props(default = false)]
+    pub indeterminate: bool,
+    #[props(default = false)]
+    pub parent: bool,
+    #[props(default, into)]
+    pub unchecked_value: Option<String>,
+    #[props(default = true)]
+    pub native_button: bool,
     #[props(default = false)]
     pub disabled: bool,
     #[props(default = false)]
@@ -95,6 +105,7 @@ pub fn CheckboxRoot(props: CheckboxRootProps) -> Element {
     let group_ctx = try_use_checkbox_group_context();
     let field_ctx = try_use_field_context();
     let control_ctx = try_use_field_control_context();
+    let field_item_ctx = try_use_field_item_context();
 
     let effective_name = props
         .name
@@ -107,7 +118,8 @@ pub fn CheckboxRoot(props: CheckboxRootProps) -> Element {
         .or_else(|| group_ctx.as_ref().and_then(|g| g.reactive_form()));
     let effective_disabled = props.disabled
         || group_ctx.as_ref().is_some_and(|g| g.is_disabled())
-        || field_ctx.is_some_and(|f| f.is_disabled());
+        || field_ctx.is_some_and(|f| f.is_disabled())
+        || field_item_ctx.is_some_and(|fi| fi.is_disabled());
     let effective_required = props.required
         || group_ctx.as_ref().is_some_and(|g| g.is_required())
         || field_ctx.is_some_and(|f| f.is_required());
@@ -170,11 +182,44 @@ pub fn CheckboxRoot(props: CheckboxRootProps) -> Element {
         field_describedby.as_deref(),
     );
 
-    let is_in_group = group_ctx.is_some() && props.checked.is_none();
+    let has_group_all_values = group_ctx.as_ref().is_some_and(|g| g.all_values().is_some());
+    let is_group_parent = props.parent && has_group_all_values;
+    let is_in_group =
+        group_ctx.is_some() && !props.parent && props.checked.into_option().is_none();
     let item_val_for_group = props.value.clone();
 
+    let mut reg_child_slot = use_hook(|| CopyValue::new(None::<(String, String)>));
+    if !props.parent
+        && has_group_all_values
+        && let Some(ref g) = group_ctx
+    {
+        if let Ok(prev) = reg_child_slot.try_read().map(|r| r.clone())
+            && let Some((prev_val, prev_id)) = prev
+            && (prev_val != item_val_for_group || prev_id != root_id)
+        {
+            g.unregister_child_id(&prev_val, &prev_id);
+            if prev_val != item_val_for_group {
+                g.unregister_child_disabled(&prev_val);
+            }
+        }
+        g.register_child_id(item_val_for_group.clone(), root_id.clone());
+        g.register_child_disabled(item_val_for_group.clone(), effective_disabled);
+        reg_child_slot.set(Some((item_val_for_group.clone(), root_id.clone())));
+    }
+    use_drop({
+        let group_ctx = group_ctx.clone();
+        move || {
+            if let Some(ref g) = group_ctx
+                && let Ok(Some((val, id))) = reg_child_slot.try_read().map(|r| r.clone())
+            {
+                g.unregister_child_id(&val, &id);
+                g.unregister_child_disabled(&val);
+            }
+        }
+    });
+
     let standalone_ctl = use_controllable_signal_config(
-        ControllableConfig::new(props.checked, props.default_checked)
+        ControllableConfig::new(props.checked.into_option(), props.default_checked)
             .with_explicit_default(props.default_checked != CheckedState::default())
             .with_on_change(props.on_checked_change)
             .with_on_change_details(props.on_checked_change_details)
@@ -187,18 +232,26 @@ pub fn CheckboxRoot(props: CheckboxRootProps) -> Element {
         use_hook(|| CopyValue::new(props.on_checked_change_details));
     on_checked_change_details_slot.set(props.on_checked_change_details);
 
-    let current_checked = if is_in_group {
+    let current_checked = if is_group_parent {
         let g = group_ctx.as_ref().unwrap();
-        if g.is_item_checked(&item_val_for_group) {
+        g.parent_state(props.indeterminate).checked_state()
+    } else if is_in_group {
+        let g = group_ctx.as_ref().unwrap();
+        if props.indeterminate {
+            CheckedState::Indeterminate
+        } else if g.is_item_checked(&item_val_for_group) {
             CheckedState::Checked
         } else {
             CheckedState::Unchecked
         }
+    } else if props.indeterminate {
+        CheckedState::Indeterminate
     } else {
         standalone_ctl.get()
     };
 
-    let initial_checked_for_reset = use_hook(|| props.checked.unwrap_or(props.default_checked));
+    let initial_checked_for_reset =
+        use_hook(|| props.checked.into_option().unwrap_or(props.default_checked));
     let on_reset_fn = {
         let has_group = group_ctx.is_some();
         move || {
@@ -211,9 +264,14 @@ pub fn CheckboxRoot(props: CheckboxRootProps) -> Element {
         }
     };
 
+    let hidden_input_name = if props.parent {
+        None
+    } else {
+        effective_name.clone()
+    };
     let (should_render_input, local_reset_epoch) = use_form_control_sync_with_epoch(
         &root_id,
-        effective_name.as_deref(),
+        hidden_input_name.as_deref(),
         effective_form.as_deref(),
         on_reset_fn,
     );
@@ -384,6 +442,19 @@ pub fn CheckboxRoot(props: CheckboxRootProps) -> Element {
         },
     );
 
+    let aria_controls = if is_group_parent {
+        group_ctx.as_ref().and_then(|g| g.parent_aria_controls())
+    } else {
+        None
+    };
+    let aria_labelledby = if group_ctx.is_none() {
+        control_ctx.and_then(|c| c.mounted_label_id()).or_else(|| {
+            field_ctx.and_then(|f| (!f.is_fieldset()).then(|| f.aria_labelledby()).flatten())
+        })
+    } else {
+        None
+    };
+
     let attrs = CheckboxRootAttributes::new(
         Some(root_id.clone()),
         props.r#type.as_str(),
@@ -393,12 +464,20 @@ pub fn CheckboxRoot(props: CheckboxRootProps) -> Element {
         effective_read_only,
     )
     .with_invalid(effective_invalid)
-    .with_aria_describedby(effective_describedby);
+    .with_aria_describedby(effective_describedby)
+    .with_aria_controls(aria_controls)
+    .with_aria_labelledby(aria_labelledby)
+    .with_parent(props.parent)
+    .with_native_button(props.native_button);
 
     let data_state = attrs.data_state_str();
-    let mut base = Vec::with_capacity(20);
+    let button_type = attrs.button_type();
+    let aria_disabled = attrs.aria_disabled();
+    let tabindex = attrs.tabindex();
+    let native_disabled = attrs.native_disabled();
+    let mut base = Vec::with_capacity(24);
     push_attr_opt(&mut base, "id", attrs.id);
-    base.push(Attribute::new("type", attrs.r#type, None, false));
+    push_attr_opt(&mut base, "type", button_type);
     base.push(Attribute::new("role", attrs.role, None, false));
     base.push(Attribute::new(
         "aria-checked",
@@ -410,7 +489,17 @@ pub fn CheckboxRoot(props: CheckboxRootProps) -> Element {
     push_attr_opt(&mut base, "aria-readonly", attrs.aria_readonly);
     push_attr_opt(&mut base, "aria-invalid", attrs.aria_invalid);
     push_attr_opt(&mut base, "aria-describedby", attrs.aria_describedby);
+    push_attr_opt(&mut base, "aria-controls", attrs.aria_controls);
+    push_attr_opt(&mut base, "aria-labelledby", attrs.aria_labelledby);
+    push_attr_opt(&mut base, "aria-disabled", aria_disabled);
+    if let Some(tabindex) = tabindex {
+        base.push(Attribute::new("tabindex", tabindex, None, false));
+    }
     base.push(Attribute::new("data-state", data_state, None, false));
+    push_attr_opt(&mut base, "data-checked", attrs.data_checked);
+    push_attr_opt(&mut base, "data-unchecked", attrs.data_unchecked);
+    push_attr_opt(&mut base, "data-indeterminate", attrs.data_indeterminate);
+    push_attr_opt(&mut base, "data-parent", attrs.data_parent);
     push_attr_opt(&mut base, "data-disabled", attrs.data_disabled);
     push_attr_opt(&mut base, "data-required", attrs.data_required);
     push_attr_opt(&mut base, "data-readonly", attrs.data_readonly);
@@ -421,63 +510,101 @@ pub fn CheckboxRoot(props: CheckboxRootProps) -> Element {
         None,
         false,
     ));
-    if attrs.disabled {
+    if native_disabled {
         base.push(Attribute::new("disabled", true, None, false));
     }
-    base.push(Attribute::new("value", props.value.clone(), None, false));
+    if props.native_button {
+        base.push(Attribute::new("value", props.value.clone(), None, false));
+    }
 
-    {
+    let trigger_toggle = {
         let group_ctx = group_ctx.clone();
         let item_value = props.value.clone();
+        let ext_indeterminate = props.indeterminate;
+        Rc::new(move |source: ChangeSource| {
+            if effective_disabled || effective_read_only {
+                return;
+            }
+            let ctx = ChangeContext::new(ChangeReason::Toggle, source);
+            if is_group_parent && let Some(ref g) = group_ctx {
+                let outcome = g.toggle_parent_with_context(ext_indeterminate, ctx);
+                if outcome.is_accepted() {
+                    let next = g.parent_state(ext_indeterminate).checked_state();
+                    let ev_ctx = outcome.context().unwrap_or(ctx);
+                    let ev = ChangeEvent::new(next, ev_ctx);
+                    if let Some(details_cb) = on_checked_change_details_slot
+                        .try_read()
+                        .ok()
+                        .and_then(|s| *s)
+                    {
+                        details_cb.call(ev.clone());
+                    }
+                    if !ev.is_canceled()
+                        && let Some(cb) = on_checked_change_slot.try_read().ok().and_then(|s| *s)
+                    {
+                        cb.call(next);
+                    }
+                }
+            } else if is_in_group && let Some(ref g) = group_ctx {
+                let next = if g.is_item_checked(&item_value) {
+                    CheckedState::Unchecked
+                } else {
+                    CheckedState::Checked
+                };
+                let outcome = g.toggle_item_with_context(item_value.clone(), ctx);
+                if outcome.is_accepted() {
+                    let ev_ctx = outcome.context().unwrap_or(ctx);
+                    let ev = ChangeEvent::new(next, ev_ctx);
+                    if let Some(details_cb) = on_checked_change_details_slot
+                        .try_read()
+                        .ok()
+                        .and_then(|s| *s)
+                    {
+                        details_cb.call(ev.clone());
+                    }
+                    if !ev.is_canceled()
+                        && let Some(cb) = on_checked_change_slot.try_read().ok().and_then(|s| *s)
+                    {
+                        cb.call(next);
+                    }
+                }
+            } else {
+                let current = standalone_ctl.peek();
+                standalone_ctl.set_with_context(current.toggle(), ctx);
+            }
+        })
+    };
+
+    {
+        let on_toggle = Rc::clone(&trigger_toggle);
         push_event_handler(
             &mut base,
             "onclick",
             Some(EventHandler::new(move |_evt: MouseEvent| {
-                if !effective_disabled && !effective_read_only {
-                    let ctx = ChangeContext::new(ChangeReason::Toggle, ChangeSource::Mouse);
-                    if is_in_group && let Some(ref g) = group_ctx {
-                        let next = if g.is_item_checked(&item_value) {
-                            CheckedState::Unchecked
-                        } else {
-                            CheckedState::Checked
-                        };
-                        let outcome = g.toggle_item_with_context(item_value.clone(), ctx);
-                        if outcome.is_accepted() {
-                            let ev_ctx = outcome.context().unwrap_or(ctx);
-                            let ev = ChangeEvent::new(next, ev_ctx);
-                            if let Some(details_cb) = on_checked_change_details_slot
-                                .try_read()
-                                .ok()
-                                .and_then(|s| *s)
-                            {
-                                details_cb.call(ev.clone());
-                            }
-                            if !ev.is_canceled()
-                                && let Some(cb) =
-                                    on_checked_change_slot.try_read().ok().and_then(|s| *s)
-                            {
-                                cb.call(next);
-                            }
-                        }
-                    } else {
-                        let current = standalone_ctl.peek();
-                        standalone_ctl.set_with_context(current.toggle(), ctx);
-                    }
-                }
+                on_toggle(ChangeSource::Mouse);
             })),
         );
     }
-    push_event_handler(
-        &mut base,
-        "onkeydown",
-        Some(EventHandler::new(move |evt: KeyboardEvent| {
-            if is_enter_key(&evt.key()) {
-                // Per WAI-ARIA 1.2 Checkbox Pattern, Enter must NOT toggle checkbox.
-                evt.prevent_default();
-            }
-            // Space is left uncancelled so native <button> synthesizes Click on KeyUp with zero double-fire.
-        })),
-    );
+    {
+        let on_toggle = Rc::clone(&trigger_toggle);
+        let native_button = props.native_button;
+        push_event_handler(
+            &mut base,
+            "onkeydown",
+            Some(EventHandler::new(move |evt: KeyboardEvent| {
+                if is_enter_key(&evt.key()) {
+                    // Per WAI-ARIA 1.2 Checkbox Pattern, Enter must NOT toggle checkbox.
+                    evt.prevent_default();
+                } else if !native_button
+                    && matches!(translate_nav_key(&evt.key()), Some(NavKey::Space))
+                {
+                    evt.prevent_default();
+                    on_toggle(ChangeSource::Keyboard);
+                }
+                // Space is left uncancelled on native <button> so Click synthesizes on KeyUp with zero double-fire.
+            })),
+        );
+    }
 
     let mut user = collect_user_attrs(props.class, props.style, extracted.rest);
     if !effective_disabled {
@@ -491,29 +618,53 @@ pub fn CheckboxRoot(props: CheckboxRootProps) -> Element {
 
     let root_el = if let Some(child) = props.child {
         child.call(merged)
-    } else {
+    } else if props.native_button {
         rsx! {
             button {
                 ..merged,
                 {props.children}
             }
         }
+    } else {
+        rsx! {
+            span {
+                ..merged,
+                {props.children}
+            }
+        }
     };
+
+    let render_unchecked_hidden = !current_checked.is_checked()
+        && !props.parent
+        && group_ctx.is_none()
+        && effective_name.is_some()
+        && props.unchecked_value.is_some();
 
     rsx! {
         {root_el}
         if should_render_input {
             HiddenFormInput {
+                id: Some(format!("{root_id}-input")),
                 kind: HiddenInputKind::Checkbox,
-                name: effective_name,
+                name: hidden_input_name,
                 value: props.value.clone(),
                 checked: current_checked.is_checked(),
+                indeterminate: current_checked.is_indeterminate(),
                 disabled: effective_disabled,
                 required: effective_required,
                 read_only: effective_read_only,
-                form: effective_form,
+                form: effective_form.clone(),
                 focus_target_id: root_id.clone(),
                 reset_epoch: effective_reset_epoch,
+            }
+        }
+        if render_unchecked_hidden {
+            input {
+                r#type: "hidden",
+                name: effective_name.as_deref(),
+                value: props.unchecked_value.as_deref().unwrap_or_default(),
+                form: effective_form.as_deref(),
+                disabled: effective_disabled,
             }
         }
     }
@@ -531,6 +682,8 @@ pub struct CheckboxIndicatorProps {
     #[props(default, into)]
     pub style: Option<String>,
     #[props(default = false)]
+    pub keep_mounted: bool,
+    #[props(default = false)]
     pub force_mount: bool,
     #[props(default)]
     pub on_mounted: Option<EventHandler<MountedEvent>>,
@@ -547,14 +700,15 @@ pub struct CheckboxIndicatorProps {
 pub fn CheckboxIndicator(props: CheckboxIndicatorProps) -> Element {
     let ctx = use_checkbox_context();
     let state = ctx.checked_state();
-    let desired_present = props.force_mount || state.is_checked() || state.is_indeterminate();
+    let keep = props.keep_mounted || props.force_mount;
+    let desired_present = state.is_checked() || state.is_indeterminate();
 
     let indicator_id = props
         .id
         .clone()
         .unwrap_or_else(|| ctx.indicator_id().to_string());
 
-    let presence = use_presence(desired_present, &indicator_id, true, None);
+    let presence = use_presence_with_keep_mounted(desired_present, &indicator_id, true, keep, None);
 
     if !presence.should_render() {
         return rsx! {};
@@ -567,18 +721,27 @@ pub fn CheckboxIndicator(props: CheckboxIndicatorProps) -> Element {
         ctx.is_read_only(),
         None,
     )
-    .with_invalid(ctx.is_invalid());
+    .with_invalid(ctx.is_invalid())
+    .with_required(ctx.is_required())
+    .with_starting_style(presence.data_starting_style().is_some())
+    .with_ending_style(presence.data_ending_style().is_some());
 
     let data_state = attrs.data_state_str();
-    let mut base = Vec::with_capacity(8);
+    let mut base = Vec::with_capacity(14);
     push_attr_opt(&mut base, "id", attrs.id);
     if !attrs.style.is_empty() {
         base.push(Attribute::new("style", attrs.style, None, false));
     }
     base.push(Attribute::new("data-state", data_state, None, false));
+    push_attr_opt(&mut base, "data-checked", attrs.data_checked);
+    push_attr_opt(&mut base, "data-unchecked", attrs.data_unchecked);
+    push_attr_opt(&mut base, "data-indeterminate", attrs.data_indeterminate);
     push_attr_opt(&mut base, "data-disabled", attrs.data_disabled);
+    push_attr_opt(&mut base, "data-required", attrs.data_required);
     push_attr_opt(&mut base, "data-readonly", attrs.data_readonly);
     push_attr_opt(&mut base, "data-invalid", attrs.data_invalid);
+    push_attr_opt(&mut base, "data-starting-style", attrs.data_starting_style);
+    push_attr_opt(&mut base, "data-ending-style", attrs.data_ending_style);
     base.push(Attribute::new(
         "data-checkbox-indicator",
         attrs.data_checkbox_indicator,
@@ -616,6 +779,8 @@ pub struct CheckboxGroupProps {
     pub values: Option<Vec<String>>,
     #[props(default)]
     pub default_values: Vec<String>,
+    #[props(default)]
+    pub all_values: Option<Vec<String>>,
     #[props(default)]
     pub on_values_change: Option<EventHandler<Vec<String>>>,
     #[props(default)]
@@ -829,6 +994,12 @@ pub fn CheckboxGroup(props: CheckboxGroupProps) -> Element {
         },
     );
 
+    let mut all_values_sig = use_signal(|| props.all_values.clone());
+    sync_signal(&mut all_values_sig, props.all_values.clone());
+    let child_ids_sig = use_signal(Vec::<(String, String)>::new);
+    let child_disabled_sig = use_signal(Vec::<(String, bool)>::new);
+    let parent_last_change = use_hook(|| CopyValue::new(None));
+
     let group_context = CheckboxGroupContext {
         group_id: group_id.clone(),
         name: effective_name,
@@ -841,6 +1012,10 @@ pub fn CheckboxGroup(props: CheckboxGroupProps) -> Element {
         invalid: invalid_sig,
         values: values_sig,
         values_ctl,
+        all_values: all_values_sig,
+        child_ids: child_ids_sig,
+        child_disabled: child_disabled_sig,
+        parent_last_change,
         label_id: label_id_sig,
         reset_epoch: reset_epoch_sig,
     };
@@ -849,9 +1024,14 @@ pub fn CheckboxGroup(props: CheckboxGroupProps) -> Element {
     let (handle_focus_in, handle_focus_out) =
         use_composite_focus_out(vec![group_id.clone()], props.on_focus_out);
 
+    let effective_labelledby = label_id_sig
+        .read()
+        .clone()
+        .or_else(|| field_ctx.and_then(|f| f.aria_labelledby()));
+
     let attrs = CheckboxGroupAttributes::new(
         Some(group_id),
-        label_id_sig.read().clone(),
+        effective_labelledby,
         effective_disabled,
         effective_required,
         effective_read_only,

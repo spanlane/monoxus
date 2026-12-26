@@ -32,7 +32,8 @@ use monoxus_dom_foundation::foundation::{
 
 use super::runtime::{
     DEFAULT_RESIZABLE_REM_SIZE_PX, OptionalResizableSize, ResizableGroupContext,
-    ResizableStorageHandle, use_resizable_group_context, use_resizable_group_runtime,
+    ResizableStorageHandle, start_dom_drag_with_capture, use_resizable_group_context,
+    use_resizable_group_runtime,
 };
 #[cfg(target_arch = "wasm32")]
 use super::runtime::hydrate_layout_wasm_local_storage;
@@ -45,7 +46,7 @@ pub struct ResizablePanelGroupProps {
     pub id: Option<String>,
     #[props(default)]
     pub orientation: ResizableOrientation,
-    #[props(default, into)]
+    #[props(default)]
     pub direction: Option<ResizableDirection>,
     #[props(default)]
     pub layout: Option<Vec<f64>>,
@@ -630,7 +631,8 @@ pub fn ResizableHandle(props: ResizableHandleProps) -> Element {
                 let captured_pid = try_set_pointer_capture(&evt.data(), handle_el.as_ref());
                 let pid = captured_pid.or(Some(extracted_pid));
                 let is_touch = evt.pointer_type() == "touch";
-                if !ctx.start_drag_with_capture(
+                if !start_dom_drag_with_capture(
+                    ctx,
                     &hid,
                     coords.x,
                     coords.y,

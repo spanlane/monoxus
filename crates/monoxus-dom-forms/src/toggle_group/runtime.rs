@@ -5,7 +5,10 @@ use monoxus_dom_foundation::foundation::{host::dom_host, shared::Direction};
 
 use super::types::{ToggleGroupMode, ToggleGroupOrientation};
 
-pub use monoxus_core::toggle_group::{ToggleGroupRuntime, use_toggle_group_runtime_with_host};
+pub use monoxus_core::toggle_group::{
+    ToggleGroupContext, ToggleGroupRuntime, provide_toggle_group_context,
+    try_use_toggle_group_context, use_toggle_group_runtime_with_host,
+};
 
 #[allow(clippy::too_many_arguments)]
 pub fn use_toggle_group_runtime(

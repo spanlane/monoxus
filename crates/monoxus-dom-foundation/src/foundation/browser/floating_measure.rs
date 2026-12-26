@@ -101,8 +101,7 @@ pub fn start_floating_auto_update_monitor(
     content_id: &str,
     mut on_event: impl FnMut(FloatingAutoUpdateEvent) + 'static,
 ) -> WatcherGuard {
-    let runtime = dioxus::core::Runtime::try_current();
-    let scope_id = runtime.as_ref().and_then(|rt| rt.try_current_scope_id());
+    let live_scope = super::LiveScopeHandle::capture_current();
     oxidase::watcher::watch_floating_auto_update(
         anchor_ids,
         content_id,
@@ -115,9 +114,8 @@ pub fn start_floating_auto_update_monitor(
                     FloatingAutoUpdateEvent::Update
                 }
             };
-            if let Some(rt) = &runtime {
-                let scope = scope_id.unwrap_or(dioxus::core::ScopeId::ROOT);
-                rt.in_scope(scope, || on_event(event));
+            if let Some(scope) = &live_scope {
+                scope.run(|| on_event(event));
             } else {
                 on_event(event);
             }
@@ -283,4 +281,65 @@ pub fn get_element_offset_rect(id: &str) -> Option<Rect> {
         rect.width as f32,
         rect.height as f32,
     ))
+}
+
+pub use oxidase::dom::DomChildrenSnapshot;
+
+/// Deep-clones all child nodes of `source_id` into an opaque snapshot with `id` attributes
+/// recursively stripped so mounted clones never collide with live DOM IDs.
+#[doc(hidden)]
+pub fn capture_children_snapshot(source_id: &str) -> Option<DomChildrenSnapshot> {
+    if source_id.is_empty() {
+        return None;
+    }
+    oxidase::dom::Document::current()?.capture_children_snapshot(source_id)
+}
+
+/// Replaces all children of `target_id` with cloned nodes from `snapshot`.
+#[doc(hidden)]
+pub fn mount_children_snapshot(target_id: &str, snapshot: &DomChildrenSnapshot) -> bool {
+    if target_id.is_empty() {
+        return false;
+    }
+    oxidase::dom::Document::current()
+        .is_some_and(|doc| doc.mount_children_snapshot(target_id, snapshot))
+}
+
+/// Temporarily applies inline style overrides across one or more elements (suspending
+/// transitions/animations), measures `target_id`'s untransformed border-box `(width, height)`,
+/// and restores all original inline properties and `!important` priorities.
+#[doc(hidden)]
+pub fn measure_with_style_overrides(
+    target_id: &str,
+    overrides: &[(&str, &[(&str, Option<&str>)])],
+) -> Option<(f64, f64)> {
+    if target_id.is_empty() {
+        return None;
+    }
+    oxidase::dom::Document::current()?.measure_with_style_overrides(target_id, overrides)
+}
+
+/// Watches `element_id` via `observe_transition_lifecycle` and invokes `on_finish` once
+/// after all running CSS transitions/animations finish (or on the next frame if none run).
+#[doc(hidden)]
+pub fn watch_animations_finish(
+    element_id: &str,
+    on_finish: impl FnOnce() + 'static,
+) -> WatcherGuard {
+    if element_id.is_empty() {
+        return WatcherGuard::noop();
+    }
+    let mut callback = Some(on_finish);
+    start_presence_monitor(
+        element_id,
+        PresenceCloseCycleId::from_raw(1),
+        move |evt| {
+            if matches!(evt, PresenceMonitorEvent::Stopped { .. }) {
+                return;
+            }
+            if let Some(cb) = callback.take() {
+                cb();
+            }
+        },
+    )
 }

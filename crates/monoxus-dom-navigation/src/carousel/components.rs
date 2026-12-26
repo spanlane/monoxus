@@ -1,7 +1,6 @@
 use std::borrow::Cow;
 use std::cell::RefCell;
 use std::rc::Rc;
-use std::time::Duration;
 
 use dioxus::core::{AttributeValue, Event, ListenerCallback};
 use dioxus::html::PlatformEventData;
@@ -22,11 +21,14 @@ use monoxus_dom_foundation::agent::{
 use monoxus_dom_foundation::foundation::{
     browser::{ResizeObserverBox, is_focus_within_element, start_resize_monitor},
     compose::{collect_user_attrs, merge_props, push_attr_opt, push_event_handler},
+    host::dom_host,
     keyboard::{is_ime_composing_key, translate_nav_key},
     shared::{Direction, ScopeHandle, use_direction_context, use_stable_id},
 };
 
-use super::runtime::{CarouselApi, use_carousel, use_carousel_runtime};
+use super::runtime::{
+    CarouselApi, use_carousel, use_carousel_autoplay_with_host, use_carousel_runtime,
+};
 
 #[derive(Clone, Copy)]
 struct CarouselViewportPresent;
@@ -80,28 +82,22 @@ fn is_focus_within_play_toggle(api: CarouselApi) -> bool {
 }
 
 fn use_carousel_autoplay(api: CarouselApi, root_id: &str) {
-    let mut autoplay_gen = use_hook(|| CopyValue::new(0u64));
-    let mut remaining_ms = use_hook(|| CopyValue::new(None::<f64>));
-    let mut started_at_ms = use_hook(|| CopyValue::new(None::<f64>));
-    let mut last_active_index = use_hook(|| CopyValue::new(api.peek_snapshot_values().0));
-    let mut last_interval_ms = use_hook(|| CopyValue::new(5000u32));
-
     // Cross-host document visibility observer -> CarouselPauseCause::Hidden.
     let mut visibility_guard: CopyValue<Option<WatcherGuard>> = use_hook(|| {
-        let runtime_weak =
-            dioxus::core::Runtime::try_current().map(|rt| Rc::downgrade(&rt));
-        let scope_id = dioxus::core::Runtime::try_current()
-            .as_ref()
-            .and_then(|rt| rt.try_current_scope_id());
+        let scope_weak =
+            monoxus_dom_foundation::foundation::browser::LiveScopeHandle::capture_current()
+                .map(|h| h.downgrade());
         let guard = oxidase::dom::observer::observe_visibility_change(move |visibility| {
             let hidden = !visibility.is_visible();
             let apply = || {
                 api.set_pause_cause(CarouselPauseCause::Hidden, hidden);
             };
-            if let Some(rt) = runtime_weak.as_ref().and_then(|w| w.upgrade()) {
-                let scope = scope_id.unwrap_or(dioxus::core::ScopeId::ROOT);
-                rt.in_scope(scope, apply);
-            } else if runtime_weak.is_none() {
+            if let Some(scope) = scope_weak
+                .as_ref()
+                .and_then(monoxus_dom_foundation::foundation::browser::WeakLiveScopeHandle::upgrade)
+            {
+                scope.run(apply);
+            } else if scope_weak.is_none() {
                 apply();
             }
         })
@@ -182,67 +178,10 @@ fn use_carousel_autoplay(api: CarouselApi, root_id: &str) {
     #[cfg(not(target_arch = "wasm32"))]
     let _ = root_id;
 
-    // Generation-guarded autoplay timer loop with remaining-time pause tracking.
-    use_effect(move || {
-        let playing = api.is_playing();
-        let paused = api.is_paused();
-        let disabled = api.is_disabled();
-        let active_index = api.active_index();
-        let snap_count = api.snap_count();
-        let interval_ms = api.options().interval_ms;
-
-        let next_gen = autoplay_gen.peek().wrapping_add(1);
-        autoplay_gen.set(next_gen);
-
-        if disabled || !playing || snap_count <= 1 {
-            remaining_ms.set(None);
-            started_at_ms.set(None);
-            last_active_index.set(active_index);
-            last_interval_ms.set(interval_ms);
-            return;
-        }
-
-        if active_index != *last_active_index.peek() || interval_ms != *last_interval_ms.peek() {
-            remaining_ms.set(None);
-            started_at_ms.set(None);
-            last_active_index.set(active_index);
-            last_interval_ms.set(interval_ms);
-        }
-
-        if paused {
-            let prev_started = *started_at_ms.peek();
-            if let Some(started) = prev_started {
-                started_at_ms.set(None);
-                let elapsed = (oxidase::time::monotonic_now_ms() - started).max(0.0);
-                let base = remaining_ms.peek().unwrap_or(interval_ms as f64);
-                remaining_ms.set(Some((base - elapsed).max(0.0)));
-            }
-            return;
-        }
-
-        let wait_ms = remaining_ms.peek().unwrap_or(interval_ms as f64).max(0.0);
-        remaining_ms.set(Some(wait_ms));
-        started_at_ms.set(Some(oxidase::time::monotonic_now_ms()));
-
-        let delay_dur = Duration::from_millis(wait_ms.ceil() as u64);
-        spawn(async move {
-            futures_timer::Delay::new(delay_dur).await;
-            if *autoplay_gen.peek() != next_gen {
-                return;
-            }
-            let (_, _, snaps, playing_now, paused_now) = api.peek_snapshot_values();
-            if !playing_now || paused_now || api.is_disabled() || snaps <= 1 {
-                return;
-            }
-            remaining_ms.set(None);
-            started_at_ms.set(None);
-            let _ = api.scroll_next_with_reason(CarouselChangeReason::Timeout);
-        });
-    });
+    // Host-neutral generation-guarded, pause-aware autoplay timer via ClockHost.
+    use_carousel_autoplay_with_host(api.core(), dom_host());
 
     use_drop(move || {
-        let next_gen = autoplay_gen.peek().wrapping_add(1);
-        autoplay_gen.set(next_gen);
         api.stop_drag_guards();
         if let Ok(mut slot) = visibility_guard.try_write()
             && let Some(guard) = slot.take()

@@ -12,6 +12,10 @@ use crate::toast::runtime::{
 use crate::toast::state::ToastStore;
 use crate::toast::types::{ToastId, normalize_toaster_id, toast_dom_id};
 use dioxus::prelude::*;
+pub use monoxus_core::toast::{
+    ToastVisibilityManager, VisibilityTransition, evaluate_landmark_hotkey, key_to_hotkey_name,
+    matches_landmark_hotkey, matches_landmark_hotkey_with_modifiers,
+};
 
 thread_local! {
     static POST_DISMISS_SEQ: std::cell::Cell<u64> = const { std::cell::Cell::new(0) };
@@ -401,36 +405,6 @@ pub(crate) fn resolve_enclosing_viewport_id(toast_dom_id: &str) -> Option<String
         .filter(|s| !s.is_empty())
 }
 
-/// Checks if a keyboard event key matches the configured landmark hotkey.
-///
-/// Supports exact and case-insensitive matching (e.g. "F6" matches "f6" or "F6").
-pub fn matches_landmark_hotkey(pressed_key: &str, configured_hotkey: &str) -> bool {
-    if pressed_key.eq_ignore_ascii_case(configured_hotkey) {
-        return true;
-    }
-    let stripped_pressed = pressed_key.strip_prefix("Key").unwrap_or(pressed_key);
-    let stripped_config = configured_hotkey
-        .strip_prefix("Key")
-        .unwrap_or(configured_hotkey);
-    stripped_pressed.eq_ignore_ascii_case(stripped_config)
-}
-
-/// Evaluates a keydown event against the toast landmark hotkey configuration.
-///
-/// Returns `Some(viewport_id)` if the hotkey matches and landmark focus should be triggered,
-/// or `None` if the key is unrelated.
-pub fn evaluate_landmark_hotkey(
-    pressed_key: &str,
-    configured_hotkey: &str,
-    viewport_id: &str,
-) -> Option<String> {
-    if matches_landmark_hotkey(pressed_key, configured_hotkey) {
-        Some(viewport_id.to_string())
-    } else {
-        None
-    }
-}
-
 /// Focuses the landmark viewport container element by ID.
 ///
 /// Dispatches immediate focus where supported and schedules next-frame confirmation
@@ -547,58 +521,6 @@ pub(crate) fn handle_landmark_keydown_with_origin_for_toaster(
         true
     } else {
         false
-    }
-}
-
-/// Transition outcome of a document visibility change.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum VisibilityTransition {
-    /// Document was hidden and active countdown timers were paused.
-    Paused,
-    /// Document became visible and paused timers were resumed.
-    Resumed,
-    /// Visibility state was unchanged or pausing on hidden page is disabled.
-    Unchanged,
-}
-
-/// State machine managing document/tab visibility changes and pausing toast timers.
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub struct ToastVisibilityManager {
-    pub page_hidden: bool,
-    pub pause_when_page_is_hidden: bool,
-}
-
-impl ToastVisibilityManager {
-    pub fn new(pause_when_page_is_hidden: bool) -> Self {
-        Self {
-            page_hidden: false,
-            pause_when_page_is_hidden,
-        }
-    }
-
-    pub fn with_hidden(mut self, hidden: bool) -> Self {
-        self.page_hidden = hidden;
-        self
-    }
-
-    /// Processes a visibility change event (`is_visible: true` if document is visible, `false` if hidden).
-    pub fn handle_visibility_change(&mut self, is_visible: bool) -> VisibilityTransition {
-        let hidden = !is_visible;
-        if self.page_hidden == hidden {
-            return VisibilityTransition::Unchanged;
-        }
-
-        self.page_hidden = hidden;
-
-        if !self.pause_when_page_is_hidden {
-            return VisibilityTransition::Unchanged;
-        }
-
-        if hidden {
-            VisibilityTransition::Paused
-        } else {
-            VisibilityTransition::Resumed
-        }
     }
 }
 

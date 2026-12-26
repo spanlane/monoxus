@@ -1,17 +1,19 @@
-use std::{borrow::Cow, cell::Cell, rc::Rc, time::Duration};
+use std::borrow::Cow;
 
 use dioxus::prelude::*;
-use futures_timer::Delay;
 
 use monoxus_dom_foundation::foundation::{
     compose::{collect_user_attrs, merge_props, push_attr_opt, push_event_handler},
     shared::{ScopeHandle, use_stable_id},
-    state::{sync_signal, use_controllable_signal},
+    state::use_controllable_signal,
 };
 
 use super::{
     relationships::AvatarRelationships,
-    runtime::{AvatarContext, AvatarImageProbe, use_avatar_context, watch_avatar_image},
+    runtime::{
+        AvatarContext, AvatarImageProbe, use_avatar_context, use_avatar_fallback_delay,
+        watch_avatar_image,
+    },
     types::AvatarImageLoadingStatus,
 };
 
@@ -105,6 +107,8 @@ pub struct AvatarImageProps {
     pub referrerpolicy: Option<String>,
     #[props(default)]
     pub on_loading_status_change: Option<EventHandler<AvatarImageLoadingStatus>>,
+    #[props(default = false)]
+    pub keep_mounted: bool,
     #[props(default)]
     pub child: Option<Callback<Vec<Attribute>, Element>>,
     #[props(default)]
@@ -213,15 +217,17 @@ pub fn AvatarImage(props: AvatarImageProps) -> Element {
         },
     ));
 
-    let attrs = context.image_attributes();
-    if !attrs.data_status.eq("loaded") {
-        return rsx! {};
+    let attrs = context.image_attributes_with_keep_mounted(props.keep_mounted);
+    if !props.keep_mounted {
+        if !attrs.data_status.eq("loaded") {
+            return rsx! {};
+        }
+        if props.src.as_deref().is_none_or(str::is_empty) {
+            return rsx! {};
+        }
     }
-    let Some(src) = props.src.filter(|value| !value.is_empty()) else {
-        return rsx! {};
-    };
 
-    let mut base = Vec::with_capacity(7);
+    let mut base = Vec::with_capacity(10);
     base.push(Attribute::new(
         "id",
         props
@@ -230,7 +236,7 @@ pub fn AvatarImage(props: AvatarImageProps) -> Element {
         None,
         false,
     ));
-    base.push(Attribute::new("src", src, None, false));
+    push_attr_opt(&mut base, "src", props.src.filter(|value| !value.is_empty()));
     push_attr_opt(&mut base, "alt", props.alt);
     push_attr_opt(&mut base, "crossorigin", props.crossorigin);
     push_attr_opt(&mut base, "referrerpolicy", props.referrerpolicy);
@@ -240,6 +246,9 @@ pub fn AvatarImage(props: AvatarImageProps) -> Element {
         None,
         false,
     ));
+    push_attr_opt(&mut base, "data-loading", attrs.data_loading);
+    push_attr_opt(&mut base, "data-error", attrs.data_error);
+    push_attr_opt(&mut base, "aria-hidden", attrs.aria_hidden);
     base.push(Attribute::new(
         "data-avatar-image",
         attrs.data_avatar_image,
@@ -273,6 +282,8 @@ pub struct AvatarFallbackProps {
     #[props(default)]
     pub delay_ms: Option<u64>,
     #[props(default)]
+    pub delay: Option<u64>,
+    #[props(default)]
     pub child: Option<Callback<Vec<Attribute>, Element>>,
     #[props(default)]
     pub on_mounted: Option<EventHandler<MountedEvent>>,
@@ -286,62 +297,9 @@ pub struct AvatarFallbackProps {
 pub fn AvatarFallback(props: AvatarFallbackProps) -> Element {
     let context = use_avatar_context();
     let status = context.status();
-    let delay_ms = props.delay_ms;
-    let mut elapsed = use_signal(|| delay_ms.unwrap_or(0) == 0);
-    let mut task = use_signal(|| None::<dioxus::core::Task>);
-    let generation = use_hook(|| Rc::new(Cell::new(0_u64)));
-    let alive = use_hook(|| Rc::new(Cell::new(true)));
+    let effective_delay = props.delay.or(props.delay_ms);
 
-    use_drop({
-        let generation = generation.clone();
-        let alive = alive.clone();
-        move || {
-            alive.set(false);
-            generation.set(generation.get().wrapping_add(1));
-            if let Ok(mut slot) = task.try_write()
-                && let Some(t) = slot.take()
-            {
-                t.cancel();
-            }
-        }
-    });
-
-    use_effect(use_reactive((&delay_ms,), {
-        let generation = generation.clone();
-        let alive = alive.clone();
-        move |(delay_ms,)| {
-            generation.set(generation.get().wrapping_add(1));
-            let current = generation.get();
-            if let Ok(mut slot) = task.try_write()
-                && let Some(t) = slot.take()
-            {
-                t.cancel();
-            }
-            let milliseconds = delay_ms.unwrap_or(0);
-            if milliseconds == 0 {
-                sync_signal(&mut elapsed, true);
-                return;
-            }
-            sync_signal(&mut elapsed, false);
-            let mut fallback_elapsed = elapsed;
-            let generation = generation.clone();
-            let alive = alive.clone();
-            let handle = spawn(async move {
-                Delay::new(Duration::from_millis(milliseconds)).await;
-                if alive.get()
-                    && generation.get() == current
-                    && let Ok(mut guard) = fallback_elapsed.try_write()
-                {
-                    *guard = true;
-                }
-            });
-            if let Ok(mut slot) = task.try_write() {
-                *slot = Some(handle);
-            }
-        }
-    }));
-
-    if !*elapsed.read() || status.is_loaded() {
+    if !use_avatar_fallback_delay(status, effective_delay) {
         return rsx! {};
     }
 

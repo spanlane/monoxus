@@ -1,8 +1,5 @@
 use dioxus::prelude::*;
-use monoxus::dialog::{
-    DialogClose, DialogContent, DialogDescription, DialogOverlay, DialogPortal, DialogRoot,
-    DialogTitle, DialogTrigger,
-};
+use monoxus::Dialog;
 
 use crate::components::{DocPageHeader, DocPageShell, PageHead};
 use crate::docs_data::find_markdown_doc;
@@ -40,7 +37,7 @@ fn MarkdownDocView(section: String, slug: String) -> Element {
             PageHead {
                 title: "Document Not Found — Monoxus".to_string(),
                 description: format!("No documentation page matched /docs/{section}/{slug}."),
-                robots: Some("noindex, follow".to_string()),
+                robots: "noindex, follow".to_string(),
             }
             DocPageShell {
                 toc: Vec::new(),
@@ -74,7 +71,7 @@ fn MarkdownDocView(section: String, slug: String) -> Element {
         PageHead {
             title: format!("{} — Monoxus", doc.title),
             description: doc.description.to_string(),
-            canonical_path: Some(current_path.clone()),
+            canonical_path: current_path.clone(),
         }
         DocPageShell {
             toc: doc.toc.to_vec(),
@@ -127,28 +124,28 @@ fn GettingStartedDialogPreview() -> Element {
             }
             div {
                 class: "flex min-h-[180px] w-full items-center justify-center bg-zinc-50/80 p-6 sm:p-10 dark:bg-neutral-900/50",
-                DialogRoot {
-                    DialogTrigger {
+                Dialog {
+                    Dialog::Trigger {
                         class: "inline-flex h-10 items-center justify-center rounded-button bg-dark px-4 text-sm font-medium text-background shadow-btn transition-colors hover:bg-dark/90",
                         "Edit Profile"
                     }
-                    DialogPortal {
-                        DialogOverlay {
+                    Dialog::Portal {
+                        Dialog::Backdrop {
                             class: "fixed inset-0 z-50 bg-black/50 backdrop-blur-[1px]",
                         }
-                        DialogContent {
+                        Dialog::Popup {
                             class: "fixed left-1/2 top-1/2 z-50 w-[calc(100%-2rem)] max-w-md -translate-x-1/2 -translate-y-1/2 rounded-card-sm border border-border-card bg-background p-6 shadow-popover outline-none",
-                            DialogTitle {
+                            Dialog::Title {
                                 class: "text-base font-semibold tracking-tight text-foreground",
                                 "Edit Profile"
                             }
-                            DialogDescription {
+                            Dialog::Description {
                                 class: "mt-1.5 text-sm text-muted-foreground",
                                 "Update your display name and preferences."
                             }
                             div {
                                 class: "mt-6 flex justify-end",
-                                DialogClose {
+                                Dialog::Close {
                                     class: "inline-flex h-9 items-center justify-center rounded-button bg-dark px-4 text-sm font-medium text-background shadow-btn transition-colors hover:bg-dark/90",
                                     "Done"
                                 }

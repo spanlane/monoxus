@@ -7,6 +7,26 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.5.0](https://github.com/spanlane/monoxus/compare/monoxus-v0.4.3...monoxus-v0.5.0) - 2026-12-25
+
+### Added
+
+- *(monoxus-core)* lift host-neutral Dioxus runtime orchestration (`OverlayAnimatingHost`, popup viewport/auto-resize, toast metrics, hover/corridor/dismiss coordination, and capability traits) into `monoxus-core 0.3.0`
+- *(primitives)* add Base UI Waves 2-12 behavioral parity and defaults across all 48 primitives, including `Slider::Mark` / `Slider::MarkLabel`, `PreviewCard`, `OtpField`, and updated `Drawer`, `Menu`, `Popover`, `Tooltip`, `Select`, `Combobox`, `NavigationMenu`, `ScrollArea`, and `Toast` parts
+- *(site)* launch `monoxus.com` static-site-generated documentation and mobile-responsive pre-rendered Storybooxus interactive workbench routes
+- *(host)* add `ScrollHost`, `SmoothScrollController`, and `FocusHost::blur_by_id` in `monoxus-core` and `monoxus-dom-foundation`
+
+### Changed
+
+- *(breaking)* remove legacy Radix/Vaul compatibility parts and deprecated primitive aliases (`Dialog::Overlay` -> `Dialog::Backdrop`, `Dialog::Content` -> `Dialog::Popup`, `DropdownMenu` -> `Menu`, `HoverCard` -> `PreviewCard`, `PinInput` -> `OtpField`)
+- *(deps)* upgrade positioning and runtime dependencies to `floating-rs 0.1.0`, `ui-sdk 0.5.0`, `oxidase 0.4.18`, `monoxus-dom-* 0.2.0`, and Blitz `spanlane-main-v0.3.20`
+- *(site)* unify build-time and doc-page syntax highlighting on `syntax-highlight 0.1.0`
+- *(examples)* retire the legacy playground example in favor of `site/` and Storybooxus
+
+### Fixed
+
+- *(menubar,scroll-area)* restore Escape trigger focus via core surface and subtract scrollbar box insets from thumb geometry
+
 ## [0.4.3](https://github.com/spanlane/monoxus/compare/monoxus-v0.4.2...monoxus-v0.4.3) - 2026-12-15
 
 ### Fixed

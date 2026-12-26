@@ -1,23 +1,24 @@
-use std::{borrow::Cow, cell::RefCell, rc::Rc};
+use std::{borrow::Cow, rc::Rc};
 
 use dioxus::prelude::*;
-use ui_sdk::kernel::{ChangeContext, ChangeEvent, ChangeReason, ChangeSource};
+use monoxus_core::popover::use_popover_handle_attachment;
+use ui_sdk::kernel::ChangeEvent;
 
 use monoxus_dom_foundation::agent::{
     ActionDescriptor, AgentHints, AgentSurface, ComponentSnapshot, DispatchExecResult,
     SnapshotValue, SurfaceMetaDefaults, cancel_current_agent_action, use_agent_surface,
 };
 use monoxus_dom_foundation::foundation::{
-    overlay::{
-        AnyPopoverHandle, FloatingLayer, PlacementSide, PopoverHandleProp,
-        use_overlay_handle_version,
-    },
+    overlay::{FloatingLayer, PlacementSide, PopoverHandleProp, use_overlay_handle_version},
     shared::{ScopeHandle, use_stable_id},
-    state::{ControllableConfig, use_controllable_signal_config},
+    state::{ControllableConfig, sync_signal, use_controllable_signal_config},
 };
 use crate::popover::{
-    components::PopoverContext, relationships::PopoverRelationships,
-    runtime::use_popover_runtime_with_ctl, state::Popover, types::POPOVER_GEOMETRY_NAMESPACE,
+    components::PopoverContext,
+    relationships::PopoverRelationships,
+    runtime::use_popover_runtime_with_ctl,
+    state::Popover,
+    types::{POPOVER_GEOMETRY_NAMESPACE, PopoverModalMode, PopoverModalProp},
 };
 
 #[derive(Props, Clone, PartialEq)]
@@ -34,8 +35,12 @@ pub struct PopoverRootProps {
     pub on_open_change_details: Option<EventHandler<ChangeEvent<bool>>>,
     #[props(default)]
     pub on_open_change_complete: Option<EventHandler<bool>>,
-    #[props(default)]
-    pub modal: Option<bool>,
+    #[props(default, into)]
+    pub modal: PopoverModalProp,
+    #[props(default, into)]
+    pub trigger_id: Option<String>,
+    #[props(default, into)]
+    pub default_trigger_id: Option<String>,
     #[props(default, into)]
     pub handle: PopoverHandleProp,
     #[props(default)]
@@ -53,6 +58,8 @@ pub fn PopoverRoot(props: PopoverRootProps) -> Element {
         on_open_change_details,
         on_open_change_complete,
         modal,
+        trigger_id,
+        default_trigger_id,
         handle,
         agent,
         children,
@@ -74,66 +81,18 @@ pub fn PopoverRoot(props: PopoverRootProps) -> Element {
     let root_id = relationships.root_id().to_owned();
 
     let _handle_version = use_overlay_handle_version(handle.as_any());
-
-    let attached_handle: Rc<RefCell<Option<(AnyPopoverHandle, String)>>> =
-        use_hook(|| Rc::new(RefCell::new(None)));
-    {
-        let mut slot = attached_handle.borrow_mut();
-        let needs_rebind = match (&*slot, handle.as_any()) {
-            (Some((prev, prev_rid)), Some(next)) => prev != next || prev_rid != &root_id,
-            (Some(_), None) | (None, Some(_)) => true,
-            (None, None) => false,
-        };
-        if needs_rebind {
-            if let Some((prev, prev_rid)) = slot.take() {
-                prev.detach_root(&prev_rid);
-            }
-            if let Some(next) = handle.as_any() {
-                let reader_ctl = open_ctl;
-                let setter_ctl = open_ctl;
-                next.attach_root(
-                    root_id.clone(),
-                    Rc::new(move || reader_ctl.try_peek_cloned().unwrap_or(false)),
-                    Rc::new(move |next_open| {
-                        setter_ctl.set_with_context(
-                            next_open,
-                            ChangeContext::new(
-                                ChangeReason::Programmatic,
-                                ChangeSource::Programmatic,
-                            ),
-                        );
-                    }),
-                );
-                *slot = Some((next.clone(), root_id.clone()));
-            }
-        }
-    }
-    let attached_for_drop = Rc::clone(&attached_handle);
-    use_drop(move || {
-        if let Some((prev, prev_rid)) = attached_for_drop.borrow_mut().take() {
-            prev.detach_root(&prev_rid);
-        }
-    });
+    let mut handle_sig = use_signal(|| handle.as_any().cloned());
+    sync_signal(&mut handle_sig, handle.as_any().cloned());
 
     let is_open = open_signal();
-    if let Some(any_handle) = handle.as_any() {
-        any_handle.sync_open_state_for_root(&root_id, is_open);
-    }
-
-    let handle_active_trigger_id = handle.as_any().and_then(|h| h.active_trigger_id());
+    let handle_active_trigger_id = trigger_id
+        .clone()
+        .filter(|tid| !tid.is_empty())
+        .or_else(|| handle.as_any().and_then(|h| h.active_trigger_id()));
     let handle_active_trigger_mounted = handle.as_any().and_then(|h| h.active_trigger_mounted());
 
-    let is_modal = modal.unwrap_or(false);
-
-    let mut popover = if is_modal {
-        Popover::new_modal(scope, is_open)
-    } else {
-        Popover::new(scope, is_open)
-    };
-
-    if let Some(m) = modal {
-        popover = popover.with_modal(m);
-    }
+    let modal_mode = modal.resolve().unwrap_or(PopoverModalMode::False);
+    let mut popover = Popover::new(scope, is_open).with_modal_mode(modal_mode);
 
     let floating = FloatingLayer::new(PlacementSide::Bottom)
         .with_side_offset(4.0)
@@ -142,11 +101,22 @@ pub fn PopoverRoot(props: PopoverRootProps) -> Element {
         .with_namespace(POPOVER_GEOMETRY_NAMESPACE);
     popover = popover.with_floating(floating);
     if let Some(any_handle) = handle.as_any() {
-        for tid in any_handle.registered_trigger_ids() {
-            popover
-                .lifecycle_mut()
-                .dismiss_layer_mut()
-                .register_branch(tid);
+        if modal_mode == PopoverModalMode::True {
+            if let Some(ref active_tid) = handle_active_trigger_id
+                && !active_tid.is_empty()
+            {
+                popover
+                    .lifecycle_mut()
+                    .dismiss_layer_mut()
+                    .register_branch(active_tid.clone());
+            }
+        } else {
+            for tid in any_handle.registered_trigger_ids() {
+                popover
+                    .lifecycle_mut()
+                    .dismiss_layer_mut()
+                    .register_branch(tid);
+            }
         }
     }
 
@@ -161,6 +131,16 @@ pub fn PopoverRoot(props: PopoverRootProps) -> Element {
     if runtime_sig.peek().popover() != runtime.popover() {
         runtime_sig.set(runtime.clone());
     }
+
+    use_popover_handle_attachment(
+        handle.as_any().cloned(),
+        root_id,
+        is_open,
+        trigger_id,
+        default_trigger_id,
+        open_ctl,
+        &runtime,
+    );
 
     let agent_label = id.unwrap_or_else(|| "Popover".to_owned());
     use_agent_surface(
@@ -216,6 +196,7 @@ pub fn PopoverRoot(props: PopoverRootProps) -> Element {
         title_id,
         description_id,
         content_id,
+        handle: handle_sig,
     });
 
     rsx! {

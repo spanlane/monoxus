@@ -15,6 +15,7 @@ pub struct NavigationMenuRootAttributes {
     pub aria_label: Option<String>,
     pub dir: &'static str,
     pub data_orientation: &'static str,
+    pub data_open: Option<&'static str>,
     pub data_monoxus_navigation_menu_root: &'static str,
 }
 
@@ -35,6 +36,10 @@ impl NavigationMenuRootAttributes {
         self.data_orientation
     }
 
+    pub const fn data_open(&self) -> Option<&'static str> {
+        self.data_open
+    }
+
     pub const fn data_monoxus_navigation_menu_root(&self) -> &'static str {
         self.data_monoxus_navigation_menu_root
     }
@@ -49,6 +54,7 @@ impl From<ui_sdk::navigation_menu::attrs::NavigationMenuRootAttributes>
             aria_label: attrs.aria_label,
             dir: attrs.dir,
             data_orientation: attrs.data_orientation,
+            data_open: attrs.data_open,
             data_monoxus_navigation_menu_root: "",
         }
     }

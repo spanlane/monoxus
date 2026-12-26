@@ -6,4 +6,4 @@
 #![allow(unused_imports, dead_code)]
 
 pub(crate) mod field;
-pub(crate) mod pin_input;
+pub(crate) mod otp_field;

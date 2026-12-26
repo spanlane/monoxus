@@ -1,6 +1,6 @@
 use dioxus::prelude::*;
-use monoxus::select::{
-    SelectContent, SelectItem, SelectRoot, SelectTrigger, SelectValue, SelectViewport,
+use monoxus_dom_select::select::{
+    SelectList, SelectPopup, SelectPositioner, SelectItem, SelectRoot, SelectTrigger, SelectValue,
 };
 
 use super::shared::{BADGE_STYLE, ItemRow};
@@ -28,6 +28,7 @@ pub fn ScrollableViewportSection() -> Element {
                 style: "position: relative; width: 280px;",
                 SelectRoot {
                     id: "select-scroll".to_string(),
+                    modal: false,
                     on_value_change: move |val: Option<String>| selected_val.set(val),
                     open: Some(is_open()),
                     on_open_change: move |open: bool| is_open.set(open),
@@ -39,9 +40,13 @@ pub fn ScrollableViewportSection() -> Element {
                         }
                         span { style: "color: #9333ea; font-size: 0.75rem;", "▼" }
                     }
-                    SelectContent {
-                        style: "z-index: 50; background: white; border: 1px solid #d8b4fe; border-radius: 0.375rem; box-shadow: 0 10px 15px -3px rgba(0,0,0,0.1); padding: 0.25rem; outline: none; max-height: 160px; overflow-y: auto;",
-                        SelectViewport {
+                    SelectPositioner {
+                        align_item_with_trigger: false,
+                        side_offset: 4.0,
+                        SelectPopup {
+                            style: "z-index: 50; background: white; border: 1px solid #d8b4fe; border-radius: 0.375rem; box-shadow: 0 10px 15px -3px rgba(0,0,0,0.1); padding: 0.25rem; outline: none;",
+                            SelectList {
+                                style: "max-height: 160px; overflow-y: auto;",
                             SelectItem {
                                 value: "argentina".to_string(),
                                 text: "Argentina".to_string(),
@@ -99,6 +104,7 @@ pub fn ScrollableViewportSection() -> Element {
                                 ItemRow { text: "Korea", is_selected: selected_val().as_deref() == Some("korea") }
                             }
                         }
+                    }
                     }
                 }
             }

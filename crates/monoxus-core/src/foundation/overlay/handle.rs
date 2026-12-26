@@ -56,12 +56,12 @@ impl OverlayHandleKind for TooltipKind {
     const ALLOWS_TRIGGERLESS_OPEN: bool = false;
 }
 
-/// Marker kind for `HoverCard` handles.
+/// Marker kind for `PreviewCard` handles.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
-pub struct HoverCardKind;
+pub struct PreviewCardKind;
 
-impl OverlayHandleKind for HoverCardKind {
-    const KIND_NAME: &'static str = "HoverCard";
+impl OverlayHandleKind for PreviewCardKind {
+    const KIND_NAME: &'static str = "PreviewCard";
     const ALLOWS_TRIGGERLESS_OPEN: bool = false;
 }
 
@@ -72,6 +72,15 @@ pub struct DrawerKind;
 impl OverlayHandleKind for DrawerKind {
     const KIND_NAME: &'static str = "Drawer";
     const ALLOWS_TRIGGERLESS_OPEN: bool = true;
+}
+
+/// Marker kind for `Menu` handles.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
+pub struct MenuKind;
+
+impl OverlayHandleKind for MenuKind {
+    const KIND_NAME: &'static str = "Menu";
+    const ALLOWS_TRIGGERLESS_OPEN: bool = false;
 }
 
 type PayloadEqFn = fn(&dyn Any, &dyn Any) -> bool;
@@ -193,6 +202,7 @@ struct OverlayHandleCore {
     active_trigger_id: Option<String>,
     payload: Option<OverlayPayload>,
     opened_without_trigger: bool,
+    pending_trigger_open: bool,
     open_state: bool,
     version: u64,
     next_subscriber_id: u64,
@@ -212,6 +222,7 @@ impl OverlayHandleCore {
             active_trigger_id: None,
             payload: None,
             opened_without_trigger: false,
+            pending_trigger_open: false,
             open_state: false,
             version: 0,
             next_subscriber_id: 1,
@@ -380,6 +391,18 @@ impl<K> AnyOverlayHandle<K> {
     pub fn opened_without_trigger(&self) -> bool {
         self.track_reactive_read();
         self.core.borrow().opened_without_trigger
+    }
+
+    pub fn mark_trigger_open(&self) {
+        self.core.borrow_mut().pending_trigger_open = true;
+    }
+
+    pub fn take_pending_trigger_open(&self) -> bool {
+        std::mem::replace(&mut self.core.borrow_mut().pending_trigger_open, false)
+    }
+
+    pub fn clear_pending_trigger_open(&self) {
+        self.core.borrow_mut().pending_trigger_open = false;
     }
 
     pub fn raw_payload(&self) -> Option<OverlayPayload> {
@@ -606,25 +629,29 @@ impl<K> AnyOverlayHandle<K> {
         if trigger_id.is_empty() {
             return false;
         }
-        let (setter, reader, was_open, next_version, signals) = {
+        let (setter, reader, was_open, trigger_changed, next_version, signals) = {
             let mut core = self.core.borrow_mut();
             let trigger_payload = core
                 .triggers
                 .get(trigger_id)
                 .and_then(|entry| entry.payload.clone());
+            let trigger_changed = core.active_trigger_id.as_deref() != Some(trigger_id);
             core.active_trigger_id = Some(trigger_id.to_owned());
             core.payload = trigger_payload;
             core.opened_without_trigger = false;
+            if open_if_closed {
+                core.pending_trigger_open = true;
+            }
             let setter = core.active_root_setter();
             let reader = core.active_root_is_open();
             let was_open = core.open_state;
             let (v, s) = core.bump_version_and_collect_signals();
-            (setter, reader, was_open, v, s)
+            (setter, reader, was_open, trigger_changed, v, s)
         };
         write_signals(next_version, signals);
 
         let is_currently_open = reader.as_ref().map(|r| r()).unwrap_or(was_open);
-        if open_if_closed && !is_currently_open {
+        if open_if_closed && (!is_currently_open || trigger_changed) {
             if let Some(setter) = setter {
                 setter(true);
                 return true;
@@ -709,6 +736,7 @@ impl<K> AnyOverlayHandle<K> {
                         core.active_trigger_id = Some(id.to_owned());
                         core.payload = None;
                         core.opened_without_trigger = false;
+                        core.pending_trigger_open = false;
                         let (v, s) = core.bump_version_and_collect_signals();
                         return {
                             drop(core);
@@ -720,6 +748,7 @@ impl<K> AnyOverlayHandle<K> {
                     core.active_trigger_id = Some(id.to_owned());
                     core.payload = trigger_payload;
                     core.opened_without_trigger = false;
+                    core.pending_trigger_open = false;
                 }
                 _ => {
                     if !core.allows_triggerless_open {
@@ -727,6 +756,7 @@ impl<K> AnyOverlayHandle<K> {
                     }
                     core.active_trigger_id = None;
                     core.opened_without_trigger = true;
+                    core.pending_trigger_open = false;
                 }
             }
             let (v, s) = core.bump_version_and_collect_signals();
@@ -746,6 +776,7 @@ impl<K> AnyOverlayHandle<K> {
             };
             core.active_trigger_id = None;
             core.opened_without_trigger = true;
+            core.pending_trigger_open = false;
             core.payload = Some(payload);
             let (v, s) = core.bump_version_and_collect_signals();
             (setter, v, s)
@@ -762,6 +793,7 @@ impl<K> AnyOverlayHandle<K> {
                 core.warn_if_never_attached("close");
                 return false;
             };
+            core.pending_trigger_open = false;
             setter
         };
         setter(false);
@@ -966,21 +998,24 @@ pub type AlertDialogHandle<P = ()> = DialogHandle<P>;
 pub type DrawerHandle<P = ()> = OverlayHandle<DrawerKind, P>;
 pub type PopoverHandle<P = ()> = OverlayHandle<PopoverKind, P>;
 pub type TooltipHandle<P = ()> = OverlayHandle<TooltipKind, P>;
-pub type HoverCardHandle<P = ()> = OverlayHandle<HoverCardKind, P>;
+pub type PreviewCardHandle<P = ()> = OverlayHandle<PreviewCardKind, P>;
+pub type MenuHandle<P = ()> = OverlayHandle<MenuKind, P>;
 
 pub type DialogHandleProp = OverlayHandleProp<DialogKind>;
 pub type AlertDialogHandleProp = DialogHandleProp;
 pub type DrawerHandleProp = OverlayHandleProp<DrawerKind>;
 pub type PopoverHandleProp = OverlayHandleProp<PopoverKind>;
 pub type TooltipHandleProp = OverlayHandleProp<TooltipKind>;
-pub type HoverCardHandleProp = OverlayHandleProp<HoverCardKind>;
+pub type PreviewCardHandleProp = OverlayHandleProp<PreviewCardKind>;
+pub type MenuHandleProp = OverlayHandleProp<MenuKind>;
 
 pub type AnyDialogHandle = AnyOverlayHandle<DialogKind>;
 pub type AnyAlertDialogHandle = AnyDialogHandle;
 pub type AnyDrawerHandle = AnyOverlayHandle<DrawerKind>;
 pub type AnyPopoverHandle = AnyOverlayHandle<PopoverKind>;
 pub type AnyTooltipHandle = AnyOverlayHandle<TooltipKind>;
-pub type AnyHoverCardHandle = AnyOverlayHandle<HoverCardKind>;
+pub type AnyPreviewCardHandle = AnyOverlayHandle<PreviewCardKind>;
+pub type AnyMenuHandle = AnyOverlayHandle<MenuKind>;
 
 pub fn use_overlay_handle<K: OverlayHandleKind, P: 'static>() -> OverlayHandle<K, P> {
     use_hook(OverlayHandle::<K, P>::new)
@@ -1006,8 +1041,12 @@ pub fn use_tooltip_handle<P: 'static>() -> TooltipHandle<P> {
     use_overlay_handle::<TooltipKind, P>()
 }
 
-pub fn use_hover_card_handle<P: 'static>() -> HoverCardHandle<P> {
-    use_overlay_handle::<HoverCardKind, P>()
+pub fn use_preview_card_handle<P: 'static>() -> PreviewCardHandle<P> {
+    use_overlay_handle::<PreviewCardKind, P>()
+}
+
+pub fn use_menu_handle<P: 'static>() -> MenuHandle<P> {
+    use_overlay_handle::<MenuKind, P>()
 }
 
 pub fn use_overlay_handle_version<K: 'static>(handle: Option<&AnyOverlayHandle<K>>) -> u64 {
@@ -1193,5 +1232,91 @@ mod tests {
         handle.set_root_popup_id("r1", None);
         assert!(handle.as_any().subscribe() > v_before_clear);
         assert_eq!(handle.attached_popup_id(), None);
+    }
+
+    #[test]
+    fn menu_handle_requires_registered_trigger_and_tracks_payload() {
+        assert_eq!(MenuKind::KIND_NAME, "Menu");
+        const { assert!(!MenuKind::ALLOWS_TRIGGERLESS_OPEN); }
+
+        let handle = MenuHandle::<ItemPayload>::new();
+        let prop: MenuHandleProp = handle.clone().into();
+        assert!(prop.is_some());
+
+        let open_flag = Rc::new(Cell::new(false));
+        let r = Rc::clone(&open_flag);
+        let s = Rc::clone(&open_flag);
+        handle.as_any().attach_root(
+            "menu-root",
+            Rc::new(move || r.get()),
+            Rc::new(move |v| s.set(v)),
+        );
+
+        assert!(!handle.open(None));
+        assert!(!handle.open(Some("missing-trigger")));
+        assert!(!open_flag.get());
+
+        let payload = ItemPayload {
+            id: 42,
+            name: "edit".to_owned(),
+        };
+        handle.as_any().register_trigger(
+            "menu-trig-1",
+            None,
+            Some(handle.trigger_payload(payload.clone())),
+        );
+        assert!(handle.open(Some("menu-trig-1")));
+        assert!(open_flag.get());
+        assert_eq!(handle.active_trigger_id().as_deref(), Some("menu-trig-1"));
+        assert_eq!(handle.payload(), Some(payload));
+
+        assert!(handle.close());
+        assert!(!open_flag.get());
+    }
+
+    #[test]
+    fn activate_trigger_tracks_pending_trigger_open_and_notifies_on_switch_while_open() {
+        let handle = PopoverHandle::<()>::new();
+        let open_flag = Rc::new(Cell::new(false));
+        let set_true_calls = Rc::new(Cell::new(0_usize));
+        let r = Rc::clone(&open_flag);
+        let s = Rc::clone(&open_flag);
+        let calls = Rc::clone(&set_true_calls);
+        handle.as_any().attach_root(
+            "pop-root",
+            Rc::new(move || r.get()),
+            Rc::new(move |v| {
+                s.set(v);
+                if v {
+                    calls.set(calls.get() + 1);
+                }
+            }),
+        );
+        handle.as_any().register_trigger("trig-1", None, None);
+        handle.as_any().register_trigger("trig-2", None, None);
+
+        // Programmatic sync (`open_if_closed == false`) must NEVER set pending_trigger_open.
+        assert!(handle.as_any().activate_trigger("trig-1", false));
+        assert!(!handle.as_any().take_pending_trigger_open());
+        assert_eq!(set_true_calls.get(), 0);
+
+        // User trigger open (`open_if_closed == true`) sets pending_trigger_open and opens.
+        assert!(handle.as_any().activate_trigger("trig-1", true));
+        assert!(handle.as_any().take_pending_trigger_open());
+        assert!(!handle.as_any().take_pending_trigger_open());
+        assert!(open_flag.get());
+        assert_eq!(set_true_calls.get(), 1);
+
+        // Switching to a different trigger while already open sets pending_trigger_open
+        // and notifies `setter(true)` again so controlled roots update `trigger_id`.
+        assert!(handle.as_any().activate_trigger("trig-2", true));
+        assert!(handle.as_any().take_pending_trigger_open());
+        assert_eq!(handle.active_trigger_id().as_deref(), Some("trig-2"));
+        assert_eq!(set_true_calls.get(), 2);
+
+        // Re-activating the same trigger while already open does not spam `setter(true)`.
+        assert!(handle.as_any().activate_trigger("trig-2", true));
+        assert!(handle.as_any().take_pending_trigger_open());
+        assert_eq!(set_true_calls.get(), 2);
     }
 }

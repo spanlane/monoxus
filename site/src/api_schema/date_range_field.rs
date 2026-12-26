@@ -1,13 +1,14 @@
+use super::date_field::DATE_FIELD_SEGMENT_PART;
 use super::{ComponentDoc, DataAttrDoc, KeyboardDoc, PartDoc, PropDoc};
 
 pub(super) const DATE_RANGE_FIELD_INPUT_PART: PartDoc = PartDoc {
     name: "DateRangeFieldInput",
-    description: "Endpoint container (`Start` or `End`) hosting DateRangeFieldSegment items and optional hidden form `<input>`.",
+    description: "Endpoint container (`Start` or `End`) hosting DateRangeField::Segment items and optional hidden form `<input>`.",
     props: &[
-        PropDoc { name: "kind", type_simple: "RangeFieldInputKind", type_full: "RangeFieldInputKind (Start | End)", default: None, required: true, description: "Which range endpoint this input edits (Start or End)." },
+        PropDoc { name: "kind", type_simple: "DateRangeField::InputKind", type_full: "DateRangeField::InputKind (Start | End)", default: None, required: true, description: "Which range endpoint this input edits (Start or End)." },
         PropDoc { name: "name", type_simple: "String", type_full: "Option<String>", default: None, required: false, description: "Form field name for this endpoint's hidden `<input>`." },
         PropDoc { name: "form", type_simple: "String", type_full: "Option<String>", default: None, required: false, description: "Associates the hidden input with a form ID." },
-        PropDoc { name: "render_children", type_simple: "Callback<Vec<DateFieldSegmentItem>, Element>", type_full: "Option<Callback<Vec<DateFieldSegmentItem>, Element>>", default: None, required: false, description: "Render callback receiving the ordered segment items for this endpoint." },
+        PropDoc { name: "render_children", type_simple: "Callback<Vec<DateRangeField::SegmentItem>, Element>", type_full: "Option<Callback<Vec<DateRangeField::SegmentItem>, Element>>", default: None, required: false, description: "Render callback receiving the ordered segment items for this endpoint." },
     ],
     data_attrs: &[
         DataAttrDoc { name: "data-date-field-input", values: "\"\"", description: "Identifies the underlying date field input." },
@@ -36,14 +37,12 @@ pub(super) const DATE_RANGE_FIELD_DOC: ComponentDoc = ComponentDoc {
     title: "Date Range Field",
     description: "Dual-endpoint segmented date and date-time range input with seamless arrow-key traversal across start and end inputs, chronological order validation, and per-endpoint hidden form inputs.",
     keywords: "date range field start end input segment spinbutton validation form",
-    anatomy: "use monoxus::DateRangeField;\nuse monoxus::date_range_field::RangeFieldInputKind;\n\nrsx! {\n    DateRangeField::Root {\n        DateRangeField::Label { \"Trip dates\" }\n        DateRangeField::Input {\n            kind: RangeFieldInputKind::Start,\n            render_children: move |segments| rsx! {\n                for seg in segments {\n                    DateRangeField::Segment {\n                        key: \"s-{seg.index}\",\n                        part: seg.kind(),\n                        index: Some(seg.index),\n                    }\n                }\n            }\n        }\n        span { \"–\" }\n        DateRangeField::Input {\n            kind: RangeFieldInputKind::End,\n            render_children: move |segments| rsx! {\n                for seg in segments {\n                    DateRangeField::Segment {\n                        key: \"e-{seg.index}\",\n                        part: seg.kind(),\n                        index: Some(seg.index),\n                    }\n                }\n            }\n        }\n    }\n}",
+    anatomy: "use monoxus::DateRangeField;\n\nrsx! {\n    DateRangeField {\n        DateRangeField::Label {}\n        DateRangeField::Input {\n            DateRangeField::Segment {}\n        }\n    }\n}",
     source_path: "crates/monoxus-dom-datetime/src/date_range_field/mod.rs",
-    aria_url: "https://www.w3.org/WAI/ARIA/apg/patterns/spinbutton/",
-    aria_label: "WAI-ARIA Spinbutton Pattern",
     parts: &[
         PartDoc {
             name: "DateRangeFieldRoot",
-            description: "Group container (`<div role=\"group\">`) coordinating start/end segmented inputs, range validation, and Field context. Renders segments via re-exported `DateRangeFieldSegment`.",
+            description: "Group container (`<div role=\"group\">`) coordinating start/end segmented inputs, range validation, and Field context. Renders segments via re-exported `DateRangeField::Segment`.",
             props: &[
                 PropDoc { name: "value", type_simple: "DateValueRange", type_full: "Option<DateValueRange>", default: None, required: false, description: "Controlled aggregate date range `{ start, end }`." },
                 PropDoc { name: "default_value", type_simple: "DateValueRange", type_full: "Option<DateValueRange>", default: None, required: false, description: "Initial date range when uncontrolled." },
@@ -73,7 +72,7 @@ pub(super) const DATE_RANGE_FIELD_DOC: ComponentDoc = ComponentDoc {
                 PropDoc { name: "read_only_segments", type_simple: "Vec<EditableSegmentKind>", type_full: "Vec<EditableSegmentKind>", default: Some("Vec::new()"), required: false, description: "Specific segments locked as read-only." },
                 PropDoc { name: "is_date_unavailable", type_simple: "Callback<CalendarDate, bool>", type_full: "Option<Callback<CalendarDate, bool>>", default: None, required: false, description: "Marks matching calendar dates as unavailable/invalid." },
                 PropDoc { name: "validate", type_simple: "Callback<DateValueRange, Option<Vec<String>>>", type_full: "Option<Callback<DateValueRange, Option<Vec<String>>>>", default: None, required: false, description: "Custom validator receiving the complete DateValueRange." },
-                PropDoc { name: "on_invalid", type_simple: "EventHandler<FieldInvalidEvent>", type_full: "Option<EventHandler<FieldInvalidEvent>>", default: None, required: false, description: "Called when range validation transitions to invalid." },
+                PropDoc { name: "on_invalid", type_simple: "EventHandler<DateRangeField::InvalidEvent>", type_full: "Option<EventHandler<DateRangeField::InvalidEvent>>", default: None, required: false, description: "Called when range validation transitions to invalid." },
                 PropDoc { name: "error_message_id", type_simple: "String", type_full: "Option<String>", default: None, required: false, description: "Element ID of an external error message linked via aria-describedby when invalid." },
                 PropDoc { name: "dir", type_simple: "Direction", type_full: "Option<Direction>", default: None, required: false, description: "Reading direction override (Ltr or Rtl)." },
             ],
@@ -85,6 +84,7 @@ pub(super) const DATE_RANGE_FIELD_DOC: ComponentDoc = ComponentDoc {
             css_vars: &[],
         },
         DATE_RANGE_FIELD_INPUT_PART,
+        DATE_FIELD_SEGMENT_PART,
         DATE_RANGE_FIELD_LABEL_PART,
     ],
     keyboard: &[

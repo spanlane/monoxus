@@ -4,7 +4,10 @@ use monoxus_dom_foundation::foundation::compose::{
     collect_user_attrs, merge_props, push_attr_opt, push_event_handler,
 };
 
-pub use crate::compat::aspect_ratio::*;
+pub use crate::compat::aspect_ratio::{
+    ASPECT_RATIO_ROOT_STYLE, ASPECT_RATIO_WRAPPER_STYLE, AspectRatio as AspectRatioModel,
+    AspectRatioAttributes, normalize_aspect_ratio, render_aspect_ratio_child, root_style,
+};
 
 #[derive(Clone, PartialEq, Props)]
 pub struct AspectRatioProps {
@@ -31,7 +34,7 @@ pub struct AspectRatioProps {
 /// Renders a padding wrapper around an absolutely inset Root.
 #[component]
 pub fn AspectRatio(props: AspectRatioProps) -> Element {
-    let state = AspectRatio::new(props.ratio);
+    let state = AspectRatioModel::new(props.ratio);
     let attributes = state.attributes();
 
     let mut base = Vec::with_capacity(3);

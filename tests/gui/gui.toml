@@ -1,20 +1,15 @@
 [app]
-package = "monoxus"
-root = "../.."
+package = "monoxus-site"
+root = "../../site"
 
 [app.web]
 program = "dx"
-args = ["serve", "--example", "playground", "--web", "--open", "false", "--port", "8080"]
+args = ["serve", "--platform", "web", "--open", "false", "--port", "8080"]
 url = "http://127.0.0.1:8080"
 
 [app.native]
 program = "cargo"
-args = ["run", "--features", "native", "--example", "playground"]
-
-[fonts]
-family = "Pretendard"
-source = "app:assets/fonts/PretendardVariable.ttf"
-mode = "verify"
+args = ["run", "--features", "native"]
 
 [defaults]
 compare_profile = "cross-host-parity"

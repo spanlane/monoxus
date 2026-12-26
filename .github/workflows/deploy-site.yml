@@ -42,7 +42,7 @@ jobs:
 
       - name: Run site and worker tests
         run: |
-          cargo test
+          cargo test --features server
           node --test worker/*.test.ts
 
       - name: Install dioxus-cli

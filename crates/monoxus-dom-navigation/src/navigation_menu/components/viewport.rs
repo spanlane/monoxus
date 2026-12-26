@@ -4,7 +4,7 @@ use monoxus_dom_foundation::{
     foundation::{
         browser::spawn_root_task,
         compose::{collect_user_attrs, merge_props, push_attr_opt, push_event_handler},
-        overlay::{use_presence, use_watcher_slot},
+        overlay::{PortalTeleportedSignal, use_presence, use_watcher_slot},
     },
     visually_hidden::VisuallyHiddenState,
 };
@@ -173,6 +173,7 @@ pub fn NavigationMenuViewport(props: NavigationMenuViewportProps) -> Element {
         *w = active_content_id.clone();
     }
 
+    let portal_teleported_ctx = try_use_context::<PortalTeleportedSignal>();
     let ctx_for_mount = ctx.clone();
     let on_content_mounted = use_hook(move || {
         let mut rev_sig = content_mount_rev;
@@ -185,12 +186,17 @@ pub fn NavigationMenuViewport(props: NavigationMenuViewportProps) -> Element {
                 return;
             }
             if ctx_m.popup_id.try_peek().is_ok_and(|p| p.is_some()) {
-                let active_val = ctx_m
-                    .value
-                    .try_peek()
-                    .map(|v| v.clone())
-                    .unwrap_or_default();
-                let _ = ctx_m.try_begin_popup_size_transition_for_key(&active_val, &mounted_cid);
+                let is_teleported = portal_teleported_ctx
+                    .is_none_or(|sig| sig.0.try_peek().is_ok_and(|v| *v));
+                if is_teleported {
+                    let active_val = ctx_m
+                        .value
+                        .try_peek()
+                        .map(|v| v.clone())
+                        .unwrap_or_default();
+                    let _ =
+                        ctx_m.try_begin_popup_size_transition_for_key(&active_val, &mounted_cid);
+                }
             } else {
                 commit_measured_size(&mounted_cid, size, instant_open);
             }

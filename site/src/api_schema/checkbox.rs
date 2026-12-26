@@ -5,43 +5,41 @@ pub(super) const CHECKBOX_DOC: ComponentDoc = ComponentDoc {
     title: "Checkbox",
     description: "Tri-state checkbox control and multi-value checkbox group with WAI-ARIA semantics and native form submission.",
     keywords: "checkbox group indeterminate checked form input role checkbox",
-    anatomy: "use monoxus::Checkbox;\nuse monoxus::checkbox::CheckedState;\n\nrsx! {\n    Checkbox::Group { default_values: vec![\"a\".to_string()],\n        Checkbox::GroupLabel { \"Preferences\" }\n        Checkbox::Root { value: \"a\",\n            Checkbox::Indicator { \"✓\" }\n        }\n    }\n    Checkbox::Root { default_checked: CheckedState::Indeterminate,\n        Checkbox::Indicator { \"−\" }\n    }\n}",
+    anatomy: "use monoxus::Checkbox;\n\nrsx! {\n    Checkbox::Group {\n        Checkbox::GroupLabel {}\n        Checkbox {\n            Checkbox::Indicator {}\n        }\n    }\n}",
     source_path: "crates/monoxus-dom-forms/src/checkbox/mod.rs",
-    aria_url: "https://www.w3.org/WAI/ARIA/apg/patterns/checkbox/",
-    aria_label: "WAI-ARIA Checkbox Pattern",
     parts: &[
         PartDoc {
             name: "CheckboxRoot",
-            description: "Interactive `<button role=\"checkbox\">` control supporting standalone or CheckboxGroup membership (also aliased as Checkbox).",
+            description: "Interactive `<button role=\"checkbox\">` control supporting standalone or Checkbox::Group membership.",
             props: &[
                 PropDoc {
                     name: "checked",
-                    type_simple: "CheckedState",
-                    type_full: "Option<monoxus::checkbox::CheckedState>",
+                    type_simple: "Checkbox::CheckedState",
+                    type_full: "Option<monoxus::Checkbox::CheckedState>",
                     default: None,
                     required: false,
                     description: "Controlled checked state (Checked | Unchecked | Indeterminate).",
                 },
                 PropDoc {
                     name: "default_checked",
-                    type_simple: "CheckedState",
-                    type_full: "monoxus::checkbox::CheckedState",
-                    default: Some("CheckedState::Unchecked"),
+                    type_simple: "Checkbox::CheckedState",
+                    type_full: "monoxus::Checkbox::CheckedState",
+                    default: Some("Checkbox::CheckedState::Unchecked"),
                     required: false,
                     description: "Initial checked state when uncontrolled.",
                 },
                 PropDoc {
                     name: "on_checked_change",
-                    type_simple: "EventHandler<CheckedState>",
-                    type_full: "Option<EventHandler<CheckedState>>",
+                    type_simple: "EventHandler<Checkbox::CheckedState>",
+                    type_full: "Option<EventHandler<Checkbox::CheckedState>>",
                     default: None,
                     required: false,
                     description: "Invoked when the checked state changes.",
                 },
                 PropDoc {
                     name: "on_checked_change_details",
-                    type_simple: "EventHandler<ChangeEvent<CheckedState>>",
-                    type_full: "Option<EventHandler<ChangeEvent<CheckedState>>>",
+                    type_simple: "EventHandler<ChangeEvent<Checkbox::CheckedState>>",
+                    type_full: "Option<EventHandler<ChangeEvent<Checkbox::CheckedState>>>",
                     default: None,
                     required: false,
                     description: "Invoked when the checked state changes, providing a ChangeEvent with state and change provenance.",
@@ -52,7 +50,7 @@ pub(super) const CHECKBOX_DOC: ComponentDoc = ComponentDoc {
                     type_full: "bool",
                     default: Some("false"),
                     required: false,
-                    description: "Disables interaction (also inherits from CheckboxGroup and Field).",
+                    description: "Disables interaction (also inherits from Checkbox::Group and Field).",
                 },
                 PropDoc {
                     name: "required",
@@ -92,7 +90,39 @@ pub(super) const CHECKBOX_DOC: ComponentDoc = ComponentDoc {
                     type_full: "String",
                     default: Some("\"on\""),
                     required: false,
-                    description: "Submitted form value and membership key inside CheckboxGroup.",
+                    description: "Submitted form value and membership key inside Checkbox::Group.",
+                },
+                PropDoc {
+                    name: "indeterminate",
+                    type_simple: "bool",
+                    type_full: "bool",
+                    default: Some("false"),
+                    required: false,
+                    description: "Marks the checkbox as indeterminate (sets aria-checked=\"mixed\" and data-indeterminate).",
+                },
+                PropDoc {
+                    name: "parent",
+                    type_simple: "bool",
+                    type_full: "bool",
+                    default: Some("false"),
+                    required: false,
+                    description: "Designates this checkbox as the parent tri-state controller for an enclosing Checkbox::Group with all_values.",
+                },
+                PropDoc {
+                    name: "unchecked_value",
+                    type_simple: "String",
+                    type_full: "Option<String>",
+                    default: None,
+                    required: false,
+                    description: "Optional hidden input value submitted when a standalone checkbox is unchecked.",
+                },
+                PropDoc {
+                    name: "native_button",
+                    type_simple: "bool",
+                    type_full: "bool",
+                    default: Some("true"),
+                    required: false,
+                    description: "Renders a native <button> when true, or a non-native <span> with tabindex and aria-disabled when false.",
                 },
                 PropDoc {
                     name: "form",
@@ -113,6 +143,26 @@ pub(super) const CHECKBOX_DOC: ComponentDoc = ComponentDoc {
                     name: "data-state",
                     values: "\"checked\" | \"unchecked\" | \"indeterminate\"",
                     description: "Current checkedness state.",
+                },
+                DataAttrDoc {
+                    name: "data-checked",
+                    values: "\"\"",
+                    description: "Present when checked and not indeterminate.",
+                },
+                DataAttrDoc {
+                    name: "data-unchecked",
+                    values: "\"\"",
+                    description: "Present when unchecked and not indeterminate.",
+                },
+                DataAttrDoc {
+                    name: "data-indeterminate",
+                    values: "\"\"",
+                    description: "Present when indeterminate (mutually exclusive with data-checked and data-unchecked).",
+                },
+                DataAttrDoc {
+                    name: "data-parent",
+                    values: "\"\"",
+                    description: "Present when parent is true.",
                 },
                 DataAttrDoc {
                     name: "data-disabled",
@@ -139,15 +189,23 @@ pub(super) const CHECKBOX_DOC: ComponentDoc = ComponentDoc {
         },
         PartDoc {
             name: "CheckboxIndicator",
-            description: "Conditional indicator mounted when checked or indeterminate (or when force_mount is true).",
+            description: "Conditional indicator mounted when checked or indeterminate (or when keep_mounted or force_mount is true).",
             props: &[
+                PropDoc {
+                    name: "keep_mounted",
+                    type_simple: "bool",
+                    type_full: "bool",
+                    default: Some("false"),
+                    required: false,
+                    description: "Keeps the indicator mounted in the DOM even when unchecked.",
+                },
                 PropDoc {
                     name: "force_mount",
                     type_simple: "bool",
                     type_full: "bool",
                     default: Some("false"),
                     required: false,
-                    description: "Keeps the indicator mounted even when unchecked.",
+                    description: "Compatibility alias for keep_mounted.",
                 },
             ],
             data_attrs: &[
@@ -162,9 +220,29 @@ pub(super) const CHECKBOX_DOC: ComponentDoc = ComponentDoc {
                     description: "Mirrors the owning checkbox checked state.",
                 },
                 DataAttrDoc {
+                    name: "data-checked",
+                    values: "\"\"",
+                    description: "Present when the owning checkbox is checked and not indeterminate.",
+                },
+                DataAttrDoc {
+                    name: "data-unchecked",
+                    values: "\"\"",
+                    description: "Present when the owning checkbox is unchecked and not indeterminate.",
+                },
+                DataAttrDoc {
+                    name: "data-indeterminate",
+                    values: "\"\"",
+                    description: "Present when the owning checkbox is indeterminate.",
+                },
+                DataAttrDoc {
                     name: "data-disabled",
                     values: "\"\"",
                     description: "Present when the owning checkbox is disabled.",
+                },
+                DataAttrDoc {
+                    name: "data-required",
+                    values: "\"\"",
+                    description: "Present when the owning checkbox is required.",
                 },
                 DataAttrDoc {
                     name: "data-readonly",
@@ -175,6 +253,16 @@ pub(super) const CHECKBOX_DOC: ComponentDoc = ComponentDoc {
                     name: "data-invalid",
                     values: "\"\"",
                     description: "Present when the owning checkbox is invalid.",
+                },
+                DataAttrDoc {
+                    name: "data-starting-style",
+                    values: "\"\"",
+                    description: "Present on the first frame when entering presence.",
+                },
+                DataAttrDoc {
+                    name: "data-ending-style",
+                    values: "\"\"",
+                    description: "Present while exiting presence before unmount.",
                 },
             ],
             css_vars: &[],
@@ -214,6 +302,14 @@ pub(super) const CHECKBOX_DOC: ComponentDoc = ComponentDoc {
                     default: None,
                     required: false,
                     description: "Invoked when the group's checked values change, providing a ChangeEvent with values and change provenance.",
+                },
+                PropDoc {
+                    name: "all_values",
+                    type_simple: "Vec<String>",
+                    type_full: "Option<Vec<String>>",
+                    default: None,
+                    required: false,
+                    description: "Complete ordered list of child checkbox values, enabling parent tri-state checkbox coordination.",
                 },
                 PropDoc {
                     name: "name",
@@ -303,7 +399,7 @@ pub(super) const CHECKBOX_DOC: ComponentDoc = ComponentDoc {
         },
         PartDoc {
             name: "CheckboxGroupLabel",
-            description: "Accessible caption label for CheckboxGroup, automatically wiring `aria-labelledby` on mount.",
+            description: "Accessible caption label for Checkbox::Group, automatically wiring `aria-labelledby` on mount.",
             props: &[],
             data_attrs: &[
                 DataAttrDoc {

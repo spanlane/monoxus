@@ -12,7 +12,7 @@ use crate::toast::types::{ToastId, ToastType};
 
 #[derive(Props, Clone, PartialEq)]
 pub struct ToastCloseProps {
-    /// Target toast ID to dismiss (`None` inherits from enclosing [`ToastRootContext`]).
+    /// Target toast ID to dismiss (`None` inherits from enclosing `ToastRootContext`).
     #[props(default)]
     pub toast_id: Option<ToastId>,
     /// Optional toaster isolation identifier (`None` inherits from enclosing root/viewport/provider).
@@ -32,7 +32,7 @@ pub struct ToastCloseProps {
     pub children: Element,
 }
 
-/// Accessible dismiss trigger button inheriting `toast_id` from [`ToastRootContext`].
+/// Accessible dismiss trigger button inheriting `toast_id` from `ToastRootContext`.
 ///
 /// Sets `aria-hidden="true"` when `!expanded && !has_focus` and publishes `data-type`.
 /// Emits `data-radix-toast-announce-exclude="true"` strictly inside opt-in
